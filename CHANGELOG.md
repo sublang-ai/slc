@@ -11,6 +11,16 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-11-30
+
+### Changed
+
+- Adopt Playbook 20.0.0 and require the `^20.0.0` peer, so this release no
+  longer installs beside Playbook 19. Playbook 20 stores sessions as a
+  manifest and a replay log; among the vendored definitions only two
+  decision-record citations in `link.md` change. The three compiled phase
+  bundles and both demo references are retained with refreshed pins.
+
 ## [0.23.0] - 2026-11-18
 
 ### Added
@@ -1187,7 +1197,8 @@ and this project adheres to
 - Made demo repository-root initialization safe inside a containing checkout.
 - Rejected unrelated shared-engine imports as pinned runtime factories.
 
-[Unreleased]: https://github.com/sublang-ai/slc/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/sublang-ai/slc/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/sublang-ai/slc/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/sublang-ai/slc/compare/v0.23.0-rc.13...v0.23.0
 [0.23.0-rc.13]: https://github.com/sublang-ai/slc/compare/v0.23.0-rc.11...v0.23.0-rc.13
 [0.23.0-rc.11]: https://github.com/sublang-ai/slc/compare/v0.22.0...v0.23.0-rc.11
