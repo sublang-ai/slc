@@ -3,6 +3,21 @@
 
 # Dependency adoption
 
+## Playbook 20.0.0 adoption — 2026-11-30
+
+SLC 0.24.0 uses the published Playbook 20.0.0 definitions and requires the
+`^20.0.0` peer. Playbook 20 stores sessions as a manifest and a replay log
+(its DR-111). Among the vendored inputs, only `link.md` changes: two
+decision-record citations, outside its `## Compiled execution` section. The
+engine still declares ABI 1 and artifact schema 3, and the public subpath
+exports are unchanged. The adoption re-synchronizes `link.md`, retains the
+three compiled phase bundles and both demo references, and refreshes their
+pins under [DR-028](../specs/decisions/028-contract-based-adoption-without-recompilation.md).
+
+Real-agent installed-package acceptance (`npm run test:acceptance`): NOT RUN.
+The compiler's execution behavior does not change, so release-13 does not
+require it. The deterministic release checks apply.
+
 ## Playbook 19.0.0 adoption — 2026-11-15
 
 SLC 0.22.0 uses the published Playbook 19.0.0 definitions and requires the
