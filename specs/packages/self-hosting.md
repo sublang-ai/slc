@@ -173,7 +173,13 @@ Where a generated schema-3 entry requires a structured option, when the installe
 
 #### self-hosting-22
 
-When adoption acceptance reviews a candidate shared definition set for controller completion coverage, it shall accept a compatible revision carrying the supported identifier in both definitions, refuse adoption of that contract if either declaration is missing, ambiguous or unsupported, and reject a semantic change presented under the same identifier [[self-hosting-21](#self-hosting-21)], requiring a decision before accepting a replacement identifier even where the engine ABI and compiled-execution sections remain current [[self-hosting-11](#self-hosting-11)].
+When the integration suite runs the adoption check on otherwise eligible shared definition sets, it shall verify the following outcomes for adoption of `sublang.playbook.controller-completion.v1`:
+
+| `gears2fsm.md` and `link.md` fixtures | Expected outcome |
+| --- | --- |
+| Both define the supported identifier in one valid section each. Repeat after editing only prose outside the controller contract. | Accept v1 in both runs [[self-hosting-21](#self-hosting-21)]. |
+| Neither file has a top-level contract section. Include fixtures where the declaration appears only inside fenced code, block quotes or HTML comments. | Leave v1 unadopted [[self-hosting-21](#self-hosting-21)]. |
+| Only one file declares the contract, either file has a duplicate or malformed section, the identifiers differ, or both declare the same unknown identifier. | Refuse adoption of v1 [[self-hosting-21](#self-hosting-21)]. |
 
 #### self-hosting-12
 
