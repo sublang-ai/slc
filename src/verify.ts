@@ -5298,7 +5298,7 @@ describe(${sourceString(`${opts.basename}: GEARS↔FSM conformance`)}, () => {
         }
       }),
     ).toEqual([]);
-  }, fsmCoverageTestTimeout(fsm, coverage));
+  }, fsmCoverageTestTimeout(fsm, coverage, controllerCompletionContract));
 });
 `;
 }

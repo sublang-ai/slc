@@ -30,6 +30,7 @@ import { isDeepStrictEqual, types as utilTypes } from 'node:util';
 import { createActor, fromPromise } from 'xstate';
 
 import {
+  CONTROLLER_COMPLETION_V1,
   resolveControllerCompletionContract,
   type ControllerCompletionContract,
 } from './controller-contract-value.js';
@@ -114,6 +115,7 @@ interface CoverageRun {
   coverage: Readonly<Required<CoverageBudget>>;
   controllerCompletionContract: ControllerCompletionContract;
   literalChecks?: ReachedLiteralChildChecks;
+  controllerCase?: string;
   artifactSchema?: 1 | 3;
   questionFindings: Set<string>;
   machineInputs: WeakMap<MachineConfigLike, CoverageMachineInput>;
@@ -129,8 +131,12 @@ const coverageRuns = new AsyncLocalStorage<CoverageRun>();
 
 /** Incomplete coverage is not an unsatisfiable transition or Source question. */
 export class FsmCoverageDeadlineError extends Error {
-  constructor() {
-    super('FSM transition coverage incomplete: cooperative deadline exceeded');
+  constructor(controllerCase?: string) {
+    super(
+      controllerCase === undefined
+        ? 'FSM transition coverage incomplete: cooperative deadline exceeded'
+        : `${controllerCase} unverified: cooperative deadline exceeded (maxDurationMs)`,
+    );
     this.name = 'FsmCoverageDeadlineError';
   }
 }
@@ -139,7 +145,7 @@ function coverageCheckpoint(): void {
   const run = coverageRuns.getStore();
   run?.signal?.throwIfAborted();
   if (run !== undefined && performance.now() >= run.deadline)
-    throw new FsmCoverageDeadlineError();
+    throw new FsmCoverageDeadlineError(run.controllerCase);
 }
 
 /** Deliver pending cancellation between bounded blocks of synchronous work. */
@@ -582,6 +588,30 @@ function requiredFields(description: string): string[] {
   ];
 }
 
+type ControllerSettlementStatus = 'ok' | 'rejected' | 'failed';
+
+function controllerSettlementStatuses(
+  state: CaptainState,
+  key: string,
+  contract: ControllerCompletionContract,
+): readonly (ControllerSettlementStatus | undefined)[] {
+  if (
+    contract !== CONTROLLER_COMPLETION_V1 ||
+    state.actor !== 'captain' ||
+    key === NEEDS_BOSS_REPLY ||
+    !Object.hasOwn(state.result, key) ||
+    state.bindingFindings?.includes(
+      'invoke.input.result is not a string-valued object',
+    ) ||
+    !isControllerDecisionResult(state.result)
+  ) {
+    return [undefined];
+  }
+  return key === 'respond' ? ['ok'] : ['ok', 'rejected', 'failed'];
+}
+
+const COVERAGE_ATTACHMENT_ID = `sha256:${'0'.repeat(64)}`;
+
 function synthesizedFieldValue(field: string): unknown {
   switch (field) {
     case 'text':
@@ -611,6 +641,7 @@ function synthesizedFieldValue(field: string): unknown {
 function synthOutput(
   state: CaptainState,
   key: string,
+  settlementStatus?: ControllerSettlementStatus,
 ): Record<string, unknown> {
   if (state.actor === 'script') {
     return {
@@ -620,9 +651,41 @@ function synthOutput(
   }
   const output: Record<string, unknown> = { guard: key };
   for (const field of requiredFields(state.result[key] ?? '')) {
+    if (settlementStatus !== undefined) {
+      if (field === 'guard' || field === 'settlement' || field === 'action') {
+        continue;
+      }
+      if (field === 'attachmentIds') {
+        if (key === 'start' || key === 'switch' || key === 'deliver') {
+          output.attachmentIds = [COVERAGE_ATTACHMENT_ID];
+        }
+        continue;
+      }
+    }
     output[field] = synthesizedFieldValue(field);
   }
+  if (settlementStatus !== undefined) {
+    output.settlement = {
+      status: settlementStatus,
+      facts: [],
+      unresolvedEffects: [],
+    };
+  }
   return output;
+}
+
+/** Concrete predecessor outputs from the same contract used at the target. */
+function* controllerOutputs(
+  state: CaptainState,
+  contract: ControllerCompletionContract,
+  requiredKey?: string,
+) {
+  for (const key of requiredKey === undefined
+    ? Object.keys(state.result)
+    : [requiredKey]) {
+    for (const status of controllerSettlementStatuses(state, key, contract))
+      yield synthOutput(state, key, status);
+  }
 }
 
 /** One bounded runtime-valid candidate set for acceptance and arm auditing. */
@@ -2964,15 +3027,19 @@ async function replayCoveragePath(
   machine: MachineLike,
   nodes: readonly CoverageInvocation[],
   path: CoveragePath,
+  ordinaryController: boolean,
 ): Promise<{
   actor: DrivenActor;
   pending?: PendingCoverageInvocation;
   inputFailure?: string;
+  continueWith(script: CaptainScript): void;
 }> {
   const gate = { armed: path.drive === undefined };
   let expected = path.root;
+  let downstream: CaptainScript | undefined;
   let pending: PendingCoverageInvocation | undefined;
   const script: CaptainScript = (input, actorId) => {
+    if (downstream !== undefined) return downstream(input, actorId);
     const node = nodes.find(
       (candidate) => invocationActorId(machine, candidate.value) === actorId,
     );
@@ -2986,7 +3053,11 @@ async function replayCoveragePath(
       node.kind === 'acting'
         ? captainPublicStateId(node.value)
         : node.value.ref.stableId;
-    if (input.stateId !== stateId) return null;
+    if (
+      input.stateId !== stateId ||
+      (ordinaryController && input.parsedDecision !== undefined)
+    )
+      return null;
     return new Promise<ScriptResult>((complete) => {
       pending = { node, input, complete };
     });
@@ -3064,7 +3135,10 @@ async function replayCoveragePath(
         completedPrefix = false;
         break;
       }
-    } else current.complete(step.result);
+    } else
+      current.complete(
+        ordinaryController ? structuredClone(step.result) : step.result,
+      );
     if (step.questionWait !== undefined) {
       if (
         !(await settle(actor, atState(step.questionWait), PARALLEL_SETTLE_MS))
@@ -3099,6 +3173,9 @@ async function replayCoveragePath(
   );
   return {
     actor,
+    continueWith(script) {
+      downstream = script;
+    },
     ...(!completedPrefix ||
     pending === undefined ||
     !atState(expected.value.ref)(snapshot)
@@ -3130,7 +3207,9 @@ async function searchCoverageEntry(
   check: (
     actor: DrivenActor,
     pending: PendingCoverageInvocation,
+    replay: { depth: number; continueWith(script: CaptainScript): void },
   ) => Promise<boolean>,
+  ordinaryControllerAttempts?: { used: number },
 ): Promise<CoverageSearchResult> {
   const budget = coverageRuns.getStore()!.coverage;
   const nodes = coverageNodes(captains, playbooks);
@@ -3195,6 +3274,14 @@ async function searchCoverageEntry(
   for (const node of nodes) {
     if (!reachable.has(coverageNodeKey(node))) continue;
     for (const witness of coverageRuns.getStore()?.witnesses ?? []) {
+      if (
+        ordinaryControllerAttempts !== undefined &&
+        witness.events.some(
+          (event) =>
+            event.type === 'PARSED_ACTION' && event.decision !== undefined,
+        )
+      )
+        continue;
       if (witness.events.length <= budget.maxInvocations)
         queue.unshift({ root: node, steps: [], witness });
     }
@@ -3205,7 +3292,7 @@ async function searchCoverageEntry(
     ...new Set(queue.map((path) => coverageNodeKey(path.root))),
   ];
   let familyCursor = 0;
-  let attempts = 0;
+  const attempts = ordinaryControllerAttempts ?? { used: 0 };
   let entered = false;
   let transitionCovered = false;
   const needsLiteral = () =>
@@ -3214,7 +3301,7 @@ async function searchCoverageEntry(
       false);
   const limitations = new Set<string>();
   let inputFailure: string | undefined;
-  while (queue.length > 0 && attempts < budget.maxAttempts) {
+  while (queue.length > 0 && attempts.used < budget.maxAttempts) {
     await coverageYield();
     let pathIndex = 0;
     for (let scanned = 0; scanned < rootFamilies.length; scanned++) {
@@ -3228,8 +3315,13 @@ async function searchCoverageEntry(
       break;
     }
     const [path] = queue.splice(pathIndex, 1);
-    attempts++;
-    let replay = await replayCoveragePath(machine, nodes, path);
+    attempts.used++;
+    let replay = await replayCoveragePath(
+      machine,
+      nodes,
+      path,
+      ordinaryControllerAttempts !== undefined,
+    );
     let covered = false;
     try {
       if (replay.inputFailure !== undefined) inputFailure = replay.inputFailure;
@@ -3238,7 +3330,12 @@ async function searchCoverageEntry(
         coverageNodeKey(replay.pending.node) === coverageNodeKey(target)
       ) {
         entered = true;
-        if (await check(replay.actor, replay.pending)) {
+        if (
+          await check(replay.actor, replay.pending, {
+            depth: path.steps.length + (path.witness?.events.length ?? 0) + 1,
+            continueWith: replay.continueWith,
+          })
+        ) {
           covered = true;
           transitionCovered = true;
           if (!needsLiteral()) return { covered: true, entered };
@@ -3247,14 +3344,19 @@ async function searchCoverageEntry(
         // authored prefix before considering successors, charging that replay
         // against the same attempt limit.
         replay.actor.stop();
-        if (attempts >= budget.maxAttempts) {
+        if (attempts.used >= budget.maxAttempts) {
           limitations.add(
             `exhausted ${budget.maxAttempts}-attempt path budget`,
           );
           break;
         }
-        attempts++;
-        replay = await replayCoveragePath(machine, nodes, path);
+        attempts.used++;
+        replay = await replayCoveragePath(
+          machine,
+          nodes,
+          path,
+          ordinaryControllerAttempts !== undefined,
+        );
       }
       const pending = replay.pending;
       if (pending === undefined) continue;
@@ -3296,6 +3398,8 @@ async function searchCoverageEntry(
         }
       }
       for (const outcome of ['onDone', 'onError'] as const) {
+        if (ordinaryControllerAttempts !== undefined && outcome === 'onError')
+          continue;
         for (const [index, arm] of transitionArms(
           node.value.invocation[outcome],
         ).entries()) {
@@ -3305,16 +3409,33 @@ async function searchCoverageEntry(
               next.kind === 'child'
                 ? dynamicPlaybookFields(next.value)
                 : undefined;
-            for (const result of coverageArmResults(
-              machine,
-              node,
-              outcome,
-              index,
-              context,
-              pending.input,
-              candidates,
-              dynamic,
-            )) {
+            const results =
+              ordinaryControllerAttempts !== undefined && node.kind === 'acting'
+                ? [
+                    ...controllerOutputs(
+                      node.value.binding,
+                      CONTROLLER_COMPLETION_V1,
+                    ),
+                  ].filter(
+                    (output) =>
+                      directlySelectedArm(
+                        machine,
+                        node.value,
+                        output,
+                        context,
+                      ) === index,
+                  )
+                : coverageArmResults(
+                    machine,
+                    node,
+                    outcome,
+                    index,
+                    context,
+                    pending.input,
+                    candidates,
+                    dynamic,
+                  );
+            for (const result of results) {
               nextSteps.push({ node, result, next });
             }
           }
@@ -3419,7 +3540,7 @@ async function searchCoverageEntry(
       if (
         (!covered || needsLiteral()) &&
         path.alternatives !== undefined &&
-        attempts < budget.maxAttempts
+        attempts.used < budget.maxAttempts
       ) {
         const next = path.alternatives.next();
         if (!next.done)
@@ -3827,8 +3948,10 @@ function controllerCaptainExitPlan(
     if (visited.has(currentKey)) continue;
     visited.add(currentKey);
 
-    for (const resultKey of Object.keys(current.captain.binding.result)) {
-      const nextOutput = synthOutput(current.captain.binding, resultKey);
+    for (const nextOutput of controllerOutputs(
+      current.captain.binding,
+      coverageRuns.getStore()?.controllerCompletionContract ?? null,
+    )) {
       const following = [
         ...current.following,
         { captain: current.captain, output: nextOutput },
@@ -3856,6 +3979,261 @@ function controllerCaptainExitPlan(
     }
   }
   return { following: [], outcome: 'dead' };
+}
+
+/** Prefer the shortest legal continuation, then drive it in the live actor. */
+function controllerExitOutput(
+  machine: MachineLike,
+  next: CaptainRef,
+  refs: readonly StateRef[],
+  captains: readonly CaptainRef[],
+  hub: StateRef | undefined,
+  nextContext: Record<string, unknown>,
+) {
+  let shortest = Infinity;
+  let chosen: Record<string, unknown> | undefined;
+  for (const candidate of controllerOutputs(
+    next.binding,
+    CONTROLLER_COMPLETION_V1,
+  )) {
+    const exit = controllerCaptainExitPlan(
+      machine,
+      next,
+      candidate,
+      refs,
+      captains,
+      hub,
+      nextContext,
+    );
+    const distance =
+      exit.outcome === 'planned' ? exit.following.length : Infinity;
+    if (
+      distance < shortest ||
+      (chosen === undefined &&
+        directTargetRef(machine, refs, next, candidate, nextContext) !==
+          undefined)
+    ) {
+      shortest = distance;
+      chosen = candidate;
+    }
+    if (distance === 0) break;
+  }
+  return chosen ?? null;
+}
+
+function passiveParkedLeaf(machine: MachineLike, ref: StateRef): boolean {
+  const state = ref.state;
+  return (
+    tagsOf(state).includes('playbook.parked') &&
+    state.states === undefined &&
+    state.invoke === undefined &&
+    !Object.hasOwn(state, 'always') &&
+    !Object.hasOwn(state, 'after') &&
+    !raisesEvent(machine, state.entry) &&
+    !raisesEvent(machine, state.exit)
+  );
+}
+
+/** DR-053 excludes only a last malformed-output arm shared with the error fallback. */
+function defensiveControllerFallback(
+  machine: MachineLike,
+  captain: CaptainRef,
+  refs: readonly StateRef[],
+  index: number,
+): boolean {
+  const rawDoneArms = transitionArms(captain.invocation.onDone);
+  const rawGuard = armGuard(rawDoneArms[index]);
+  const target = rawArmTarget(rawDoneArms[index]);
+  const targetRef =
+    target === undefined
+      ? undefined
+      : stateRefForTarget(refs, target, captain.ref);
+  return (
+    isControllerDecisionResult(captain.binding.result) &&
+    rawGuard === undefined &&
+    index === rawDoneArms.length - 1 &&
+    targetRef !== undefined &&
+    passiveParkedLeaf(machine, targetRef) &&
+    !rawDoneArms
+      .slice(0, index)
+      .some(
+        (otherArm) =>
+          stateRefForTarget(refs, rawArmTarget(otherArm) ?? '', captain.ref) ===
+          targetRef,
+      ) &&
+    transitionArms(captain.invocation.onError).some(
+      (errorArm, errorIndex, errorArms) =>
+        errorIndex === errorArms.length - 1 &&
+        armGuard(errorArm) === undefined &&
+        stateRefForTarget(refs, rawArmTarget(errorArm) ?? '', captain.ref) ===
+          targetRef,
+    )
+  );
+}
+
+/** Drive each required completion through the reached actor, with no guard-payload repair. */
+async function checkControllerResult(
+  machine: MachineLike,
+  captain: CaptainRef,
+  key: string,
+  refs: readonly StateRef[],
+  captains: readonly CaptainRef[],
+  candidates: readonly unknown[],
+  hub: StateRef | undefined,
+  observedArms: Set<number>,
+  resultByArm: Map<number, string>,
+): Promise<string[]> {
+  const run = coverageRuns.getStore()!;
+  const findings: string[] = [];
+  const attempts = { used: 0 };
+  const isDecision = isControllerDecisionResult(captain.binding.result);
+  const finals = refs.filter(
+    (ref) => ref.parent === undefined && ref.state.type === 'final',
+  );
+  const shutdown = finals.length === 1 ? finals[0] : undefined;
+  const parkedLeaves = refs.filter((ref) => passiveParkedLeaf(machine, ref));
+  let firstArm: number | undefined;
+  for (const status of controllerSettlementStatuses(
+    captain.binding,
+    key,
+    run.controllerCompletionContract,
+  )) {
+    const label = `state ${captain.binding.stateId}: controller result "${key}"${status === undefined ? '' : ` (settlement ${status})`}`;
+    run.controllerCase = label;
+    try {
+      const reached = await searchCoverageEntry(
+        machine,
+        { kind: 'acting', value: captain },
+        refs,
+        captains,
+        [],
+        candidates,
+        async (actor, pending, replay) => {
+          const output = synthOutput(captain.binding, key, status);
+          if (replay.depth > run.coverage.maxInvocations) {
+            findings.push(
+              `${label} unverified: exhausted ${run.coverage.maxInvocations}-invocation path depth`,
+            );
+            return true;
+          }
+          let depth = replay.depth;
+          let depthExceeded = false;
+          replay.continueWith(async (input, actorId) => {
+            const next = captains.find(
+              (candidate) =>
+                invocationActorId(machine, candidate) === actorId &&
+                captainPublicStateId(candidate) === input.stateId,
+            );
+            if (!next || input.parsedDecision !== undefined) return null;
+            if (++depth > run.coverage.maxInvocations) {
+              depthExceeded = true;
+              return null;
+            }
+            // Invocation input has been evaluated; wait until the parent has
+            // published the context established by the preceding transition.
+            await Promise.resolve();
+            const nextContext = actor.getSnapshot().context;
+            return controllerExitOutput(
+              machine,
+              next,
+              refs,
+              captains,
+              hub,
+              nextContext,
+            );
+          });
+          const before = actor.coverageTransitions.length;
+          const sourceId = resolvedStateNode(machine, captain.ref)?.id;
+          const eventType = invocationEvent(machine, captain, 'done').type;
+          const completion = () =>
+            actor.coverageTransitions
+              .slice(before)
+              .find(
+                (transition) =>
+                  transition.sourceId === sourceId &&
+                  transition.event?.type === eventType &&
+                  transition.event?.output === output,
+              );
+          pending.complete(output);
+          const finishedTurn = (snapshot: Snapshot) =>
+            (hub !== undefined && atState(hub)(snapshot)) ||
+            (snapshot.status === 'done' &&
+              shutdown !== undefined &&
+              atState(shutdown)(snapshot));
+          await settle(
+            actor,
+            (snapshot) =>
+              depthExceeded ||
+              snapshot.status === 'done' ||
+              (completion() !== undefined &&
+                (finishedTurn(snapshot) ||
+                  parkedLeaves.some((ref) => atState(ref)(snapshot)))),
+          );
+          const observed = completion();
+          const arm = observed?.armIndex;
+          if (
+            arm === undefined ||
+            arm < 0 ||
+            defensiveControllerFallback(machine, captain, refs, arm)
+          ) {
+            findings.push(`${label} has no reachable accepting transition`);
+            return true;
+          }
+          const targetName = rawArmTarget(
+            transitionArms(captain.invocation.onDone)[arm],
+          );
+          const target =
+            targetName === undefined
+              ? undefined
+              : stateRefForTarget(refs, targetName, captain.ref);
+          const targetId =
+            target === undefined
+              ? undefined
+              : resolvedStateNode(machine, target)?.id;
+          if (
+            targetId === undefined ||
+            observed?.targetIds.includes(targetId) !== true
+          ) {
+            findings.push(
+              `${label} did not reach its declared direct action target ${targetName ?? '(none)'}`,
+            );
+            return true;
+          }
+          observedArms.add(arm);
+          if (isDecision) {
+            const prior = resultByArm.get(arm);
+            if (prior !== undefined && prior !== key)
+              findings.push(
+                `${label} selects direct arm ${arm}, already selected by result "${prior}"`,
+              );
+            else resultByArm.set(arm, key);
+            if (firstArm !== undefined && firstArm !== arm)
+              findings.push(
+                `${label} selects direct arm ${arm}, expected ${firstArm} for this result`,
+              );
+            firstArm ??= arm;
+          }
+          if (depthExceeded)
+            findings.push(
+              `${label} unverified: exhausted ${run.coverage.maxInvocations}-invocation path depth`,
+            );
+          else if (!finishedTurn(actor.getSnapshot()))
+            findings.push(
+              `${label} reached neither the session hub nor a shutdown final`,
+            );
+          return true;
+        },
+        attempts,
+      );
+      if (!reached.covered)
+        findings.push(
+          `${label} remains unverified: ${reached.limitation ?? reached.inputFailure ?? 'no reachable uninjected entry'}`,
+        );
+    } finally {
+      delete run.controllerCase;
+    }
+  }
+  return findings;
 }
 
 interface CaptainProbe {
@@ -4684,8 +5062,12 @@ async function probeParallelJoins(
 export function fsmCoverageTestTimeout(
   fsmModule: unknown,
   coverage?: CoverageBudget,
+  controllerCompletionContract?: ControllerCompletionContract,
 ): number {
   const budget = resolveCoverageBudget(coverage);
+  const contract = resolveControllerCompletionContract(
+    controllerCompletionContract,
+  );
   const machine = findMachine(fsmModule);
   const config = machine.config;
   const refs = stateRefs(config);
@@ -4760,6 +5142,19 @@ export function fsmCoverageTestTimeout(
   }
   for (const captain of captains) {
     const resultKeys = Object.keys(captain.binding.result);
+    const resultCaseCounts = resultKeys.map(
+      (key) =>
+        controllerSettlementStatuses(captain.binding, key, contract).length,
+    );
+    const resultCases = resultCaseCounts.reduce(
+      (total, count) => total + count,
+      0,
+    );
+    if (controller && contract === CONTROLLER_COMPLETION_V1) {
+      // Each completion is driven from public entry, including when reaching a
+      // prose invocation through a prior decision.
+      pathSearches += resultCases + 1; // Include the reached onError drive.
+    }
     const guardedDoneArms = transitionArms(captain.invocation.onDone).filter(
       (arm) => armGuard(arm) !== undefined,
     ).length;
@@ -4800,8 +5195,10 @@ export function fsmCoverageTestTimeout(
     }
     captainSettles +=
       resultKeys.reduce(
-        (total, key) =>
-          total + (key === NEEDS_BOSS_REPLY ? 4 : controller ? 2 : 1),
+        (total, key, index) =>
+          total +
+          (key === NEEDS_BOSS_REPLY ? 4 : controller ? 2 : 1) *
+            resultCaseCounts[index]!,
         0,
       ) * SETTLE_MS;
     // One directly selectable onError arm is driven.
@@ -4813,18 +5210,18 @@ export function fsmCoverageTestTimeout(
     const resultCandidates =
       captain.binding.actor === 'script'
         ? 1 + MAX_SCRIPT_EXIT_STATUSES
-        : resultKeys.length;
+        : resultCases;
     guardProbeCalls +=
       resultCandidates * transitionArms(captain.invocation.onDone).length +
       guardedDoneArms *
         (captain.binding.actor === 'script'
           ? resultCandidates
-          : resultKeys.length * 2) +
+          : resultCases * 2) +
       errorArms;
     // Every result, the blank Boss-reply check, and onError enter through an
     // independently context-probed interrupt plan.
     guardProbeCalls +=
-      resultKeys.length + (resultKeys.includes(NEEDS_BOSS_REPLY) ? 1 : 0) + 1;
+      resultCases + (resultKeys.includes(NEEDS_BOSS_REPLY) ? 1 : 0) + 1;
   }
   const nodes = coverageNodes(captains, playbooks);
   const entryArmCount = [
@@ -4849,7 +5246,14 @@ export function fsmCoverageTestTimeout(
       const candidates =
         node.value.binding.actor === 'script'
           ? keys.length * MAX_SCRIPT_EXIT_STATUSES
-          : 2 * keys.length;
+          : 2 *
+            keys.reduce(
+              (total, key) =>
+                total +
+                controllerSettlementStatuses(node.value.binding, key, contract)
+                  .length,
+              0,
+            );
       // Target malformed-output probes and predecessor question revisits both
       // fit this allowance; real searches stop early on a satisfying target.
       return (
@@ -5055,7 +5459,12 @@ async function fsmCoverage(
     try {
       run.deadline = Math.min(
         run.deadline,
-        started + fsmCoverageTestTimeout(fsmModule, coverage),
+        started +
+          fsmCoverageTestTimeout(
+            fsmModule,
+            coverage,
+            controllerCompletionContract,
+          ),
       );
       await coverageYield(true);
       const schema = resolveArtifactSchemaForVerification({
@@ -5498,6 +5907,11 @@ async function runFsmCoverage(
     const errorEvent = invocationEvent(machine, captain, 'error');
     const rawDoneArms = transitionArms(captain.invocation.onDone);
     const onDoneArms = normalizeArms(captain.invocation.onDone);
+    const markedController =
+      isController &&
+      coverageRuns.getStore()?.controllerCompletionContract ===
+        CONTROLLER_COMPLETION_V1;
+    const observedControllerArms = new Set<number>();
     const controllerResultByArm = new Map<number, string>();
     let validatedQuestion:
       { output: Record<string, unknown>; wait: StateRef } | undefined;
@@ -5507,6 +5921,22 @@ async function runFsmCoverage(
     // Result names alone cannot distinguish authored failure from an orphan.
     for (const key of Object.keys(state.result)) {
       await coverageYield();
+      if (markedController) {
+        findings.push(
+          ...(await checkControllerResult(
+            machine,
+            captain,
+            key,
+            refs,
+            captains,
+            candidates,
+            initialRef,
+            observedControllerArms,
+            controllerResultByArm,
+          )),
+        );
+        continue;
+      }
       const output = synthOutput(state, key);
       const accepting = new Map<number, ProbeAssignment | undefined>();
       const acceptedOutputs = new Map<string, Record<string, unknown>>();
@@ -5521,45 +5951,11 @@ async function runFsmCoverage(
         ) {
           continue;
         }
-        // A controller's final defensive fallback rejects malformed actor
-        // output. It is not a second business action for a valid result,
-        // provided the parked leaf it enters cannot leave by itself.
-        const targetRef = stateRefForTarget(refs, target, captain.ref);
         if (
-          isControllerDecisionResult(state.result) &&
           rawGuard === undefined &&
-          index === rawDoneArms.length - 1 &&
-          targetRef !== undefined &&
-          tagsOf(targetRef.state).includes('playbook.parked') &&
-          targetRef.state.invoke === undefined &&
-          targetRef.state.states === undefined &&
-          !Object.hasOwn(targetRef.state, 'always') &&
-          !Object.hasOwn(targetRef.state, 'after') &&
-          !raisesEvent(machine, targetRef.state.entry) &&
-          !raisesEvent(machine, targetRef.state.exit) &&
-          !rawDoneArms
-            .slice(0, index)
-            .some(
-              (otherArm) =>
-                stateRefForTarget(
-                  refs,
-                  rawArmTarget(otherArm) ?? '',
-                  captain.ref,
-                ) === targetRef,
-            ) &&
-          transitionArms(captain.invocation.onError).some(
-            (errorArm, errorIndex, errorArms) =>
-              errorIndex === errorArms.length - 1 &&
-              armGuard(errorArm) === undefined &&
-              stateRefForTarget(
-                refs,
-                rawArmTarget(errorArm) ?? '',
-                captain.ref,
-              ) === targetRef,
-          )
-        ) {
+          defensiveControllerFallback(machine, captain, refs, index)
+        )
           continue;
-        }
         const guard = orderedArmPredicate(machine, rawDoneArms, index);
         if (guard === undefined) continue;
         if (isController) {
@@ -5888,33 +6284,35 @@ async function runFsmCoverage(
       // A prior unresolvable arm already owns the actionable finding, and makes
       // ordered reachability of later arms unsafe to evaluate.
       if (guard === undefined) continue;
-      const anyOutput = Object.keys(state.result).some((key) => {
-        const outputs = resultOutputCandidates(state, key, [
-          ...declaredGuard.probeValues,
-          ...candidates,
-        ]);
-        return (
-          outputs.some((candidate) =>
-            doneGuardSatisfiable(
-              guard,
-              doneEvent,
-              candidate,
-              candidates,
-              state.actor === 'script',
-              initialCoverageContext,
-            ),
-          ) ||
-          (state.actor !== 'script' &&
-            doneGuardSatisfiable(
-              guard,
-              doneEvent,
-              { guard: key },
-              candidates,
-              false,
-              initialCoverageContext,
-            ))
-        );
-      });
+      const anyOutput = markedController
+        ? observedControllerArms.has(index)
+        : Object.keys(state.result).some((key) => {
+            const outputs = resultOutputCandidates(state, key, [
+              ...declaredGuard.probeValues,
+              ...candidates,
+            ]);
+            return (
+              outputs.some((candidate) =>
+                doneGuardSatisfiable(
+                  guard,
+                  doneEvent,
+                  candidate,
+                  candidates,
+                  state.actor === 'script',
+                  initialCoverageContext,
+                ),
+              ) ||
+              (state.actor !== 'script' &&
+                doneGuardSatisfiable(
+                  guard,
+                  doneEvent,
+                  { guard: key },
+                  candidates,
+                  false,
+                  initialCoverageContext,
+                ))
+            );
+          });
       if (!anyOutput) {
         const targetName = rawArmTarget(arm);
         const target =
@@ -6049,6 +6447,56 @@ async function runFsmCoverage(
     }
 
     if (hasUnresolvableErrorGuard) continue;
+    if (markedController) {
+      // Reach the erroring invocation through the same legal predecessors as
+      // its result cases, retaining all assignments made on that public path.
+      const reached = await searchCoverageEntry(
+        machine,
+        { kind: 'acting', value: captain },
+        refs,
+        captains,
+        [],
+        candidates,
+        async (actor, pending) => {
+          const index = directlySelectedEventArm(
+            machine,
+            rawErrorArms,
+            { ...errorEvent, error: forcedError },
+            actor.getSnapshot().context,
+          );
+          if (index === undefined) return false;
+          const name = rawArmTarget(rawErrorArms[index]);
+          const target =
+            name === undefined
+              ? undefined
+              : stateRefForTarget(refs, name, captain.ref);
+          const before = actor.coverageTransitions.length;
+          const sourceId = resolvedStateNode(machine, captain.ref)?.id;
+          pending.complete(forcedError);
+          return settle(
+            actor,
+            (snapshot) =>
+              (target === undefined
+                ? name === undefined && leftState(captain.ref)(snapshot)
+                : atState(target)(snapshot)) &&
+              actor.coverageTransitions
+                .slice(before)
+                .some(
+                  (observed) =>
+                    observed.sourceId === sourceId &&
+                    observed.armIndex === index &&
+                    observed.event?.type === errorEvent.type,
+                ),
+          );
+        },
+        { used: 0 },
+      );
+      if (!reached.covered)
+        findings.push(
+          `state ${stateKey}: onError transition remains unverified: ${reached.limitation ?? reached.inputFailure ?? 'no reachable error target'}`,
+        );
+      continue;
+    }
     let directErrorArm: number | undefined;
     let errorDriveSafe = true;
     for (const [index, arm] of rawErrorArms.entries()) {
@@ -6174,7 +6622,7 @@ describe(${suiteName}, () => {
       'utf8',
     );
     expect(await checkFsmCoverage(fsm, { coverage, controllerCompletionContract, sourceText${opts.artifactSchema === undefined ? '' : `, artifactSchema: ${opts.artifactSchema}`} })).toEqual([]);
-  }, fsmCoverageTestTimeout(fsm, coverage));
+  }, fsmCoverageTestTimeout(fsm, coverage, controllerCompletionContract));
 });
 `;
 }

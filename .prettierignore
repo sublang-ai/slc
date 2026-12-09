@@ -8,5 +8,8 @@ pipelines/playbook/materialize-link.mjs
 pipelines/playbook/prefix-prompts.mjs
 pipelines/playbook/workflow-contracts.json
 
+# Archived controller fixtures are replayed byte for byte.
+test/fixtures/captain-controller/*.fsm.ts
+
 # Markdown is hand-authored (specs follow their own conventions, e.g. meta-25).
 *.md
