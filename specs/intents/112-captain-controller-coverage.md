@@ -5,7 +5,7 @@
 
 ## Status
 
-Task 1 is complete and Task 2 is next.
+Tasks 1 and 2 are complete and Task 3 is next.
 Boss accepted [DR-069](../decisions/069-controller-completion-coverage.md) with finding 6 assigned to Task 1.
 One independent review of the cumulative implementation follows the final Coder task.
 

@@ -12,6 +12,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { selectControllerCompletionContract } from '../src/controller-completion-contract.ts';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const pipelineDir = join(repoRoot, 'pipelines', 'playbook');
@@ -81,10 +82,12 @@ const files = new Set([
   ...definitions.map((name) => `${name}.md`),
   ...Object.values(publishedInputs.closures).flat(),
 ]);
+const verified = new Map();
 for (const filename of files) {
   const upstream = readFileSync(join(playbookRoot, 'slc', filename), 'utf8');
   const vendored = readFileSync(join(pipelineDir, filename), 'utf8');
   if (vendored === upstream) {
+    verified.set(filename, vendored);
     console.log(
       `${filename}: matches @sublang/playbook@${expectedPlaybookVersion}`,
     );
@@ -110,7 +113,15 @@ for (const [phase, inputs] of Object.entries(publishedInputs.closures)) {
   }
 }
 
-if (failed) process.exitCode = 1;
+if (failed) {
+  process.exitCode = 1;
+} else {
+  const contract = selectControllerCompletionContract(
+    verified.get('gears2fsm.md'),
+    verified.get('link.md'),
+  );
+  console.log(`controller completion contract: ${contract ?? 'unmarked'}`);
+}
 
 function firstDifference(expected, actual) {
   const expectedLines = expected.split('\n');
