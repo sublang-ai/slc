@@ -1033,7 +1033,9 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
       expect(test).toContain(
         '"maxInvocations":8,"maxAttempts":64,"maxDurationMs":900000',
       );
-      expect(test).toContain('fsmCoverageTestTimeout(fsm, coverage)');
+      expect(test).toContain(
+        'fsmCoverageTestTimeout(fsm, coverage, controllerCompletionContract)',
+      );
     }
     expect(await readFile(latest, 'utf8')).toBe(historyBefore);
     expect(

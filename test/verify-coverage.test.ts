@@ -33,6 +33,7 @@ import {
   setup,
 } from 'xstate';
 
+import { CONTROLLER_COMPLETION_V1 } from '../src/controller-contract-value.js';
 import {
   checkFsmCoverage,
   FsmCoverageDeadlineError,
@@ -6459,6 +6460,26 @@ describe('generateFsmCoverageTest / emitFsmCoverageTest', () => {
     );
   });
 
+  it('budgets required controller settlements under the selected contract and ceiling', () => {
+    const fsm = { machine: controllerMachine() };
+    const coverage = {
+      maxAttempts: 1,
+      maxInvocations: 2,
+      maxDurationMs: 1_800_000,
+    };
+    expect(fsmCoverageTestTimeout(fsm, coverage, null)).toBe(122_200);
+    expect(
+      fsmCoverageTestTimeout(fsm, coverage, CONTROLLER_COMPLETION_V1),
+    ).toBeGreaterThan(122_200);
+    expect(
+      fsmCoverageTestTimeout(
+        fsm,
+        { ...coverage, maxDurationMs: 122_200 },
+        CONTROLLER_COMPLETION_V1,
+      ),
+    ).toBe(122_200);
+  });
+
   it('emits a test that reads the artifact source and runs the checker', async () => {
     const artifactDir = await mkdtemp(join(tmpdir(), 'slc-verify-cov-'));
     try {
@@ -6499,7 +6520,9 @@ describe('generateFsmCoverageTest / emitFsmCoverageTest', () => {
       expect(content).toContain(
         'checkFsmCoverage(fsm, { coverage, controllerCompletionContract, sourceText })',
       );
-      expect(content).toContain('}, fsmCoverageTestTimeout(fsm, coverage));');
+      expect(content).toContain(
+        '}, fsmCoverageTestTimeout(fsm, coverage, controllerCompletionContract));',
+      );
     } finally {
       await rm(artifactDir, { recursive: true, force: true });
     }
@@ -6514,7 +6537,9 @@ describe('generateFsmCoverageTest / emitFsmCoverageTest', () => {
     });
     expect(generated).toContain('new URL("./flow.fsm.ts", import.meta.url)');
     expect(generated).toContain('reaches every declared transition');
-    expect(generated).toContain('}, fsmCoverageTestTimeout(fsm, coverage));');
+    expect(generated).toContain(
+      '}, fsmCoverageTestTimeout(fsm, coverage, controllerCompletionContract));',
+    );
   });
 
   it('quotes generated strings and comments for punctuation-heavy basenames', () => {
