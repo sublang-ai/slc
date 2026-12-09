@@ -233,7 +233,7 @@ describe('recorded Captain coverage (verification-87)', () => {
     return finding as string;
   }
 
-  it('distinguishes fresh and independent CLI checks of the same recorded bytes (cli-55)', async () => {
+  it('enforces the CLI definition modes and their usage rules (cli-55)', async () => {
     const definitions = await definitionsWith(declaration);
     const { source, target } = await stageStandalone(fixtures.reconciled);
     const receipt = controllerContractEvidencePath(target);
@@ -250,6 +250,7 @@ describe('recorded Captain coverage (verification-87)', () => {
       code: 0,
       report: { status: 'verified', findings: [] },
     });
+    expect(await readFile(receipt, 'utf8')).toBe(evidence);
     expect(
       await standalone(target, ['--definitions', definitions]),
     ).toMatchObject({
@@ -259,28 +260,38 @@ describe('recorded Captain coverage (verification-87)', () => {
         findings: [expect.stringContaining('conflicting with')],
       },
     });
-    await expect(
-      invoke(
-        process.execPath,
-        [
-          join(repository, 'dist', 'cli.js'),
-          'check',
-          'fsm',
-          source,
-          target,
-          '--definitions',
-          definitions,
-          '--producer-definitions',
-          definitions,
-        ],
-        { cwd: root },
-      ),
-    ).rejects.toMatchObject({
-      code: 1,
-      stdout: '',
-      stderr: expect.stringContaining('usage: slc check fsm'),
-    });
     expect(await readFile(receipt, 'utf8')).toBe(evidence);
+
+    const fsm = ['fsm', source, target];
+    const link = ['link', join(root, 'captain.playbook.ts'), target];
+    for (const args of [
+      [
+        ...fsm,
+        '--definitions',
+        definitions,
+        '--producer-definitions',
+        definitions,
+      ],
+      [...fsm, '--definitions'],
+      [...fsm, '--producer-definitions'],
+      [...link, '--definitions', definitions],
+      [...link, '--producer-definitions', definitions],
+    ]) {
+      await expect(
+        invoke(
+          process.execPath,
+          [join(repository, 'dist', 'cli.js'), 'check', ...args],
+          { cwd: root, timeout: 30_000 },
+        ),
+        args.join(' '),
+      ).rejects.toMatchObject({
+        code: 1,
+        stdout: '',
+        stderr: expect.stringContaining(
+          'usage: slc check fsm accepts either --definitions <directory> or --producer-definitions <directory>',
+        ),
+      });
+    }
   });
 
   it('accepts the recorded reconciled FSM at the marked producer gate and standalone check', async () => {
