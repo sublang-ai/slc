@@ -4,6 +4,7 @@
 import { execFile } from 'node:child_process';
 import {
   cp,
+  mkdir,
   mkdtemp,
   readFile,
   rename,
@@ -26,10 +27,14 @@ import {
 import {
   controllerContractEvidencePath,
   resolveArtifactControllerContract,
+  serializeControllerContractEvidence,
 } from '../src/controller-contract-evidence.js';
 import { CONTROLLER_COMPLETION_V1 } from '../src/controller-contract-value.js';
 import { hashBytes } from '../src/hash.js';
-import { reservedSlcPipelineDir } from '../src/resolver.js';
+import {
+  defaultPlaybookLinkTarget,
+  reservedSlcPipelineDir,
+} from '../src/resolver.js';
 import { runSlc } from '../src/runner.js';
 import {
   emitVerifierSupport,
@@ -39,8 +44,12 @@ import { readCaptainFixtures } from './captain-controller-fixture.js';
 
 const repository = fileURLToPath(new URL('../', import.meta.url));
 const lockedDefinitions = reservedSlcPipelineDir();
+const runtime = defaultPlaybookLinkTarget();
 const invoke = promisify(execFile);
-const declaration = `## Controller completion contract\n\n${CONTROLLER_COMPLETION_V1}`;
+const heading = '## Controller completion contract';
+const declaration = `${heading}\n\n${CONTROLLER_COMPLETION_V1}`;
+const unknownIdentifier = 'sublang.playbook.controller-completion.v999';
+const unknownDeclaration = `${heading}\n\n${unknownIdentifier}`;
 
 const legacyFindings = [
   'state deciding: result "respond" has no reachable accepting transition',
@@ -81,19 +90,28 @@ describe('recorded Captain coverage (verification-87)', () => {
     if (root) await rm(root, { recursive: true, force: true });
   });
 
-  async function definitionsWith(addition: string) {
+  async function definitionsWith(
+    producerAddition: string | null,
+    linkerAddition = producerAddition,
+  ) {
     const definitions = join(root, 'definitions', 'playbook');
     await cp(lockedDefinitions, definitions, { recursive: true });
-    if (addition)
-      await Promise.all(
-        ['gears2fsm.md', 'link.md'].map(async (name) => {
-          const path = join(definitions, name);
+    await Promise.all(
+      (
+        [
+          ['gears2fsm.md', producerAddition],
+          ['link.md', linkerAddition],
+        ] as const
+      ).map(async ([name, addition]) => {
+        const path = join(definitions, name);
+        if (addition === null) await rm(path);
+        else if (addition)
           await writeFile(
             path,
             `${await readFile(path, 'utf8')}\n\n${addition}\n`,
           );
-        }),
-      );
+      }),
+    );
     return definitions;
   }
 
@@ -113,7 +131,7 @@ describe('recorded Captain coverage (verification-87)', () => {
           );
           target = request.target;
           await writeFile(target, fsm);
-          return { status: 'ok' };
+          return { status: 'ok', diagnostics: [] };
         },
       },
     });
@@ -123,6 +141,32 @@ describe('recorded Captain coverage (verification-87)', () => {
       );
     expect(hashBytes(await readFile(target)), target).toBe(hashBytes(fsm));
     return { result, target };
+  }
+
+  async function standalone(target: string, ...args: string[]) {
+    const { code, stdout } = await invoke(
+      process.execPath,
+      [
+        join(repository, 'dist', 'cli.js'),
+        'check',
+        'fsm',
+        join(root, 'captain.gears.md'),
+        target,
+        ...args,
+      ],
+      {
+        cwd: root,
+        env: { ...process.env, XDG_CONFIG_HOME: join(root, 'config') },
+        timeout: 30_000,
+      },
+    ).then(
+      ({ stdout }) => ({ code: 0, stdout }),
+      (error: { code: unknown; stdout: string }) => {
+        if (error.code !== 1) throw error;
+        return { code: 1, stdout: error.stdout };
+      },
+    );
+    return { code, report: JSON.parse(stdout) };
   }
 
   it('accepts the recorded reconciled FSM at the marked producer gate and standalone check', async () => {
@@ -136,23 +180,14 @@ describe('recorded Captain coverage (verification-87)', () => {
       fsmSha256: hashBytes(fixtures.reconciled),
       controllerCompletionContract: CONTROLLER_COMPLETION_V1,
     });
-    const { stdout } = await invoke(
-      process.execPath,
-      [
-        join(repository, 'dist', 'cli.js'),
-        'check',
-        'fsm',
-        join(root, 'captain.gears.md'),
-        target,
-        '--definitions',
-        definitions,
-      ],
-      { cwd: root, timeout: 30_000 },
-    );
-    expect(JSON.parse(stdout)).toMatchObject({
-      status: 'verified',
-      findings: [],
-    });
+    for (const schema of [[], [runtime]]) {
+      expect(
+        await standalone(target, ...schema, '--definitions', definitions),
+      ).toMatchObject({
+        code: 0,
+        report: { status: 'verified', findings: [] },
+      });
+    }
   }, 60_000);
 
   it('rejects the fresh witness before controller replay under the marked pair', async () => {
@@ -160,27 +195,133 @@ describe('recorded Captain coverage (verification-87)', () => {
     const { result, target } = await produce(fixtures.fresh, definitions);
     expect(result.ok).toBe(false);
     expect(result.diagnostics.join('\n')).toContain(startupOverrideFinding);
-    const fsm = await loadFsmModule(target);
-    const controllerCompletionContract =
-      await resolveArtifactControllerContract(
+    for (const schema of [[], [runtime]]) {
+      expect(
+        await standalone(target, ...schema, '--definitions', definitions),
+      ).toMatchObject({
+        code: 1,
+        report: { status: 'failed', findings: [startupOverrideFinding] },
+      });
+    }
+  }, 60_000);
+
+  it.each([
+    {
+      name: 'identifier on the producer alone',
+      additions: [declaration, ''],
+      problems: [JSON.stringify(CONTROLLER_COMPLETION_V1), 'unmarked'],
+    },
+    {
+      name: 'identifier on the linker alone',
+      additions: ['', declaration],
+      problems: ['unmarked', JSON.stringify(CONTROLLER_COMPLETION_V1)],
+    },
+    {
+      name: 'different identifiers',
+      additions: [declaration, unknownDeclaration],
+      problems: [
+        JSON.stringify(CONTROLLER_COMPLETION_V1),
+        JSON.stringify(unknownIdentifier),
+      ],
+    },
+    {
+      name: 'matching unknown identifiers',
+      additions: [unknownDeclaration, unknownDeclaration],
+      problems: [
+        JSON.stringify(unknownIdentifier),
+        JSON.stringify(unknownIdentifier),
+      ],
+    },
+    {
+      name: 'duplicate section',
+      additions: [`${declaration}\n\n${declaration}`, declaration],
+      problems: [
+        'duplicate contract section',
+        JSON.stringify(CONTROLLER_COMPLETION_V1),
+      ],
+    },
+    {
+      name: 'empty section',
+      additions: [declaration, heading],
+      problems: [
+        JSON.stringify(CONTROLLER_COMPLETION_V1),
+        'contract section must contain one bare identifier',
+      ],
+    },
+    {
+      name: 'unreadable selected linker',
+      additions: [declaration, null],
+      problems: [JSON.stringify(CONTROLLER_COMPLETION_V1), 'unreadable'],
+    },
+    {
+      name: 'recorded evidence conflicts with the target definitions',
+      additions: [declaration, declaration],
+      problems: undefined,
+    },
+  ] as const)(
+    'refuses $name before checking the fresh controller witness',
+    async ({ additions, problems }) => {
+      const [producerAddition, linkerAddition] = additions;
+      const definitions = await definitionsWith(
+        producerAddition,
+        linkerAddition,
+      );
+      const receipt = controllerContractEvidencePath(
+        join(root, 'captain.playbook', 'captain.fsm.ts'),
+      );
+      if (problems === undefined) {
+        await mkdir(join(root, 'captain.playbook', '.slc-verify'), {
+          recursive: true,
+        });
+        await writeFile(
+          receipt,
+          serializeControllerContractEvidence(fixtures.fresh, null),
+        );
+      }
+      // The fresh fixture fails witness validation under a compatible pair.
+      // These cases must stop before the checker gets to that witness.
+      const { result, target } = await produce(fixtures.fresh, definitions);
+      const refusal = await standalone(
         target,
-        fixtures.fresh,
+        runtime,
+        '--definitions',
         definitions,
       );
-    expect(controllerCompletionContract).toBe(CONTROLLER_COMPLETION_V1);
-    for (const schema of [{}, { artifactSchema: 3 }] as const) {
-      const findings = await checkGearsFsmArtifact(
-        fixtures.gears.toString(),
-        fsm,
-        {
-          ...schema,
-          controllerCompletionContract,
-          sourceText: fixtures.fresh.toString(),
+      expect(refusal).toMatchObject({
+        code: 1,
+        report: {
+          status: 'failed',
+          category: 'environment',
+          findings: [
+            expect.stringContaining(
+              'environment: unsupported controller completion contract',
+            ),
+          ],
         },
+      });
+      const [finding] = refusal.report.findings;
+      const producer = join(definitions, 'gears2fsm.md');
+      const linker = join(definitions, 'link.md');
+      if (problems === undefined)
+        expect(finding).toContain(
+          `${receipt} declares unmarked, conflicting with ${producer} and ${linker} (both "${CONTROLLER_COMPLETION_V1}")`,
+        );
+      else {
+        expect(finding).toContain(`${producer}: ${problems[0]}`);
+        expect(finding).toContain(`${linker}: ${problems[1]}`);
+      }
+      expect(finding).toMatch(/compatible (?:.+ )?definition pair and checker/);
+      expect(result).toMatchObject({
+        ok: false,
+        cause: { category: 'environment', source: 'compiler-diagnostic' },
+      });
+      expect(result.diagnostics.join('\n')).toContain(finding);
+      expect(result.diagnostics.join('\n')).not.toContain(
+        startupOverrideFinding,
       );
-      expect(findings).toEqual([startupOverrideFinding]);
-    }
-  });
+    },
+    60_000,
+  );
 
   async function replayEmission(artifactDir: string, expected: string[]) {
     const relocated = join(root, 'relocated');
@@ -263,8 +404,93 @@ describe('recorded Captain coverage (verification-87)', () => {
     expect(report).toMatchObject({ numPassedTests: 2, numFailedTests: 0 });
   }, 120_000);
 
+  it('requires the witnessed public close at the producer gate and in relocated emitted coverage', async () => {
+    const definitions = await definitionsWith(declaration);
+    const witness = {
+      schema: 'sublang.slc.coverage-witnesses.v1',
+      entries: [
+        {
+          events: [
+            {
+              type: 'PARSED_ACTION',
+              bossText: 'Close delivered',
+              decision: { action: 'runtime', actionId: 'close-delivered' },
+            },
+          ],
+        },
+      ],
+    };
+    const witnessed = `${fixtures.reconciled}\nexport const coverageWitnesses = ${JSON.stringify(witness)};\n`;
+    const { result, target } = await produce(
+      Buffer.from(witnessed),
+      definitions,
+    );
+    expect(result.ok, result.diagnostics.join('\n')).toBe(true);
+    expect(
+      await standalone(target, '--definitions', definitions),
+    ).toMatchObject({
+      code: 0,
+      report: { status: 'verified', findings: [] },
+    });
+
+    const ignoredEntry =
+      "  PARSED_ACTION: { guard: 'parsedAction', target: 'deciding', actions: 'receiveTurn' },";
+    expect(witnessed.split(ignoredEntry)).toHaveLength(2);
+    const artifactDir = join(root, 'origin');
+    await emitVerifierSupport(artifactDir);
+    const findings: string[] = [];
+    for (const [basename, source] of [
+      ['witnessed', witnessed],
+      ['ignored-event', witnessed.replace(ignoredEntry, '')],
+    ]) {
+      await writeFile(join(artifactDir, `${basename}.fsm.ts`), source);
+      const emission = await emitFsmCoverageTest({
+        artifactDir,
+        basename,
+        verifyModule: VERIFIER_SUPPORT_MODULE,
+        controllerCompletionContract: CONTROLLER_COMPLETION_V1,
+      });
+      if (basename === 'witnessed') expect(emission.diagnostics).toEqual([]);
+      else {
+        expect(emission.diagnostics).toHaveLength(3);
+        expect(emission.diagnostics).toEqual(
+          expect.arrayContaining(
+            ['ok', 'rejected', 'failed'].map((status) =>
+              expect.stringMatching(
+                new RegExp(
+                  `^fsm coverage: .*witness.*"runtime".*\\b${status}\\b.*PARSED_ACTION`,
+                  'i',
+                ),
+              ),
+            ),
+          ),
+        );
+        findings.push(
+          ...emission.diagnostics.map((message) =>
+            message.replace(/^fsm coverage: /, ''),
+          ),
+        );
+      }
+    }
+    await rm(definitions, { recursive: true, force: true });
+    const report = await replayEmission(artifactDir, findings);
+    expect(report).toMatchObject({ numPassedTests: 1, numFailedTests: 1 });
+  }, 120_000);
+
   it('reproduces all twelve recorded findings through the real unmarked emitter and its generated suite', async () => {
     const definitions = await definitionsWith('');
+    const producer = await produce(fixtures.reconciled, definitions);
+    expect(producer.result.ok).toBe(false);
+    for (const finding of legacyFindings)
+      expect(producer.result.diagnostics.join('\n')).toContain(finding);
+    const defaultCheck = await standalone(producer.target);
+    expect(defaultCheck).toEqual(
+      await standalone(producer.target, '--definitions', definitions),
+    );
+    expect(defaultCheck).toMatchObject({
+      code: 1,
+      report: { status: 'failed', findings: legacyFindings },
+    });
     const artifactDir = join(root, 'origin');
     await emitVerifierSupport(artifactDir);
     const target = join(artifactDir, 'captain.fsm.ts');
@@ -293,9 +519,15 @@ describe('recorded Captain coverage (verification-87)', () => {
     const definitions = await definitionsWith(
       `\`\`\`md\n${declaration}\n\`\`\``,
     );
-    const { result } = await produce(fixtures.reconciled, definitions);
+    const { result, target } = await produce(fixtures.reconciled, definitions);
     expect(result.ok).toBe(false);
     for (const finding of legacyFindings)
       expect(result.diagnostics.join('\n')).toContain(finding);
+    expect(
+      await standalone(target, '--definitions', definitions),
+    ).toMatchObject({
+      code: 1,
+      report: { status: 'failed', findings: legacyFindings },
+    });
   }, 60_000);
 });
