@@ -150,7 +150,7 @@ When invoked as `slc check types <target>`, `slc check fsm <gears> <fsm> [runtim
 | --- | --- |
 | `--definitions <directory>` | After the FSM paths, check an existing FSM against the specified producer and linker definitions and any recorded receipt. |
 | `--producer-definitions <directory>` | After the FSM paths, check a freshly produced FSM against those definitions alone, leaving the receipt untouched. |
-| Either option on another check, a missing directory argument, or both options | Report a usage error. |
+| Either option on another check, a missing directory argument, or both options | Exit unsuccessfully with usage on standard error naming both FSM definition options and their directory arguments, without a JSON report. |
 
 ## Verification
 
@@ -265,7 +265,13 @@ When subprocess integration invokes help and compiles fixtures from an empty dir
 
 ### cli-55
 
-When the integration suite runs the built `slc check fsm` on a recorded Captain with an unmarked receipt for its exact bytes and marked target definitions, it shall verify that `--producer-definitions` succeeds, `--definitions` reports an environment conflict, both leave the receipt intact, and supplying both options produces a usage error [[cli-54](#cli-54)].
+When the integration suite runs the built `slc check` with varied definition options using a recorded Captain with an unmarked receipt for its exact bytes and marked target definitions, it shall verify the applicable outcome:
+
+| Invocation | Required outcome |
+| --- | --- |
+| `fsm` with `--producer-definitions <directory>` | Succeed and leave the receipt intact [[cli-54](#cli-54)]. |
+| `fsm` with `--definitions <directory>` | Report an environment conflict and leave the receipt intact [[cli-54](#cli-54)]. |
+| `fsm` with both options, `fsm` with either option missing its directory, or `link` with either option and its directory | Exit unsuccessfully with FSM definition-option usage on standard error and no JSON report [[cli-54](#cli-54)]. |
 
 ## References
 

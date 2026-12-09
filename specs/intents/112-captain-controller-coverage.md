@@ -5,7 +5,7 @@
 
 ## Status
 
-Coder work on all five tasks is complete. Independent implementation review raised findings 7–13. Boss acceptance remains pending.
+Coder work on all five tasks is complete. The implementation review and follow-up raised findings 7–14, addressed by the two review fixes. Boss acceptance remains pending.
 Boss accepted [DR-069](../decisions/069-controller-completion-coverage.md) with finding 6 assigned to Task 1.
 Boss handles publication of the local branch after review.
 
