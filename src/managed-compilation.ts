@@ -63,13 +63,25 @@ export async function managedCompilation(
   deps: SlcDeps,
   run: (argv: readonly string[], deps: SlcDeps) => Promise<SlcResult>,
 ): Promise<SlcResult> {
+  async function runWithCause(runDeps: SlcDeps): Promise<SlcResult> {
+    const result = await run(argv, runDeps);
+    if (!result.ok && !result.clarification)
+      result.cause = {
+        category: runDeps.signal?.aborted
+          ? 'canceled'
+          : checkFailureCategory(result.diagnostics),
+        source: 'compiler-diagnostic',
+      };
+    return result;
+  }
+
   let invocation;
   try {
     invocation = parseInvocation(argv);
   } catch {
-    return run(argv, deps);
+    return runWithCause(deps);
   }
-  if (invocation.pipeline !== 'playbook') return run(argv, deps);
+  if (invocation.pipeline !== 'playbook') return runWithCause(deps);
   const cwd = resolve(deps.cwd ?? process.cwd());
   let dir: string;
   let stem: string;
@@ -119,7 +131,7 @@ export async function managedCompilation(
     }).basename;
     dir = artifactDir(cwd, stem, 'playbook');
   } catch {
-    return run(argv, deps);
+    return runWithCause(deps);
   }
   const entry = join(cwd, stem + '.mjs');
   const manifestPath = join(dir, 'build-manifest.json');
@@ -309,7 +321,6 @@ export async function managedCompilation(
             invalidReuse = true;
           }
         } else invalidReuse = true;
-        const args = argv;
         const finalize = async (candidate: SlcResult): Promise<SlcResult> => {
           let checked = candidate;
           if (checked.ok && checked.outputs.includes(entry)) {
@@ -384,7 +395,7 @@ export async function managedCompilation(
           }
           return checked;
         };
-        result = await run(args, {
+        result = await runWithCause({
           ...deps,
           finalize,
           revalidateReuse: invalidReuse,
@@ -400,13 +411,6 @@ export async function managedCompilation(
             deps.progress?.(event);
           },
         });
-        if (!result.ok && !result.clarification)
-          result.cause = {
-            category: deps.signal?.aborted
-              ? 'canceled'
-              : checkFailureCategory(result.diagnostics),
-            source: 'compiler-diagnostic',
-          };
         await auditEvent('invocation-finish', result);
         await writeFile(
           join(attempt, 'result.json'),

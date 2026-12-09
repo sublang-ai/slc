@@ -3,12 +3,14 @@
 
 import { execFile } from 'node:child_process';
 import {
+  copyFile,
   cp,
   mkdir,
   mkdtemp,
   readFile,
   realpath,
   rm,
+  symlink,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -362,4 +364,82 @@ it.each([
   expect(producerDiagnostic).toContain(fixture.producerFinding);
   expect(linkerDiagnostic).toContain(linker);
   expect(linkerDiagnostic).toContain(fixture.linkerFinding);
+});
+
+it('reports an incompatible custom definition pair after the Coder without requesting repair', async () => {
+  const cwd = await mkdtemp(join(root, 'post-coder-'));
+  const definitions = join(cwd, 'controller');
+  const producer = join(definitions, 'gears2fsm.md');
+  const linker = join(definitions, 'link.md');
+  const source = join(cwd, 'captain.gears.md');
+  const target = join(cwd, 'captain.controller', 'captain.fsm.ts');
+  const lockedProducer = await readFile(
+    join(lockedDefinitions, 'gears2fsm.md'),
+    'utf8',
+  );
+  await mkdir(definitions);
+  await Promise.all([
+    writeFile(
+      producer,
+      `${lockedProducer}\n\n## Controller completion contract\n\n${CONTROLLER_COMPLETION_V1}\n`,
+    ),
+    copyFile(join(lockedDefinitions, 'link.md'), linker),
+    writeFile(source, captain.gears),
+    symlink(
+      join(repository, 'node_modules'),
+      join(cwd, 'node_modules'),
+      'junction',
+    ),
+  ]);
+
+  const calls: string[] = [];
+  const result = await runSlc(['controller.gears2fsm', source], {
+    cwd,
+    resolver: createPipelineResolver([cwd]),
+    executor: createConfiguredExecutor(
+      { agent: 'codex', reviewer: { agent: 'claude-code' } },
+      {
+        cwd,
+        adapterFactory: (agent) => ({
+          agent,
+          async isAvailable() {
+            return true;
+          },
+          async *run() {
+            calls.push(agent);
+            if (agent === 'codex') await writeFile(target, captain.reconciled);
+            yield {
+              type: 'done',
+              agent,
+              timestamp: 1,
+              sessionId: agent,
+              payload: {
+                status: 'success',
+                result:
+                  agent === 'codex' ? 'Wrote the Captain FSM.' : 'NO_FINDINGS',
+                usage: { toolUses: 0 },
+                durationMs: 1,
+              },
+            };
+          },
+        }),
+      },
+    ),
+  });
+
+  expect(calls, result.diagnostics.join('\n')).toEqual(['codex']);
+  expect(await readFile(target)).toEqual(captain.reconciled);
+  await expect(
+    readFile(controllerContractEvidencePath(target)),
+  ).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(result, result.diagnostics.join('\n')).toMatchObject({
+    ok: false,
+    outputs: [],
+    cause: { category: 'environment', source: 'compiler-diagnostic' },
+    diagnostics: [
+      expect.stringContaining(
+        `environment: unsupported controller completion contract: ${producer}: "${CONTROLLER_COMPLETION_V1}"; ${linker}: unmarked. Use a compatible definition pair and checker.`,
+      ),
+    ],
+  });
 });
