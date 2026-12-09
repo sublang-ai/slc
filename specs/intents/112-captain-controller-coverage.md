@@ -5,9 +5,9 @@
 
 ## Status
 
-Tasks 1 through 4 are complete and Task 5 is next.
+Coder work on all five tasks is complete. Independent implementation review and Boss acceptance are pending.
 Boss accepted [DR-069](../decisions/069-controller-completion-coverage.md) with finding 6 assigned to Task 1.
-One independent review of the cumulative implementation follows the final Coder task.
+Boss handles publication of the local branch after review.
 
 ## Intent
 
@@ -20,8 +20,18 @@ Work locally on `fix/captain-coverage-probes` for Boss to publish by hand.
 - [x] An adoption test specification whose assertions have observable outcomes.
 - [x] Controller contract selection shared by adoption checks, compiler gates, standalone and retained checks, independent artifact review and emitted suites.
 - [x] Coverage of uninjected decision completions, with portable positive and negative regressions from the three recorded inputs.
-- [ ] Coverage of witnessed host selections, including the injected close and its wrong-route controls.
-- [ ] Final verification results and a handoff that a Playbook run can use to correct its definitions, Captain and linked adapter.
+- [x] Coverage of witnessed host selections, including the injected close and its wrong-route controls.
+- [x] Final verification results and a handoff that a Playbook run can use to correct its definitions, Captain and linked adapter.
+
+### Handoff to Playbook
+
+Apply these changes to the Captain work on `close-run-as-delivered`. The locked Playbook 20.0.0 definitions are unmarked and reproduce the twelve findings on the reconciled FSM. The marked fixture pair accepts that same FSM. The fresh FSM has a separate startup-witness defect.
+
+1. In both `slc/gears2fsm.md` and `slc/link.md`, add a top-level `## Controller completion contract` section with the single nonblank line `sublang.playbook.controller-completion.v1`. Document the matching producer and linker semantics in [[self-hosting-21](../packages/self-hosting.md#self-hosting-21)]. In particular, guards may validate host-owned `settlement` alongside `guard` and the declared selection payload. Its required fields are `status` (`ok`, `rejected` or `failed`), a string array `facts`, and an array of validated effect records `unresolvedEffects`. Both arrays may be empty. Prose invocations return their own declared output. Carry the supplied `PARSED_ACTION.decision` into the decision invocation as `parsedDecision`.
+2. In the `start` and `switch` results in `reference/sdlc/captain.md`, put optional `attachmentIds` guidance before `Output shall include`. Keep `playbookId` and `input` in the required clause. Regenerate the matching results in `reference/sdlc/captain.playbook/captain.gears.md` and the invoke result map in `captain.fsm.ts`. Where supplied on `start`, `switch` or `deliver`, attachment IDs must be unique supplied `sha256:` identifiers with 64 lowercase hex digits.
+3. Remove `selfPlaybookId` and `enabledPlaybooks` from the fresh FSM's `coverageWitnesses` startup input. Use an events-only witness to exercise the host-selected close. The host supplies the catalog and identity.
+4. In the linked Captain's `decisionOutputOf` (`reference/sdlc/captain.playbook/captain.playbook.ts`), project the validated selection's `action` once to `guard`, preserve exactly its permitted fields including supplied `attachmentIds`, and append the validated host settlement. The current projection retains a second `action` key on six selections and drops attachments on `start` and `switch`. Keep malformed settlements on the invocation's error path.
+5. In the linked Captain integration test, send `{ type: "PARSED_ACTION", bossText: "Close delivered", decision: { action: "runtime", actionId: "close-delivered" } }` through the real adapter. Run separately with valid `ok`, `rejected` and `failed` settlements. For each, assert one controller submission of that exact selection, zero decision calls, one closing reply from the reporting invocation, and return to the session hub. Also exercise a supplied attachment list through the linked projection.
 
 ## Tasks
 
