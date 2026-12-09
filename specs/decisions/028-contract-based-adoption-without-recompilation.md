@@ -38,7 +38,7 @@ The compiled-execution fidelity check compares the definition's acting prompt li
 ### Routine adoption
 
 Adopting a Playbook release consists of raising the dependency, re-synchronizing the vendored definitions byte-identically, regenerating the pins, and running the verification chain.
-Routine adoption preserves the engine's declared contract, each definition's compiled-execution section, and the declared schema-3 controller input and completion contract used by coverage ([DR-069](069-controller-completion-coverage.md)).
+Routine adoption preserves the engine's declared contract, each definition's compiled-execution section, and both the identifier and meaning of the producer and linker's schema-3 controller completion contract ([DR-069](069-controller-completion-coverage.md)).
 Changing any of these contracts requires a decision record.
 The first adoption under this rule is the last rebuild: the bundles are rebuilt once from the definitions that carry the compiled-execution contract, and SLC's host-capability implementations — the demo host module and the compiled executor's inline fail-closed copy — are replaced by the published facade.
 

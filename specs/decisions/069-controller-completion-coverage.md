@@ -5,7 +5,7 @@
 
 ## Status
 
-Accepted (2026-12-09).
+Accepted (2026-12-09); revised (2026-12-09).
 Amends [DR-028](028-contract-based-adoption-without-recompilation.md), [DR-034](034-faithful-transition-coverage.md).
 
 ## Context
@@ -13,6 +13,7 @@ Amends [DR-028](028-contract-based-adoption-without-recompilation.md), [DR-034](
 Playbook 20.0.0 requires GEARS to name the fields an accepting guard needs [[1]].
 Its link definition says that the decision invocation returns host settlement alongside the selected guard, but leaves the member name and required shape unspecified [[2]].
 The pinned definitions therefore give the generator and verifier no common declaration for the host fields used by the recorded Captain.
+The installed Playbook peer and a development checkout can supply different revisions of those definitions under the same runtime ABI and artifact schema.
 
 SLC 0.24.0 reported twelve findings on the recorded reconciled Captain.
 Supplying settlement in the scripted completions left four findings, all on `start` and `switch`.
@@ -21,14 +22,16 @@ The fresh FSM separately failed witness validation because it supplied the host'
 
 ## Decision
 
-- Activate the controller probes together with adoption of Playbook's matching `gears2fsm.md` and `link.md` declarations [[self-hosting-21](../packages/self-hosting.md#self-hosting-21)]. The producer's declared-field rule must explicitly allow the host-owned `settlement` on a controller decision. This DR covers the initial adoption of that contract. A subsequent change to its compiler-visible semantics requires a decision even if the engine ABI and compiled-execution sections stay the same.
+- Select the completion probes by the identifier in the chosen FSM producer and linker definitions [[verification-88](../packages/verification.md#verification-88)]. This decision recognizes `sublang.playbook.controller-completion.v1` in both files for the contract that admits host-owned `settlement` alongside the declared selection [[self-hosting-21](../packages/self-hosting.md#self-hosting-21)]. Two unmarked definitions select the existing probes. An unsupported or inconsistent declaration is an environment failure.
+- This DR covers the first adoption of that identifier. Playbook must give changed compiler-visible semantics a new identifier, and SLC must review support for it in a DR even if the engine ABI and compiled-execution sections stay the same.
 - For a structurally recognized controller ([DR-053](053-recovery-controller-discrimination.md)) checked against that contract, drive each required settlement status with the action's declared payload. For uninjected probes, supply a valid list whenever the [DR-051](051-output-field-guidance-boundary.md) output clause declares `attachmentIds`, and omit it otherwise.
 - Use an events-only public witness to exercise an injected selection [[verification-74](../packages/verification.md#verification-74)]. Replay the supplied event from the real initial state and observe the selected decision at invocation, its ordered completion transition, and the resulting route. Each such witness adds a required case. Without one, coverage checks ordinary controller results and makes no claim about host injection.
 
 ## Consequences
 
-Playbook must publish the matching producer and linker declarations before SLC adopts them and enables these probes.
-Until that adoption the existing declared-field probes apply under the released definitions [[self-hosting-11](../packages/self-hosting.md#self-hosting-11)].
+Playbook must put the identifier and its matching declarations in both definitions for its development checkout to select the new probes.
+SLC can verify the recorded Captain using a fixture definition pair declaring that identifier before Playbook publishes a release.
+The unmarked Playbook 20.0.0 definitions keep the declared-field probes, and adoption of a later release still requires byte-identical vendoring and pin verification [[self-hosting-11](../packages/self-hosting.md#self-hosting-11)].
 For Playbook to link the reconciled FSM, its adapter must project the validated selection's `action` to `guard`, retain its permitted payload (including supplied attachment IDs), and append the validated settlement.
 The inspected reference adapter adds a second `action` key on six selections, including `runtime`, and drops supplied attachments from `start` and `switch` completions.
 The reconciled FSM rejects that second key before it can request the closing reply for a host-selected close.
