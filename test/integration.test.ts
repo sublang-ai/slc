@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   createInterpretedExecutor,
@@ -533,6 +533,27 @@ describe('failure paths (phase-execution-17, phase-execution-19, phase-execution
     const result = await runSlc(['flow', source], deps(agent));
     expect(result.ok).toBe(false);
     expect(result.diagnostics.join('\n')).toContain('was not written');
+    expect(result.cause?.category).toBe('artifact');
+  });
+
+  it('reports an ordinary executor failure (compiler-10)', async () => {
+    const diagnostic = 'executor could not start the transformation';
+    const run = vi.fn<SlcDeps['executor']['run']>(async () => ({
+      status: 'error',
+      diagnostics: [diagnostic],
+    }));
+    const result = await runSlc(['flow', source], {
+      ...deps(makeAgent().agent),
+      executor: { run },
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.diagnostics).toEqual([
+      `slc: phase "text2gears" failed at "${join(artDir, 'onboarding.gears.md')}"\n  - ${diagnostic}`,
+    ]);
+    expect(result.outputs).toEqual([]);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(result).not.toHaveProperty('cause');
   });
 
   it('fails when -o gives the output a wrong extension (phase-execution-17)', async () => {
@@ -555,6 +576,7 @@ describe('failure paths (phase-execution-17, phase-execution-19, phase-execution
     const result = await runSlc(['flow', source], deps(agent));
     expect(result.ok).toBe(false);
     expect(result.diagnostics.join('\n')).toContain('changed during the run');
+    expect(result.cause?.category).toBe('artifact');
   });
 
   it('fails when the agent mutates a phase definition (phase-execution-18)', async () => {
@@ -762,23 +784,31 @@ describe('failure paths (phase-execution-17, phase-execution-19, phase-execution
       join(pipelineDir, 'gears2fsm.md'),
       formats('gears', '.txt', 'fsm', '.ts'),
     );
-    const { agent, calls } = makeAgent();
-    const result = await runSlc(['flow', source], deps(agent));
+    const dependencies = deps(makeAgent().agent);
+    const run = vi.spyOn(dependencies.executor, 'run');
+    const result = await runSlc(['flow', source], dependencies);
 
     expect(result.ok).toBe(false);
-    expect(result.diagnostics.join('\n')).toContain(
-      'declares conflicting extensions',
-    );
+    expect(result.diagnostics).toEqual([
+      'format "gears" declares conflicting extensions: ".txt" (in gears2fsm) vs ".md" (in text2gears)',
+    ]);
     expect(result.outputs).toEqual([]);
-    expect(calls).toHaveLength(0);
+    expect(run).not.toHaveBeenCalled();
+    expect(result).not.toHaveProperty('cause');
   });
 
   it('fails on an unresolved pipeline reference (pipeline-27)', async () => {
-    const { agent } = makeAgent();
-    const result = await runSlc(['missing', source], deps(agent));
+    const dependencies = deps(makeAgent().agent);
+    const run = vi.spyOn(dependencies.executor, 'run');
+    const result = await runSlc(['missing', source], dependencies);
+
     expect(result.ok).toBe(false);
-    expect(result.diagnostics.join('\n')).toContain('missing'); // names the reference
+    expect(result.diagnostics).toEqual([
+      'pipeline reference "missing" did not resolve to a pipeline directory',
+    ]);
     expect(result.outputs).toEqual([]);
+    expect(run).not.toHaveBeenCalled();
+    expect(result).not.toHaveProperty('cause');
   });
 
   it('fails on an ambiguous pipeline reference (pipeline-27)', async () => {

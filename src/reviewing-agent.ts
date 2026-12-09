@@ -101,13 +101,18 @@ export function createReviewingAgent(
         let findingCount: number;
         let findingOrigin: 'mechanical' | 'Reviewer';
         if (mechanical.length > 0) {
-          if (checkFailureCategory(mechanical) === 'environment')
+          const category = checkFailureCategory(mechanical);
+          if (category === 'environment') {
+            request.mechanicalReview?.onRefusal?.(category);
             return {
               ...coderResult,
               status: 'error',
               text: mechanical.join('\n'),
             };
+          }
           checkingRounds++;
+          if (checkingRounds === MAX_CHECKING_ROUNDS)
+            request.mechanicalReview?.onRefusal?.(category);
           findings = formatMechanicalFindings(mechanical);
           findingCount = mechanical.length;
           findingOrigin = 'mechanical';

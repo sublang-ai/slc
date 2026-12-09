@@ -3,10 +3,25 @@
 
 export type CheckFailureCategory =
   'environment' | 'artifact' | 'unverified' | 'canceled' | 'checker-failed';
-/** Prefer concrete checker evidence to transport-message heuristics. */
+/** Findings from a compiler-owned check default to an artifact defect. */
 export function checkFailureCategory(
   findings: readonly string[],
 ): CheckFailureCategory {
+  return classifyDiagnostics(findings, true) ?? 'artifact';
+}
+
+/** Ordinary run diagnostics may carry no evidence for a check category. */
+export function diagnosticFailureCategory(
+  diagnostics: readonly string[],
+  signal?: AbortSignal,
+): CheckFailureCategory | undefined {
+  return signal?.aborted ? 'canceled' : classifyDiagnostics(diagnostics, false);
+}
+
+function classifyDiagnostics(
+  findings: readonly string[],
+  fromCheck: boolean,
+): CheckFailureCategory | undefined {
   const text = findings.join('\n');
   const messages = text
     .split('\n')
@@ -26,8 +41,9 @@ export function checkFailureCategory(
       )
     )
       return category;
-  if (/\bTS\d{4,5}:/.test(text)) return 'artifact';
+  if (fromCheck && /\bTS\d{4,5}:/.test(text)) return 'artifact';
   if (
+    fromCheck &&
     /remains unverified|remains unproved|exhausted.*(?:budget|depth|attempt)|no reachable entry/i.test(
       text,
     )
@@ -63,5 +79,5 @@ export function checkFailureCategory(
     )
   )
     return 'environment';
-  return 'artifact';
+  return undefined;
 }
