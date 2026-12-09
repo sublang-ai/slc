@@ -28,7 +28,12 @@ import { loadPipeline, resolvePipeline } from './pipeline.js';
 import { defaultPlaybookLinkTarget } from './resolver.js';
 import { isolatedCheck } from './isolated-check.js';
 import { compilationAudit, auditEvent } from './compilation-audit.js';
-import { watchProtectedPaths } from './execution.js';
+import {
+  controllerContractEvidencePath,
+  readControllerContractReceipt,
+  writeControllerContractReceipt,
+} from './controller-contract-evidence.js';
+import { assertSafeTarget, watchProtectedPaths } from './execution.js';
 import { messageOf } from './errors.js';
 import { compilerIdentity } from './compiler-identity.js';
 import { checkFailureCategory } from './check-report.js';
@@ -119,6 +124,7 @@ export async function managedCompilation(
   const entry = join(cwd, stem + '.mjs');
   const manifestPath = join(dir, 'build-manifest.json');
   const saved = new Map<string, Buffer>();
+  let savedReceipt: { path: string; data: Buffer | undefined } | undefined;
   const priorLinks: { path: string; target?: string }[] = [];
   const attempt = join(
     dir,
@@ -130,23 +136,36 @@ export async function managedCompilation(
   let result: SlcResult = { ok: false, outputs: [], diagnostics: [] };
   try {
     // Only a previously validated managed bundle can be restored as accepted.
+    let savedFsm: string | undefined;
     if ((await bytes(manifestPath)) && (await bytes(entry))) {
       try {
         const old = await validateArtifactManifest(entry);
         if (old) {
           for (const file of old.files.filter((file) =>
             ['entry', 'fsm', 'linked', 'runtime-support'].includes(file.kind),
-          ))
-            saved.set(
-              resolve(dir, file.path),
-              await readFile(resolve(dir, file.path)),
-            );
+          )) {
+            const path = resolve(dir, file.path);
+            saved.set(path, await readFile(path));
+            if (file.kind === 'fsm') savedFsm = path;
+          }
           saved.set(manifestPath, await readFile(manifestPath));
           const latest = await bytes(join(dir, '.slc', 'latest'));
           if (latest) saved.set(join(dir, '.slc', 'latest'), latest);
         }
       } catch {
         /* A changed retained bundle must be revalidated, never silently reused. */
+      }
+    }
+    if (saved.has(manifestPath) && savedFsm !== undefined) {
+      const path = controllerContractEvidencePath(savedFsm);
+      try {
+        savedReceipt = {
+          path,
+          data: await readControllerContractReceipt(path),
+        };
+      } catch {
+        // A path that cannot hold a compiler receipt is never overwritten by
+        // a controller gate. An ordinary workflow needs no contract evidence.
       }
     }
     const metadata = await bytes(join(dir, 'package.json'));
@@ -447,6 +466,25 @@ export async function managedCompilation(
             item.path,
             process.platform === 'win32' ? 'junction' : 'dir',
           );
+      }
+      if (savedReceipt !== undefined) {
+        const { path, data } = savedReceipt;
+        try {
+          await assertSafeTarget(path, [...saved.keys(), ...semanticInputs], {
+            allowVerifierOutput: true,
+          });
+          if (data !== undefined) {
+            await writeControllerContractReceipt(path, data);
+          } else if (
+            (await readControllerContractReceipt(path)) !== undefined
+          ) {
+            await rm(path, { force: true });
+          }
+        } catch (error) {
+          result.diagnostics.push(
+            `environment: cannot restore controller contract evidence at ${path}: ${messageOf(error)}`,
+          );
+        }
       }
     }
   }

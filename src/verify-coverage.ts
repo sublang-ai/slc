@@ -30,6 +30,10 @@ import { isDeepStrictEqual, types as utilTypes } from 'node:util';
 import { createActor, fromPromise } from 'xstate';
 
 import {
+  resolveControllerCompletionContract,
+  type ControllerCompletionContract,
+} from './controller-contract-value.js';
+import {
   AWAIT_BOSS_REPLY_STATE,
   BOSS_REPLY_EVENT,
   INTERRUPT_EVENT,
@@ -108,6 +112,7 @@ interface CoverageRun {
   machineInput?: Record<string, unknown>;
   witnesses: readonly CoverageWitness[];
   coverage: Readonly<Required<CoverageBudget>>;
+  controllerCompletionContract: ControllerCompletionContract;
   literalChecks?: ReachedLiteralChildChecks;
   artifactSchema?: 1 | 3;
   questionFindings: Set<string>;
@@ -4907,6 +4912,7 @@ export async function checkFsmCoverage(
     signal?: AbortSignal;
     timeoutMs?: number;
     coverage?: CoverageBudget;
+    controllerCompletionContract?: ControllerCompletionContract;
     machineInput?: Record<string, unknown>;
   } = {},
 ): Promise<string[]> {
@@ -4922,10 +4928,17 @@ export async function checkGearsFsmConformanceAsync(
     signal?: AbortSignal;
     timeoutMs?: number;
     coverage?: CoverageBudget;
+    controllerCompletionContract?: ControllerCompletionContract;
     machineInput?: Record<string, unknown>;
   } = {},
 ): Promise<string[]> {
-  options = { ...options, coverage: resolveCoverageBudget(options.coverage) };
+  options = {
+    ...options,
+    coverage: resolveCoverageBudget(options.coverage),
+    controllerCompletionContract: resolveControllerCompletionContract(
+      options.controllerCompletionContract,
+    ),
+  };
   if (options.machineInput !== undefined)
     options = {
       ...options,
@@ -4951,10 +4964,17 @@ export async function checkGearsFsmArtifact(
     signal?: AbortSignal;
     timeoutMs?: number;
     coverage?: CoverageBudget;
+    controllerCompletionContract?: ControllerCompletionContract;
     machineInput?: Record<string, unknown>;
   } = {},
 ): Promise<string[]> {
-  options = { ...options, coverage: resolveCoverageBudget(options.coverage) };
+  options = {
+    ...options,
+    coverage: resolveCoverageBudget(options.coverage),
+    controllerCompletionContract: resolveControllerCompletionContract(
+      options.controllerCompletionContract,
+    ),
+  };
   if (options.machineInput !== undefined)
     options = {
       ...options,
@@ -4985,12 +5005,16 @@ async function fsmCoverage(
     /** A caller may shorten, never extend, the derived cooperative deadline. */
     timeoutMs?: number;
     coverage?: CoverageBudget;
+    controllerCompletionContract?: ControllerCompletionContract;
     machineInput?: Record<string, unknown>;
   } = {},
   literalChecks?: ReachedLiteralChildChecks,
   literalOnly = false,
 ): Promise<string[]> {
   const coverage = resolveCoverageBudget(opts.coverage);
+  const controllerCompletionContract = resolveControllerCompletionContract(
+    opts.controllerCompletionContract,
+  );
   const machineInput =
     opts.machineInput === undefined
       ? undefined
@@ -5016,6 +5040,7 @@ async function fsmCoverage(
     ...(machineInput === undefined ? {} : { machineInput }),
     witnesses,
     coverage,
+    controllerCompletionContract,
     literalChecks,
     signal: opts.signal,
     deadline:
@@ -6114,8 +6139,12 @@ export function generateFsmCoverageTest(opts: {
   verifyModule: string;
   artifactSchema?: 1 | 3;
   coverage?: CoverageBudget;
+  controllerCompletionContract?: ControllerCompletionContract;
 }): string {
   const coverage = resolveCoverageBudget(opts.coverage);
+  const controllerCompletionContract = resolveControllerCompletionContract(
+    opts.controllerCompletionContract,
+  );
   const commentBasename = JSON.stringify(opts.basename)
     .replaceAll('\u2028', '\\u2028')
     .replaceAll('\u2029', '\\u2029');
@@ -6136,6 +6165,7 @@ import { checkFsmCoverage, fsmCoverageTestTimeout } from ${verifyModule};
 import * as fsm from ${fsmModule};
 
 const coverage = ${JSON.stringify(coverage)};
+const controllerCompletionContract = ${JSON.stringify(controllerCompletionContract)};
 
 describe(${suiteName}, () => {
   it('reaches every declared transition', async () => {
@@ -6143,7 +6173,7 @@ describe(${suiteName}, () => {
       fileURLToPath(new URL(${fsmSourceFile}, import.meta.url)),
       'utf8',
     );
-    expect(await checkFsmCoverage(fsm, { coverage, sourceText${opts.artifactSchema === undefined ? '' : `, artifactSchema: ${opts.artifactSchema}`} })).toEqual([]);
+    expect(await checkFsmCoverage(fsm, { coverage, controllerCompletionContract, sourceText${opts.artifactSchema === undefined ? '' : `, artifactSchema: ${opts.artifactSchema}`} })).toEqual([]);
   }, fsmCoverageTestTimeout(fsm, coverage));
 });
 `;
@@ -6163,9 +6193,13 @@ export async function emitFsmCoverageTest(opts: {
   verifyModule?: string;
   artifactSchema?: 1 | 3;
   coverage?: CoverageBudget;
+  controllerCompletionContract?: ControllerCompletionContract;
   write?: (path: string, content: string) => Promise<void>;
 }): Promise<{ path: string; diagnostics: string[] }> {
   const coverage = resolveCoverageBudget(opts.coverage);
+  const controllerCompletionContract = resolveControllerCompletionContract(
+    opts.controllerCompletionContract,
+  );
   const fsmPath = join(opts.artifactDir, `${opts.basename}.fsm.ts`);
   const module = await loadFsmModule(fsmPath);
   const schema = resolveArtifactSchemaForVerification({
@@ -6178,6 +6212,7 @@ export async function emitFsmCoverageTest(opts: {
   const artifactSchema = schema.artifactSchema;
   const findings = await checkFsmCoverage(module, {
     coverage,
+    controllerCompletionContract,
     sourceText: await readFile(fsmPath, 'utf8'),
     ...(opts.artifactSchema === undefined
       ? {}
@@ -6185,6 +6220,7 @@ export async function emitFsmCoverageTest(opts: {
   });
   const content = generateFsmCoverageTest({
     coverage,
+    controllerCompletionContract,
     basename: opts.basename,
     fsmModule: `./${opts.basename}.fsm.js`,
     fsmSourceFile: `./${opts.basename}.fsm.ts`,

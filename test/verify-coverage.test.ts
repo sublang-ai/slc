@@ -6497,7 +6497,7 @@ describe('generateFsmCoverageTest / emitFsmCoverageTest', () => {
       expect(content).toContain('import * as fsm from "./code.fsm.js"');
       expect(content).toContain('new URL("./code.fsm.ts", import.meta.url)');
       expect(content).toContain(
-        'checkFsmCoverage(fsm, { coverage, sourceText })',
+        'checkFsmCoverage(fsm, { coverage, controllerCompletionContract, sourceText })',
       );
       expect(content).toContain('}, fsmCoverageTestTimeout(fsm, coverage));');
     } finally {

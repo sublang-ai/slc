@@ -5,7 +5,7 @@
 
 ## Status
 
-Tasks 1 and 2 are complete and Task 3 is next.
+Tasks 1 through 3 are complete and Task 4 is next.
 Boss accepted [DR-069](../decisions/069-controller-completion-coverage.md) with finding 6 assigned to Task 1.
 One independent review of the cumulative implementation follows the final Coder task.
 
@@ -18,7 +18,7 @@ Work locally on `fix/captain-coverage-probes` for Boss to publish by hand.
 ## Deliverables
 
 - [x] An adoption test specification whose assertions have observable outcomes.
-- [ ] Controller contract selection shared by adoption checks, compiler gates, standalone and retained checks, independent artifact review and emitted suites.
+- [x] Controller contract selection shared by adoption checks, compiler gates, standalone and retained checks, independent artifact review and emitted suites.
 - [ ] Coverage of declared decision completions and witnessed host selections, with portable positive and negative regressions from the incident.
 - [ ] Final verification results and a handoff that a Playbook run can use to correct its definitions, Captain and linked adapter.
 

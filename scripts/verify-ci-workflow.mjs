@@ -314,6 +314,7 @@ try {
       observed.configInput = value;
       return config;
     },
+    isControllerMachine: () => false,
     loadLinkedModuleForVerification: async (paths) => {
       observed.linkedPaths = paths;
       return linked;

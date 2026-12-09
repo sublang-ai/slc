@@ -21,8 +21,15 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { validateArtifactManifest } from '@sublang/playbook/artifact-environment';
+import {
+  controllerContractEvidencePath,
+  readControllerContractReceipt,
+  serializeControllerContractEvidence,
+  writeControllerContractReceipt,
+} from '../src/controller-contract-evidence.js';
 import { isolatedCheck } from '../src/isolated-check.js';
 import { emitEntryModule } from '../src/entry-module.js';
+import { managedCompilation } from '../src/managed-compilation.js';
 import { createReviewingAgent } from '../src/reviewing-agent.js';
 import {
   createInterpretedExecutor,
@@ -818,6 +825,8 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
       expect(result.outputs).toContain(join(artDir, test));
     }
     for (const support of [
+      'controller-contract-value.js',
+      'controller-contract-value.d.ts',
       'hash.js',
       'hash.d.ts',
       'verify.js',
@@ -1172,6 +1181,49 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
         undefined,
       ]),
     ).toEqual([]);
+  }, 30000);
+
+  it('restores the accepted FSM receipt bytes or its absence after a later build failure', async () => {
+    const argv = ['playbook', source];
+    const accepted = await runSlc(argv, deps());
+    expect(accepted.ok, accepted.diagnostics.join('\n')).toBe(true);
+    const fsm = join(artDir, 'code.fsm.ts');
+    const fsmBytes = await readFile(fsm);
+    const receipt = controllerContractEvidencePath(fsm);
+    const prior = Buffer.from(
+      serializeControllerContractEvidence(fsmBytes, null) + '\n',
+    );
+    const candidate = Buffer.concat([
+      fsmBytes,
+      Buffer.from('\n// candidate\n'),
+    ]);
+    const candidateReceipt = serializeControllerContractEvidence(
+      candidate,
+      null,
+    );
+
+    await writeControllerContractReceipt(receipt, prior);
+    for (const priorReceipt of [prior, undefined]) {
+      if (priorReceipt === undefined) await rm(receipt);
+      const failure = await managedCompilation(argv, deps(), async () => {
+        await writeFile(fsm, candidate);
+        await writeControllerContractReceipt(receipt, candidateReceipt);
+        return {
+          ok: false,
+          outputs: [],
+          diagnostics: ['planned later failure'],
+        };
+      });
+      expect(failure.ok).toBe(false);
+      expect(failure.diagnostics).toEqual(['planned later failure']);
+      expect(await readFile(fsm)).toEqual(fsmBytes);
+      expect(await readControllerContractReceipt(receipt)).toEqual(
+        priorReceipt,
+      );
+    }
+    expect(
+      await validateArtifactManifest(join(work, 'code.mjs')),
+    ).toBeDefined();
   }, 30000);
 
   it('loads an accepted runtime after removing original Source, GEARS and compiler archives', async () => {

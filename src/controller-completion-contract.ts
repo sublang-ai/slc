@@ -7,13 +7,12 @@ import {
   sliceNode,
   startOffset,
 } from '@sublang/spex/dist/markdown.js';
-
-export const CONTROLLER_COMPLETION_V1 =
-  'sublang.playbook.controller-completion.v1';
+import type { ControllerCompletionContract } from './controller-contract-value.js';
 
 const HEADING = '## Controller completion contract';
 
-type Declaration = { identifier: string | null } | { problem: string };
+type DefinitionProblem = { problem: string };
+type Declaration = { identifier: string | null } | DefinitionProblem;
 
 function declaration(source: string): Declaration {
   if (!source.includes(HEADING)) return { identifier: null };
@@ -50,22 +49,30 @@ function describe(value: Declaration): string {
 
 /** Select the contract declared by these exact definition bytes (DR-069). */
 export function selectControllerCompletionContract(
-  producerSource: string,
-  linkerSource: string,
-): typeof CONTROLLER_COMPLETION_V1 | null {
-  const producer = declaration(producerSource);
-  const linker = declaration(linkerSource);
+  producerSource: string | DefinitionProblem,
+  linkerSource: string | DefinitionProblem,
+  supported: NonNullable<ControllerCompletionContract>,
+  [producerPath, linkerPath]: readonly [string, string] = [
+    'gears2fsm.md',
+    'link.md',
+  ],
+): ControllerCompletionContract {
+  const producer =
+    typeof producerSource === 'string'
+      ? declaration(producerSource)
+      : producerSource;
+  const linker =
+    typeof linkerSource === 'string' ? declaration(linkerSource) : linkerSource;
   if (
     'identifier' in producer &&
     'identifier' in linker &&
     producer.identifier === linker.identifier &&
-    (producer.identifier === null ||
-      producer.identifier === CONTROLLER_COMPLETION_V1)
+    (producer.identifier === null || producer.identifier === supported)
   ) {
     return producer.identifier;
   }
   throw new Error(
-    `unsupported controller completion contract: gears2fsm.md: ${describe(producer)}; ` +
-      `link.md: ${describe(linker)}. Use a compatible definition pair and checker.`,
+    `unsupported controller completion contract: ${producerPath}: ${describe(producer)}; ` +
+      `${linkerPath}: ${describe(linker)}. Use a compatible definition pair and checker.`,
   );
 }
