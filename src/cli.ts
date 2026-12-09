@@ -35,6 +35,22 @@ const check = async (): Promise<number> => {
     link: { job: 'linked', count: 2 },
     entry: { job: 'lifecycle', count: 2 },
   };
+  let definitionsDir: string | undefined;
+  const flag = paths.findIndex(
+    (arg) => arg === '--definitions' || arg === '--producer-definitions',
+  );
+  const fresh = flag !== -1 && paths[flag] === '--producer-definitions';
+  if (kind === 'fsm' && flag !== -1) {
+    if (
+      flag < 2 ||
+      flag !== paths.length - 2 ||
+      !paths[flag + 1] ||
+      paths[flag + 1].startsWith('--')
+    )
+      throw new Error('slc check fsm expects --definitions <directory>');
+    definitionsDir = resolve(paths[flag + 1]);
+    paths.splice(flag);
+  }
   const item = jobs[kind];
   if (
     !item ||
@@ -42,7 +58,7 @@ const check = async (): Promise<number> => {
     paths.length > item.count + (item.optional ?? 0)
   )
     throw new Error(
-      'usage: slc check types <target> | fsm <gears> <fsm> [runtime] | link <linked> <fsm> | entry <entry> <fsm>',
+      'usage: slc check types <target> | fsm <gears> <fsm> [runtime] [--definitions <directory>] | link <linked> <fsm> | entry <entry> <fsm>',
     );
   const values: unknown[] = paths.map((path) => resolve(path));
   const file = await loadConfigFile({
@@ -54,6 +70,8 @@ const check = async (): Promise<number> => {
   if (kind === 'fsm') {
     values[2] ??= null;
     values[3] = coverage;
+    values[4] = definitionsDir;
+    values[5] = fresh;
   }
   if (kind === 'link') values.push(true);
   const findings = await isolatedCheck(item.job, values, signal);

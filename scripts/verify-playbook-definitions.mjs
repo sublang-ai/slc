@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { selectControllerCompletionContract } from '../src/controller-completion-contract.ts';
+import { CONTROLLER_COMPLETION_V1 } from '../src/controller-contract-value.ts';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const pipelineDir = join(repoRoot, 'pipelines', 'playbook');
@@ -119,6 +120,7 @@ if (failed) {
   const contract = selectControllerCompletionContract(
     verified.get('gears2fsm.md'),
     verified.get('link.md'),
+    CONTROLLER_COMPLETION_V1,
   );
   console.log(`controller completion contract: ${contract ?? 'unmarked'}`);
 }

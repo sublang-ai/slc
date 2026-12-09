@@ -144,7 +144,7 @@ When showing `playbook` compilation help, the executable shall describe automati
 
 ### cli-54
 
-When invoked as `slc check types <target>`, `slc check fsm <gears> <fsm> [runtime-contract]`, `slc check link <linked> <fsm>`, or `slc check entry <entry> <fsm>`, the CLI shall run its corresponding compiler-owned isolated check without selecting an Agent, emit a JSON finding report, and exit successfully only when the check is verified.
+When invoked as `slc check types <target>`, `slc check fsm <gears> <fsm> [runtime-contract] [--definitions <directory>]`, `slc check link <linked> <fsm>`, or `slc check entry <entry> <fsm>`, the CLI shall run the corresponding compiler-owned isolated check without selecting an Agent, accept `--producer-definitions <directory>` for a freshly produced FSM whose prior receipt may bind earlier bytes [[verification-88](verification.md#verification-88)], emit a JSON finding report, and exit successfully only when the check is verified.
 
 ## Verification
 

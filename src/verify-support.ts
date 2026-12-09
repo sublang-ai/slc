@@ -20,6 +20,8 @@ export const VERIFIER_SUPPORT_DIR = '.slc-verify';
 export const VERIFIER_SUPPORT_MODULE = `./${VERIFIER_SUPPORT_DIR}/verify.js`;
 
 const SUPPORT_FILES = [
+  'controller-contract-value.js',
+  'controller-contract-value.d.ts',
   'hash.js',
   'hash.d.ts',
   'verify.js',
