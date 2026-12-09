@@ -253,6 +253,37 @@ describe('witnessed Captain controller completions', () => {
     expectRoutes(trace, close);
   });
 
+  it('accepts a witnessed arm whose declared target returns directly to the hub', async () => {
+    const direct = replaceOnce(
+      source,
+      "{ guard: 'deliver', target: 'reporting', actions: 'rememberSettlement' }",
+      "{ guard: 'deliver', target: 'hub', actions: 'rememberSettlement' }",
+    );
+    const deliver = { ...close, decision: { action: 'deliver' } };
+    expect((await check(witnessed(direct, [deliver]))).findings).toEqual([]);
+  });
+
+  it('credits reporting arms reached on ordinary and witnessed failed settlements', async () => {
+    const start = source.indexOf('    reporting: {');
+    expect(start).toBeGreaterThan(0);
+    const done = "{ guard: 'done', target: 'hub' }";
+    const reporting = replaceOnce(
+      source.slice(start),
+      done,
+      `{ guard: ({ context, event }) => context.settlementStatus === 'failed' &&
+          context.bossText === 'Close delivered' && member(member(event, 'output'), 'guard') === 'done', target: 'hub' },
+        { guard: ({ context, event }) => context.settlementStatus === 'failed' &&
+          member(member(event, 'output'), 'guard') === 'done', target: 'hub' },
+        ${done}`,
+    );
+    const machine = source.slice(0, start) + reporting;
+    // An ordinary failed settlement reaches arm 1. Only the witnessed close reaches arm 0.
+    expect((await check(machine)).findings).toEqual([
+      'state reporting: onDone arm 0 (target hub) remains unverified after bounded probing',
+    ]);
+    expect((await check(witnessed(machine, [close]))).findings).toEqual([]);
+  });
+
   it.each([
     ['ignored event', (source: string) => replaceOnce(source, parsedEntry, '')],
     [

@@ -799,6 +799,20 @@ describe('createReviewingAgent (DR-022)', () => {
     expect(result.text).toContain('latest Coder output: correction two');
   });
 
+  it('returns a checker environment failure without a Coder repair or Reviewer call', async () => {
+    const coder = queuedClient([{ status: 'success', text: 'wrote the FSM' }]);
+    const reviewer = queuedClient([]);
+    const agent = createReviewingAgent({ coder, reviewer: () => reviewer });
+    const diagnostic =
+      'environment: unsupported controller completion contract in the selected definitions';
+    const result = await agent.run(
+      request({ mechanicalReview: async () => [diagnostic] }),
+    );
+    expect(result).toMatchObject({ status: 'error', text: diagnostic });
+    expect(coder.calls).toHaveLength(1);
+    expect(reviewer.calls).toHaveLength(0);
+  });
+
   it('relays a mechanical finding in place of that round’s Reviewer call (phase-execution-51)', async () => {
     const coder = queuedClient([
       { status: 'success', text: 'wrote the gears', resumeToken: 'coder-0' },

@@ -157,7 +157,7 @@ describe('controller contract evidence (verification-88)', () => {
       'declares "unknown-contract"',
     ],
   ])(
-    'rejects invalid recorded %s even when a fresh build supersedes the FSM',
+    'rejects invalid recorded %s when checking a retained FSM',
     async (key, value, diagnostic) => {
       const record = JSON.parse(
         serializeControllerContractEvidence(
@@ -168,7 +168,7 @@ describe('controller contract evidence (verification-88)', () => {
       await writeEvidence(JSON.stringify({ ...record, [key]: value }));
       await writePair(marked, marked);
       await expect(
-        resolveArtifactControllerContract(fsm, fsmSource, definitions, true),
+        resolveArtifactControllerContract(fsm, fsmSource, definitions),
       ).rejects.toThrow(
         new RegExp(
           `^environment: unsupported controller completion contract: .*${diagnostic}`,
@@ -192,34 +192,13 @@ describe('controller contract evidence (verification-88)', () => {
     );
   });
 
-  it.each([false, true])(
-    'rejects conflicting evidence for the same FSM when fresh production is %s',
-    async (freshProduction) => {
-      await writeEvidence(serializeControllerContractEvidence(fsmSource, null));
-      await writePair(marked, marked);
-      await expect(
-        resolveArtifactControllerContract(
-          fsm,
-          fsmSource,
-          definitions,
-          freshProduction,
-        ),
-      ).rejects.toThrow(
-        /^environment: .*artifact\.fsm\.ts\.controller-contract\.json declares unmarked, conflicting with .*gears2fsm\.md and .*link\.md \(both "sublang\.playbook\.controller-completion\.v1"\)/,
-      );
-    },
-  );
-
-  it('allows a fresh producer to supersede valid evidence for another FSM', async () => {
+  it('rejects conflicting evidence for the same retained FSM', async () => {
     await writeEvidence(serializeControllerContractEvidence(fsmSource, null));
     await writePair(marked, marked);
     await expect(
-      resolveArtifactControllerContract(
-        fsm,
-        'export const replacementFsm = {};\n',
-        definitions,
-        true,
-      ),
-    ).resolves.toBe(CONTROLLER_COMPLETION_V1);
+      resolveArtifactControllerContract(fsm, fsmSource, definitions),
+    ).rejects.toThrow(
+      /^environment: .*artifact\.fsm\.ts\.controller-contract\.json declares unmarked, conflicting with .*gears2fsm\.md and .*link\.md \(both "sublang\.playbook\.controller-completion\.v1"\)/,
+    );
   });
 });
