@@ -20,7 +20,10 @@
  * mechanical checks return immediately and findings use the same bounded loop.
  */
 
-import { checkFailureCategory } from './check-report.js';
+import {
+  checkExceptionCategory,
+  checkFailureCategory,
+} from './check-report.js';
 import { messageOf } from './errors.js';
 import { hasClarificationMarker } from './clarification.js';
 import type {
@@ -88,9 +91,13 @@ export function createReviewingAgent(
               ? []
               : await request.mechanicalReview();
         } catch (error) {
+          const message = messageOf(error);
+          request.mechanicalReview?.onRefusal?.(
+            checkExceptionCategory(message, request.signal),
+          );
           return failClosed(
             coderResult,
-            `mechanical review could not run: ${messageOf(error)}`,
+            `mechanical review could not run: ${message}`,
           );
         }
 

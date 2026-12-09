@@ -10,12 +10,24 @@ export function checkFailureCategory(
   return classifyDiagnostics(findings, true) ?? 'artifact';
 }
 
+/** A check that threw did not establish an artifact defect. */
+export function checkExceptionCategory(
+  message: string,
+  signal?: AbortSignal,
+): CheckFailureCategory {
+  return diagnosticFailureCategory([message], signal) ?? 'checker-failed';
+}
+
 /** Ordinary run diagnostics may carry no evidence for a check category. */
 export function diagnosticFailureCategory(
   diagnostics: readonly string[],
   signal?: AbortSignal,
 ): CheckFailureCategory | undefined {
-  return signal?.aborted ? 'canceled' : classifyDiagnostics(diagnostics, false);
+  if (signal?.aborted) return 'canceled';
+  // A worker exit diagnostic can include earlier findings in its stderr.
+  if (diagnostics.length === 1 && diagnostics[0].startsWith('checker-failed:'))
+    return 'checker-failed';
+  return classifyDiagnostics(diagnostics, false);
 }
 
 function classifyDiagnostics(
