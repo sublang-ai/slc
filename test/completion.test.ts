@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process';
 import {
   access,
   copyFile,
+  cp,
   chmod,
   mkdir,
   mkdtemp,
@@ -15,7 +16,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -25,6 +26,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadBuildHistory, recordBuild } from '../src/build-history.js';
 import { verifierSupportFiles } from '../src/verify-support.js';
 import { hashBytes } from '../src/hash.js';
+import { readCaptainFixtures } from './captain-controller-fixture.js';
 
 const exec = promisify(execFile);
 const repository = fileURLToPath(new URL('..', import.meta.url));
@@ -173,14 +175,14 @@ describe('public retained-bundle completion (completion-6/7)', () => {
     60_000,
   );
 
-  it('records the selected controller contract and refuses conflicting retained evidence', async () => {
+  it('completes, reviews and relocates the recorded Captain with the selected contract', async () => {
+    const captain = await readCaptainFixtures();
     name = 'captain';
     bundle = join(cwd, `${name}.playbook`);
     const checkout = join(root, 'checkout');
     const definitions = join(checkout, 'playbook');
     const target = join(checkout, 'runtime.ts');
     const identifier = 'sublang.playbook.controller-completion.v1';
-    const captain = import.meta.resolve('@sublang/playbook/captain/playbook');
     const fsm = join(bundle, `${name}.fsm.ts`);
     const source = join(bundle, `${name}.text.md`);
     const gears = join(bundle, `${name}.gears.md`);
@@ -192,18 +194,19 @@ describe('public retained-bundle completion (completion-6/7)', () => {
     const entry = join(cwd, `${name}.mjs`);
     await Promise.all([mkdir(bundle), mkdir(definitions, { recursive: true })]);
     env.SLC_PIPELINE_PATH = checkout;
-    const publishedSource = await readFile(
-      new URL('../captain.md', captain),
-      'utf8',
-    );
-    // Preserve the published acting prompts in the fixture Source.
-    const prompts = publishedSource.match(/^>.*(?:\n>.*)*/gm) ?? [];
+    // The incident archive preserves the GEARS and FSM. Author a retained
+    // Source from their acting prompts so completion can check Source fidelity.
+    const prompts =
+      captain.gears.toString('utf8').match(/^>.*(?:\n>.*)*/gm) ?? [];
+    // Registry entry emission requires an explicit role declaration for its
+    // schema-3 factory. This roleless bundle keeps the recorded FSM verbatim.
+    const retainedGears = `Roles:\n\n${captain.gears}`;
     await Promise.all([
       writeFile(
         source,
-        `# Captain\n\nCaptain handles Boss turns.\n\n${prompts.join('\n\n')}\n`,
+        `# Captain\n\nCaptain handles Boss turns.\n\nRoles:\n\n${prompts.join('\n\n')}\n`,
       ),
-      copyFile(new URL('./captain.fsm.ts', captain), fsm),
+      writeFile(fsm, captain.reconciled),
       copyFile(
         new URL(
           './runtime.ts',
@@ -223,10 +226,7 @@ describe('public retained-bundle completion (completion-6/7)', () => {
             : `${published}\n\n## Controller completion contract\n\n${identifier}\n`,
         );
       }),
-      writeFile(
-        gears,
-        `Roles:\n\n${await readFile(new URL('./captain.gears.md', captain), 'utf8')}`,
-      ),
+      writeFile(gears, retainedGears),
       writeFile(
         linked,
         `import {
@@ -236,10 +236,16 @@ describe('public retained-bundle completion (completion-6/7)', () => {
 import { captainMachine } from './captain.fsm.ts';
 
 export const _internal = { composeCaptainPrompt: defaultComposeCaptainPrompt };
+export function validateOptions(options: unknown) {
+  if (options !== undefined &&
+      (options === null || typeof options !== 'object' || Reflect.ownKeys(options).length !== 0))
+    throw new TypeError('Captain declares no options');
+  return {};
+}
 export default createXStatePlaybookRuntime(captainMachine, {
   label: 'Captain',
   compat: { artifactSchema: 3, runtimeAbi: 1 },
-  snapshotOptions: () => ({}),
+  snapshotOptions: validateOptions,
   machineInput: () => ({ enabledPlaybooks: [] }),
   entryEvent: { type: 'BOSS_TURN', textField: 'bossText' },
   roleStates: {},
@@ -251,10 +257,13 @@ export default createXStatePlaybookRuntime(captainMachine, {
     const result = await invoke(['--link', target]);
     expect(result.ok, result.stderr).toBe(true);
     expect(result.stdout).toContain(receipt);
-    const recorded = JSON.parse(await readFile(receipt, 'utf8'));
+    expect(await readFile(fsm)).toEqual(captain.reconciled);
+    expect(await readFile(gears, 'utf8')).toBe(retainedGears);
+    const receiptText = await readFile(receipt, 'utf8');
+    const recorded = JSON.parse(receiptText);
     expect(recorded).toEqual({
       schema: 'sublang.slc.controller-contract.v1',
-      fsmSha256: hashBytes(await readFile(fsm)),
+      fsmSha256: hashBytes(captain.reconciled),
       controllerCompletionContract: identifier,
     });
     for (const testPath of [coverage, conformance]) {
@@ -262,6 +271,43 @@ export default createXStatePlaybookRuntime(captainMachine, {
         `const controllerCompletionContract = ${JSON.stringify(identifier)};`,
       );
     }
+
+    function review(...args: string[]) {
+      return exec(
+        process.execPath,
+        [
+          join(repository, 'scripts', 'verify-artifacts.mjs'),
+          bundle,
+          name,
+          ...args,
+        ],
+        { cwd, env, timeout: 30_000 },
+      );
+    }
+
+    for (const args of [[], ['--definitions', definitions]]) {
+      const { stdout } = await review(...args);
+      expect(stdout).toContain(`controller completion contract: ${identifier}`);
+      expect(stdout).toContain('PASS: no findings');
+    }
+    await rm(receipt);
+    const defaultReview = review();
+    await expect(defaultReview).rejects.toMatchObject({
+      code: 1,
+      stdout: expect.stringContaining(
+        'controller completion contract: unmarked',
+      ),
+    });
+    await expect(defaultReview).rejects.toMatchObject({
+      code: 1,
+      stdout: expect.stringContaining(
+        'state deciding: result "respond" has no reachable accepting transition',
+      ),
+    });
+    await writeFile(receipt, receiptText);
+    const relocated = join(root, 'relocated');
+    await cp(bundle, relocated, { recursive: true });
+    await rm(join(relocated, '.slc-verify', basename(receipt)));
 
     const conflict = JSON.stringify({
       ...recorded,
@@ -288,7 +334,41 @@ export default createXStatePlaybookRuntime(captainMachine, {
     await expect(access(coverage)).rejects.toThrow();
     await expect(access(conformance)).rejects.toThrow();
     await expect(access(entry)).rejects.toThrow();
-  });
+
+    await Promise.all([
+      rm(checkout, { recursive: true, force: true }),
+      rm(bundle, { recursive: true, force: true }),
+    ]);
+    const config = join(root, 'vitest.config.mjs');
+    await writeFile(
+      config,
+      `export default ${JSON.stringify({ cacheDir: join(root, '.vite'), test: { maxWorkers: 1, include: ['*.test.ts'] } })};\n`,
+    );
+    const { stdout } = await exec(
+      process.execPath,
+      [
+        join(repository, 'node_modules/vitest/vitest.mjs'),
+        'run',
+        '--root',
+        relocated,
+        '--config',
+        config,
+        '--reporter=json',
+      ],
+      { cwd: relocated, env, timeout: 60_000 },
+    ).catch((error) => {
+      throw new Error(String(error.stdout) + '\n' + String(error.stderr));
+    });
+    const suites: { name: string; status: string }[] =
+      JSON.parse(stdout).testResults;
+    expect(suites.map(({ name }) => basename(name)).sort()).toEqual([
+      'captain.fsm.coverage.test.ts',
+      'captain.fsm.introspect.test.ts',
+      'captain.gears-fsm.test.ts',
+      'captain.prompt-contract.test.ts',
+    ]);
+    expect(suites.map(({ status }) => status)).toEqual(Array(4).fill('passed'));
+  }, 120_000);
 
   it.each([false, true])(
     'preserves a non-finding prompt diagnostic without accepting composer drift=%s (verification-5/28)',
