@@ -45,6 +45,7 @@ import {
 
 import { errorCode, isAbsentPathError, messageOf } from './errors.js';
 import type { ClarificationQuestion } from './clarification.js';
+import type { CheckFailureCategory } from './check-report.js';
 
 /** An opaque link option pair (pipeline-14), structurally compatible with the CLI's LinkOption. */
 export interface LinkOptionPair {
@@ -120,7 +121,11 @@ export function updateContextLines(
  * input (phase-execution-51). The host reads the live artifact itself, so the
  * hook is re-run before each Reviewer call rather than snapshotted.
  */
-export type MechanicalReview = () => Promise<readonly string[]>;
+export interface MechanicalReview {
+  (): Promise<readonly string[]>;
+  /** Records a terminal check refusal across the performing transport. */
+  onRefusal?: (category: CheckFailureCategory) => void;
+}
 
 /** What a phase execution is asked to produce: a compile target or a linked artifact. */
 export type ExecuteRequest =
@@ -195,6 +200,7 @@ export type PhaseResult =
   | {
       ok: false;
       report: FailureReport;
+      category?: CheckFailureCategory;
       clarification?: ClarificationQuestion[];
     };
 
@@ -281,8 +287,19 @@ export async function runPhase(opts: {
 
   const reasons: string[] = [];
   let result: ExecutorResult | null = null;
+  let checkCategory: CheckFailureCategory | undefined;
+  let executionRequest = request;
+  const review = request.mechanicalReview;
+  if (review) {
+    const mechanicalReview: MechanicalReview = () => review();
+    mechanicalReview.onRefusal = (category) => {
+      checkCategory = category;
+      review.onRefusal?.(category);
+    };
+    executionRequest = { ...request, mechanicalReview };
+  }
   try {
-    result = await executor.run(request, signal);
+    result = await executor.run(executionRequest, signal);
   } catch (error) {
     reasons.push(`executor threw: ${messageOf(error)}`);
   }
@@ -295,23 +312,24 @@ export async function runPhase(opts: {
     reasons.push(...reasonsFor(result));
   }
 
+  const checkReasons: string[] = [];
   if (result?.status === 'ok') {
     if (extname(target) !== targetExt) {
-      reasons.push(
+      checkReasons.push(
         `target "${target}" extension does not match the declared "${targetExt}"`,
       );
     } else {
       try {
         const targetAfter = await inspectTarget(target, targetProtectedPaths);
         if (!targetAfter.exists) {
-          reasons.push(`expected target "${target}" was not written`);
+          checkReasons.push(`expected target "${target}" was not written`);
         } else if (targetBefore.path !== targetAfter.path) {
-          reasons.push(
+          checkReasons.push(
             `target "${target}" changed physical location during the run`,
           );
         }
       } catch (error) {
-        reasons.push(messageOf(error));
+        checkReasons.push(messageOf(error));
       }
     }
   }
@@ -319,13 +337,15 @@ export async function runPhase(opts: {
   // Protected inputs and chain definitions are re-checked after any outcome, so
   // a mutation is caught even when the executor blocks, errors, or throws
   // (phase-execution-5, phase-execution-6).
-  reasons.push(...(await checkProtectedPaths()));
+  checkReasons.push(...(await checkProtectedPaths()));
 
   if (opts.revalidate) {
     try {
       await opts.revalidate();
     } catch (error) {
-      reasons.push(`pipeline chain is no longer valid: ${messageOf(error)}`);
+      checkReasons.push(
+        `pipeline chain is no longer valid: ${messageOf(error)}`,
+      );
     }
   }
 
@@ -333,18 +353,24 @@ export async function runPhase(opts: {
     try {
       const targetAfter = await inspectTarget(target, targetProtectedPaths);
       if (targetBefore.path !== targetAfter.path) {
-        reasons.push(
+        checkReasons.push(
           `target "${target}" changed physical location during the run`,
         );
       }
     } catch (error) {
-      reasons.push(messageOf(error));
+      checkReasons.push(messageOf(error));
     }
   }
 
-  if (reasons.length > 0) {
-    return failure(phase, target, reasons);
-  }
+  if (checkReasons.length > 0)
+    return failure(phase, target, [...reasons, ...checkReasons], 'artifact');
+  if (reasons.length > 0)
+    return failure(
+      phase,
+      target,
+      reasons,
+      signal.aborted ? 'canceled' : checkCategory,
+    );
   if (result?.status === 'clarification') {
     return {
       ok: false,
@@ -410,8 +436,13 @@ function failure(
   phase: string,
   target: string,
   reasons: string[],
+  category?: CheckFailureCategory,
 ): PhaseResult {
-  return { ok: false, report: { phase, target, reasons } };
+  return {
+    ok: false,
+    report: { phase, target, reasons },
+    ...(category && { category }),
+  };
 }
 
 async function snapshot(

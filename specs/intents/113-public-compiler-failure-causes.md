@@ -5,20 +5,20 @@
 
 ## Status
 
-Planned in one implementation commit.
-A single independent review follows that commit and covers finding 15 and the changes it requires.
+Coder work on Task 1 is complete.
+Independent review of finding 15 and the changes it required is pending.
 
 ## Intent
 
 Fix finding 15 in the public `runSlc` result on the paths whose failure classification changed in `aea90de`.
-An unresolved pipeline currently receives an artifact-defect cause before an executor runs.
+At that revision an unresolved pipeline received an artifact-defect cause before an executor runs.
 On the conflicting-extensions fixture, `8ec09f1` returned the pipeline diagnostic alone and `aea90de` added the same spurious cause.
 Preserve the original diagnostic and any established cause, including the post-Coder environment failure required by [[phase-execution-56](../packages/phase-execution.md#phase-execution-56)].
 
 ## Deliverables
 
-- [ ] A fix and public API regression test in the same commit that distinguish an ordinary run failure from a compiler-owned check finding.
-- [ ] Verification evidence for the recorded correct and incorrect Captain cases, and an actionable handoff for the Playbook run.
+- [x] A fix and public API regression test in the same commit that distinguish an ordinary run failure from a compiler-owned check finding.
+- [x] Verification evidence for the recorded correct and incorrect Captain cases, and an actionable handoff for the Playbook run.
 
 ## Tasks
 
