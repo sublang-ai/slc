@@ -23,6 +23,7 @@ import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { loadBuildHistory, recordBuild } from '../src/build-history.js';
+import { verifierSupportFiles } from '../src/verify-support.js';
 import { hashBytes } from '../src/hash.js';
 
 const exec = promisify(execFile);
@@ -134,7 +135,9 @@ describe('public retained-bundle completion (completion-6/7)', () => {
           '"maxInvocations":64,"maxAttempts":1024,"maxDurationMs":900000',
         );
       }
-      expect(result.stdout.trim().split('\n')).toHaveLength(12);
+      expect(result.stdout.trim().split('\n')).toHaveLength(
+        verifierSupportFiles(bundle).length + 6,
+      );
       expect(result.stderr).toContain(
         'no phases executed or build history published',
       );
@@ -169,6 +172,123 @@ describe('public retained-bundle completion (completion-6/7)', () => {
     // Keep a finite case budget with room for ordinary CI scheduling variation.
     60_000,
   );
+
+  it('records the selected controller contract and refuses conflicting retained evidence', async () => {
+    name = 'captain';
+    bundle = join(cwd, `${name}.playbook`);
+    const checkout = join(root, 'checkout');
+    const definitions = join(checkout, 'playbook');
+    const target = join(checkout, 'runtime.ts');
+    const identifier = 'sublang.playbook.controller-completion.v1';
+    const captain = import.meta.resolve('@sublang/playbook/captain/playbook');
+    const fsm = join(bundle, `${name}.fsm.ts`);
+    const source = join(bundle, `${name}.text.md`);
+    const gears = join(bundle, `${name}.gears.md`);
+    const linked = join(bundle, `${name}.playbook.ts`);
+    const support = join(bundle, '.slc-verify');
+    const receipt = join(support, `${name}.fsm.ts.controller-contract.json`);
+    const coverage = join(bundle, `${name}.fsm.coverage.test.ts`);
+    const conformance = join(bundle, `${name}.gears-fsm.test.ts`);
+    const entry = join(cwd, `${name}.mjs`);
+    await Promise.all([mkdir(bundle), mkdir(definitions, { recursive: true })]);
+    env.SLC_PIPELINE_PATH = checkout;
+    const publishedSource = await readFile(
+      new URL('../captain.md', captain),
+      'utf8',
+    );
+    // Preserve the published acting prompts in the fixture Source.
+    const prompts = publishedSource.match(/^>.*(?:\n>.*)*/gm) ?? [];
+    await Promise.all([
+      writeFile(
+        source,
+        `# Captain\n\nCaptain handles Boss turns.\n\n${prompts.join('\n\n')}\n`,
+      ),
+      copyFile(new URL('./captain.fsm.ts', captain), fsm),
+      copyFile(
+        new URL(
+          './runtime.ts',
+          import.meta.resolve('@sublang/playbook/runtime'),
+        ),
+        target,
+      ),
+      ...['text2gears.md', 'gears2fsm.md', 'link.md'].map(async (file) => {
+        const published = await readFile(
+          new URL(import.meta.resolve(`@sublang/playbook/slc/${file}`)),
+          'utf8',
+        );
+        await writeFile(
+          join(definitions, file),
+          file === 'text2gears.md'
+            ? published
+            : `${published}\n\n## Controller completion contract\n\n${identifier}\n`,
+        );
+      }),
+      writeFile(
+        gears,
+        `Roles:\n\n${await readFile(new URL('./captain.gears.md', captain), 'utf8')}`,
+      ),
+      writeFile(
+        linked,
+        `import {
+  createXStatePlaybookRuntime,
+  defaultComposeCaptainPrompt,
+} from '@sublang/playbook/xstate-runtime';
+import { captainMachine } from './captain.fsm.ts';
+
+export const _internal = { composeCaptainPrompt: defaultComposeCaptainPrompt };
+export default createXStatePlaybookRuntime(captainMachine, {
+  label: 'Captain',
+  compat: { artifactSchema: 3, runtimeAbi: 1 },
+  snapshotOptions: () => ({}),
+  machineInput: () => ({ enabledPlaybooks: [] }),
+  entryEvent: { type: 'BOSS_TURN', textField: 'bossText' },
+  roleStates: {},
+  outcomeAuthority: { governedPlayerStates: {} },
+});
+`,
+      ),
+    ]);
+    const result = await invoke(['--link', target]);
+    expect(result.ok, result.stderr).toBe(true);
+    expect(result.stdout).toContain(receipt);
+    const recorded = JSON.parse(await readFile(receipt, 'utf8'));
+    expect(recorded).toEqual({
+      schema: 'sublang.slc.controller-contract.v1',
+      fsmSha256: hashBytes(await readFile(fsm)),
+      controllerCompletionContract: identifier,
+    });
+    for (const testPath of [coverage, conformance]) {
+      expect(await readFile(testPath, 'utf8')).toContain(
+        `const controllerCompletionContract = ${JSON.stringify(identifier)};`,
+      );
+    }
+
+    const conflict = JSON.stringify({
+      ...recorded,
+      controllerCompletionContract: null,
+    });
+    await Promise.all([
+      writeFile(receipt, conflict),
+      rm(coverage),
+      rm(conformance),
+      rm(entry),
+    ]);
+    const refused = await invoke(['--link', target]);
+    expect(refused.ok, refused.stderr).toBe(false);
+    expect(refused.stdout).toBe('');
+    expect(refused.stderr).toContain(
+      'environment: unsupported controller completion contract',
+    );
+    expect(refused.stderr).toContain(
+      `${receipt} declares unmarked, conflicting with`,
+    );
+    expect(refused.stderr).toContain(join(definitions, 'gears2fsm.md'));
+    expect(refused.stderr).toContain(join(definitions, 'link.md'));
+    expect(await readFile(receipt, 'utf8')).toBe(conflict);
+    await expect(access(coverage)).rejects.toThrow();
+    await expect(access(conformance)).rejects.toThrow();
+    await expect(access(entry)).rejects.toThrow();
+  });
 
   it.each([false, true])(
     'preserves a non-finding prompt diagnostic without accepting composer drift=%s (verification-5/28)',
@@ -577,8 +697,12 @@ describe('public retained-bundle completion (completion-6/7)', () => {
     expect(result.ok, result.stderr).toBe(false);
     expect(result.stdout).toBe('');
     expect(result.stderr).toContain('completion output write failed');
-    expect(result.stderr.match(/completion already wrote /g)).toHaveLength(10);
+    expect(result.stderr.match(/completion already wrote /g)).toHaveLength(
+      verifierSupportFiles(bundle).length + 4,
+    );
     expect(await readFile(entry, 'utf8')).toBe('prior entry');
-    expect(await readdir(join(bundle, '.slc-verify'))).toHaveLength(6);
+    expect(await readdir(join(bundle, '.slc-verify'))).toHaveLength(
+      verifierSupportFiles(bundle).length,
+    );
   });
 });

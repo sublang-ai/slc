@@ -13,6 +13,7 @@ export async function isolatedCheck(
   job: string,
   args: unknown[],
   signal?: AbortSignal,
+  recordControllerEvidence?: (evidence: string) => void,
 ): Promise<string[]> {
   signal?.throwIfAborted();
   if (!process.allowedNodeEnvironmentFlags.has('--allow-net'))
@@ -173,6 +174,11 @@ export async function isolatedCheck(
         })
           .then(() => {
             settled = false;
+            if (
+              !findings.length &&
+              typeof value.controllerEvidence === 'string'
+            )
+              recordControllerEvidence?.(value.controllerEvidence);
             end(undefined, findings);
           })
           .catch((error) => {
