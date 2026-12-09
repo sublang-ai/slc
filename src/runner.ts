@@ -11,7 +11,7 @@
  * tests supply fakes. See specs/packages/pipeline.md and specs/packages/phase-execution.md.
  */
 
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -34,10 +34,12 @@ import {
   type BuildHistory,
   type StepToRecord,
 } from './build-history.js';
+import { controllerCompletionDeclaration } from './controller-completion-contract.js';
 import { emitEntryModule } from './entry-module.js';
 import {
   controllerContractEvidencePath,
   resolveArtifactControllerContract,
+  resolveDefinitionControllerContract,
   serializeControllerContractEvidence,
   writeControllerContractReceipt,
 } from './controller-contract-evidence.js';
@@ -92,6 +94,7 @@ import {
   resolvePipeline,
 } from './pipeline.js';
 import {
+  RESERVED_PLAYBOOK_PIPELINE,
   RESERVED_SLC_PIPELINE,
   defaultPlaybookLinkTarget,
   isReservedPipeline,
@@ -203,23 +206,15 @@ export interface SlcResult {
 }
 
 /**
- * Parses argv and runs the requested pipeline, phase, or link end-to-end.
+ * Runs the requested pipeline, phase, or link end-to-end.
  * Never rejects: malformed invocations, refusals, and phase failures all return
  * `{ ok: false }` with diagnostics.
  */
 async function runSlcCore(
-  argv: readonly string[],
+  invocation: Invocation,
   deps: SlcDeps,
+  coverage: Readonly<Required<CoverageBudget>>,
 ): Promise<SlcResult> {
-  let invocation: Invocation;
-  let coverage: Readonly<Required<CoverageBudget>>;
-  try {
-    coverage = resolveCoverageBudget(deps.coverage);
-    invocation = parseInvocation(argv);
-  } catch (error) {
-    return failure(messageOf(error));
-  }
-
   const finish = (result: SlcResult): SlcResult => {
     if (result.clarification === undefined) return result;
     const clarification: ClarificationReport = {
@@ -1176,8 +1171,8 @@ interface PhaseStep {
   targetExt: string;
   /** Host-owned contract for a newly executed entry-bearing link. */
   outputContract?: () => Promise<string | undefined>;
-  /** Composed existing checks over a compile phase's live target. */
-  compileFidelity?: MechanicalReview;
+  /** Existing target checks, using retained evidence only on exact reuse. */
+  compileFidelity?: (fresh?: boolean) => Promise<readonly string[]>;
   /** Receipt returned by the isolated producer gate for the exact checked FSM. */
   controllerEvidence?: () => string | undefined;
   /** Existing GEARS source findings must precede consumer construction. */
@@ -1423,11 +1418,11 @@ function compileStep(
   let controllerEvidence: string | undefined;
   const fsmConformance =
     phase.source.format === 'gears' && phase.target.format === 'fsm'
-      ? async () => {
+      ? async (fresh = true) => {
           controllerEvidence = undefined;
           return isolatedCheck(
             'fsm',
-            [source, target, linkTarget, coverage, pipeline.dir, true],
+            [source, target, linkTarget, coverage, pipeline.dir, fresh],
             signal,
             (evidence) => {
               controllerEvidence = evidence;
@@ -1435,7 +1430,7 @@ function compileStep(
           );
         }
       : undefined;
-  const checks: MechanicalReview[] = [
+  const checks: NonNullable<PhaseStep['compileFidelity']>[] = [
     ...(gated ? [() => sourceFidelityFindings(source, target)] : []),
     ...(phase.target.format === 'gears'
       ? [() => gearsContractFindings(target)]
@@ -1445,7 +1440,8 @@ function compileStep(
   const mechanicalReview =
     checks.length === 0
       ? undefined
-      : async () => (await Promise.all(checks.map((check) => check()))).flat();
+      : async (fresh = true) =>
+          (await Promise.all(checks.map((check) => check(fresh)))).flat();
   return {
     request: {
       kind: 'compile',
@@ -1586,12 +1582,14 @@ async function controllerContractForFsm(
       );
     definitionsDir = join(owner.root, 'slc');
   }
-  return resolveArtifactControllerContract(
-    path,
-    fsmBytes,
-    definitionsDir,
-    fresh,
-  );
+  if (fresh) {
+    if (definitionsDir === undefined)
+      throw new Error(
+        'environment: cannot locate gears2fsm.md and link.md for this producer. Supply a compatible definition pair and checker.',
+      );
+    return resolveDefinitionControllerContract(definitionsDir);
+  }
+  return resolveArtifactControllerContract(path, fsmBytes, definitionsDir);
 }
 
 /** Reuses the emitted GEARS-to-FSM suite before accepting its input (DR-033). */
@@ -2019,7 +2017,7 @@ async function executeSteps(
           step.gearsSourceContract,
           step.fsmSourceTypecheck,
           step.fsmSourceContinuation,
-          step.compileFidelity,
+          step.compileFidelity?.bind(undefined, false),
           step.linkFidelity,
         ].filter((check): check is MechanicalReview => check !== undefined);
         const checkProtected = await watchProtectedPaths(protectedInputs);
@@ -2995,12 +2993,63 @@ function failure(message: string): SlcResult {
   return { ok: false, outputs: [], diagnostics: [message] };
 }
 
+/** A custom, unlinked meta-pipeline opts in only by declaring a controller contract. */
+async function usesControllerDefinitions(dir: string): Promise<boolean> {
+  const files = (await readdir(dir)).filter(
+    (name) => name === 'gears2fsm.md' || name === 'link.md',
+  );
+  if (files.length !== 1) return files.length === 2;
+  try {
+    const declaration = controllerCompletionDeclaration(
+      await readFile(join(dir, files[0]), 'utf8'),
+    );
+    return 'problem' in declaration || declaration.identifier !== null;
+  } catch {
+    // Let pair resolution report both paths and the unreadable file.
+    return true;
+  }
+}
+
 /** Public compiler boundary with workflow-owned environment and invocation evidence. */
 export async function runSlc(
   argv: readonly string[],
   deps: SlcDeps,
 ): Promise<SlcResult> {
-  return managedCompilation(argv, deps, runSlcCore);
+  let invocation: Invocation;
+  let coverage: Readonly<Required<CoverageBudget>>;
+  try {
+    coverage = resolveCoverageBudget(deps.coverage);
+    invocation = parseInvocation(argv);
+    if (
+      isReservedPipeline(invocation.pipeline) &&
+      (invocation.kind === 'full' ||
+        invocation.kind === 'full-link' ||
+        (invocation.kind === 'phase' && invocation.phase === 'gears2fsm'))
+    ) {
+      const dir = await resolvePipeline(invocation.pipeline, deps.resolver);
+      if (
+        invocation.pipeline === RESERVED_PLAYBOOK_PIPELINE ||
+        invocation.kind !== 'full' ||
+        (await usesControllerDefinitions(dir))
+      ) {
+        await resolveDefinitionControllerContract(dir);
+      }
+      // Managed preparation and phase execution must use the selection just
+      // checked, including when the host supplies a changing resolver.
+      deps = { ...deps, resolver: () => [dir] };
+    }
+  } catch (error) {
+    const diagnostic = messageOf(error);
+    return diagnostic.startsWith('environment:')
+      ? {
+          ...failure(diagnostic),
+          cause: { category: 'environment', source: 'compiler-diagnostic' },
+        }
+      : failure(diagnostic);
+  }
+  return managedCompilation(argv, deps, (_, managedDeps) =>
+    runSlcCore(invocation, managedDeps, coverage),
+  );
 }
 
 function compilerCheckInstruction(kind: string, paths: string[]): string {

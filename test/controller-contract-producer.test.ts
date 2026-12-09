@@ -3,14 +3,12 @@
 
 import { execFile } from 'node:child_process';
 import {
-  copyFile,
   cp,
   mkdir,
   mkdtemp,
   readFile,
   realpath,
   rm,
-  symlink,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -20,11 +18,24 @@ import { promisify } from 'node:util';
 
 import { afterAll, beforeAll, expect, it } from 'vitest';
 
-import { controllerContractEvidencePath } from '../src/controller-contract-evidence.js';
+import { createConfiguredExecutor } from '../src/config.js';
+import {
+  controllerContractEvidencePath,
+  serializeControllerContractEvidence,
+} from '../src/controller-contract-evidence.js';
 import { CONTROLLER_COMPLETION_V1 } from '../src/controller-contract-value.js';
 import { hashBytes } from '../src/hash.js';
-import { reservedSlcPipelineDir } from '../src/resolver.js';
-import { readCaptainFixtures } from './captain-controller-fixture.js';
+import {
+  createPipelineResolver,
+  reservedSlcPipelineDir,
+  withReservedPipelines,
+} from '../src/resolver.js';
+import { runSlc } from '../src/runner.js';
+import {
+  markControllerDefinitions,
+  readCaptainFixtures,
+  stageMarkedControllerCompiler,
+} from './captain-controller-fixture.js';
 
 const repository = fileURLToPath(new URL('../', import.meta.url));
 const lockedDefinitions = reservedSlcPipelineDir();
@@ -80,63 +91,25 @@ let harness: string;
 let recordedFsm: string;
 let captain: Awaited<ReturnType<typeof readCaptainFixtures>>;
 
-async function markDefinitions(definitions: string, note: string) {
-  await Promise.all(
-    definitionNames.map(async (name) => {
-      const path = join(definitions, name);
-      const original = await readFile(path, 'utf8');
-      await writeFile(
-        path,
-        `${original}\n## Controller completion contract\n\n${CONTROLLER_COMPLETION_V1}\n\n## Fixture provenance\n\n${note}\n`,
-      );
-    }),
-  );
-}
-
 beforeAll(async () => {
   captain = await readCaptainFixtures();
   root = await mkdtemp(join(tmpdir(), 'slc-controller-producer-'));
-  markedCompiler = join(root, 'compiler');
-  markedPeer = join(markedCompiler, 'node_modules', '@sublang', 'playbook');
   checkout = join(root, 'checkout', 'playbook');
   harness = join(root, 'produce.mjs');
   recordedFsm = join(root, 'reconciled.fsm.ts');
-  const manifestPath = join(repository, 'package.json');
-  const dependencyNames = new Set(
-    (
-      await Promise.all(
-        [manifestPath, join(lockedPeer, 'package.json')].map(async (path) =>
-          JSON.parse(await readFile(path, 'utf8')),
-        ),
-      )
-    ).flatMap(({ dependencies }) => Object.keys(dependencies)),
-  );
-  await mkdir(dirname(markedPeer), { recursive: true });
-  await Promise.all([
-    copyFile(manifestPath, join(markedCompiler, 'package.json')),
-    cp(join(repository, 'dist'), join(markedCompiler, 'dist'), {
-      recursive: true,
-    }),
-    cp(lockedPeer, markedPeer, { recursive: true }),
+  const [{ compiler, peer }] = await Promise.all([
+    stageMarkedControllerCompiler(root),
     cp(lockedDefinitions, checkout, { recursive: true }),
     writeFile(harness, producerHarness),
     writeFile(recordedFsm, captain.reconciled),
-    ...Array.from(dependencyNames, async (name) => {
-      const path = join(markedCompiler, 'node_modules', name);
-      await mkdir(dirname(path), { recursive: true });
-      await symlink(join(repository, 'node_modules', name), path, 'junction');
-    }),
   ]);
-  // Only the Playbook fixture is physically copied and modified. Other runtime
-  // dependencies resolve to the locked installation, including the same XState.
+  markedCompiler = compiler;
+  markedPeer = peer;
   const installedDefinitions = join(markedPeer, 'slc');
-  await Promise.all([
-    markDefinitions(installedDefinitions, 'Installed peer definition fixture.'),
-    markDefinitions(
-      checkout,
-      'Explicit development checkout definition fixture.',
-    ),
-  ]);
+  await markControllerDefinitions(
+    checkout,
+    'Explicit development checkout definition fixture.',
+  );
   for (const name of definitionNames) {
     expect(
       hashBytes(await readFile(join(installedDefinitions, name))),
@@ -160,19 +133,21 @@ it.each(['installed peer', 'explicit checkout'] as const)(
     const target = join(artifact, 'captain.fsm.ts');
     await writeFile(source, captain.gears);
     const env = { ...process.env, XDG_CONFIG_HOME: join(root, 'config') };
-    const { stdout } = await invoke(
-      process.execPath,
-      [
-        harness,
-        compiler,
-        source,
-        recordedFsm,
-        ...(explicit ? [dirname(checkout)] : []),
-      ],
-      { cwd, env, timeout: 60_000 },
-    );
-    const { run, producerDefinition, advertised, standalone } =
-      JSON.parse(stdout);
+    async function produce() {
+      const { stdout } = await invoke(
+        process.execPath,
+        [
+          harness,
+          compiler,
+          source,
+          recordedFsm,
+          ...(explicit ? [dirname(checkout)] : []),
+        ],
+        { cwd, env, timeout: 60_000 },
+      );
+      return JSON.parse(stdout);
+    }
+    const { run, producerDefinition, advertised, standalone } = await produce();
     expect(run.ok, run.diagnostics.join('\n')).toBe(true);
     expect(await realpath(producerDefinition)).toBe(
       await realpath(join(definitions, 'gears2fsm.md')),
@@ -190,11 +165,14 @@ it.each(['installed peer', 'explicit checkout'] as const)(
       run.outputs.map((path: string) => realpath(path)),
     );
     expect(outputs).toContain(await realpath(receipt));
-    expect(JSON.parse(await readFile(receipt, 'utf8'))).toEqual({
+    const expectedReceipt = {
       schema: 'sublang.slc.controller-contract.v1',
       fsmSha256: hashBytes(captain.reconciled),
       controllerCompletionContract: CONTROLLER_COMPLETION_V1,
-    });
+    };
+    expect(JSON.parse(await readFile(receipt, 'utf8'))).toEqual(
+      expectedReceipt,
+    );
 
     async function check(...options: string[]) {
       const args = [
@@ -214,12 +192,36 @@ it.each(['installed peer', 'explicit checkout'] as const)(
         return { code: 0, report: JSON.parse(result.stdout) };
       } catch (error) {
         const failure = error as { code: number; stdout: string };
-        if (failure.code !== 1) throw error;
+        if (failure.code !== 1 || !failure.stdout.trim()) throw error;
         return { code: failure.code, report: JSON.parse(failure.stdout) };
       }
     }
 
     if (explicit) {
+      await writeFile(
+        receipt,
+        serializeControllerContractEvidence(captain.reconciled, null),
+      );
+      expect(await check('--definitions', definitions)).toMatchObject({
+        code: 1,
+        report: {
+          status: 'failed',
+          category: 'environment',
+          findings: [
+            expect.stringMatching(/declares unmarked, conflicting with/),
+          ],
+        },
+      });
+      const repeated = await produce();
+      expect(repeated.run.ok, repeated.run.diagnostics.join('\n')).toBe(true);
+      expect(repeated.standalone).toMatchObject(verified.report);
+      expect(repeated.run.outputs).toContain(await realpath(receipt));
+      expect(await readFile(target)).toEqual(captain.reconciled);
+      expect(JSON.parse(await readFile(receipt, 'utf8'))).toEqual(
+        expectedReceipt,
+      );
+      expect(await check('--definitions', definitions)).toMatchObject(verified);
+
       // The unmarked link target is real and shares the selected peer version,
       // but it supplies a different contract from the explicit build pair.
       expect(await check(join(lockedPeer, 'src', 'runtime.ts'))).toMatchObject({
@@ -232,6 +234,16 @@ it.each(['installed peer', 'explicit checkout'] as const)(
       });
     } else {
       await rm(join(definitions, 'link.md'));
+      const stopped = await produce();
+      expect(stopped.run).toMatchObject({
+        ok: false,
+        outputs: [],
+        cause: { category: 'environment' },
+        diagnostics: [
+          expect.stringMatching(/gears2fsm\.md.*link\.md.*unreadable/s),
+        ],
+      });
+      expect(stopped.producerDefinition).toBeUndefined();
       expect(await check('--definitions', definitions)).toMatchObject({
         code: 1,
         report: {
@@ -256,7 +268,98 @@ it.each(['installed peer', 'explicit checkout'] as const)(
         ]),
       },
     });
-    expect(await check()).toEqual(unmarked);
+    if (explicit) expect(await check()).toEqual(unmarked);
+    else expect(await check()).toMatchObject(verified);
   },
   120_000,
 );
+
+it.each([
+  {
+    name: 'one marked definition',
+    phase: 'playbook.gears2fsm',
+    linker: '',
+    producerFinding: CONTROLLER_COMPLETION_V1,
+    linkerFinding: 'unmarked',
+  },
+  {
+    name: 'a marked meta-pipeline missing its linker',
+    phase: 'slc',
+    linker: null,
+    producerFinding: CONTROLLER_COMPLETION_V1,
+    linkerFinding: 'unreadable',
+  },
+  {
+    name: 'an unreadable producer',
+    phase: 'slc.gears2fsm',
+    linker: `\n\n## Controller completion contract\n\n${CONTROLLER_COMPLETION_V1}\n`,
+    producerFinding: 'unreadable',
+    linkerFinding: CONTROLLER_COMPLETION_V1,
+  },
+])('refuses $name before opening a Coder session', async (fixture) => {
+  const cwd = await mkdtemp(join(root, 'refusal-'));
+  const definitions = join(cwd, 'pipelines', 'playbook');
+  const [producer, linker] = definitionNames.map((name) =>
+    join(definitions, name),
+  );
+  await cp(lockedDefinitions, definitions, { recursive: true });
+  const declaration = '\n\n## Controller completion contract\n\n';
+  if (fixture.producerFinding === 'unreadable') {
+    await rm(producer);
+    await mkdir(producer);
+  } else {
+    await writeFile(
+      producer,
+      `${await readFile(producer, 'utf8')}${declaration}${fixture.producerFinding}\n`,
+    );
+  }
+  if (fixture.linker === null) await rm(linker);
+  else
+    await writeFile(
+      linker,
+      `${await readFile(linker, 'utf8')}${fixture.linker}`,
+    );
+  const source = join(cwd, 'captain.gears.md');
+  await writeFile(source, captain.gears);
+  let adapterCalls = 0;
+  const result = await runSlc([fixture.phase, source], {
+    cwd,
+    resolver: withReservedPipelines(
+      createPipelineResolver([dirname(definitions)]),
+    ),
+    executor: createConfiguredExecutor(
+      { agent: 'codex' },
+      {
+        cwd,
+        adapterFactory: (agent) => ({
+          agent,
+          async isAvailable() {
+            adapterCalls++;
+            return true;
+          },
+          run() {
+            adapterCalls++;
+            throw new Error(
+              'a refused environment must never open a Coder session',
+            );
+          },
+        }),
+      },
+    ),
+  });
+  expect(adapterCalls).toBe(0);
+  expect(result).toMatchObject({
+    ok: false,
+    outputs: [],
+    cause: { category: 'environment', source: 'compiler-diagnostic' },
+    diagnostics: [
+      expect.stringContaining('Use a compatible definition pair and checker.'),
+    ],
+  });
+  const [finding] = result.diagnostics;
+  const [producerDiagnostic, linkerDiagnostic] = finding.split('; ');
+  expect(producerDiagnostic).toContain(producer);
+  expect(producerDiagnostic).toContain(fixture.producerFinding);
+  expect(linkerDiagnostic).toContain(linker);
+  expect(linkerDiagnostic).toContain(fixture.linkerFinding);
+});

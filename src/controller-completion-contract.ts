@@ -14,7 +14,7 @@ const HEADING = '## Controller completion contract';
 type DefinitionProblem = { problem: string };
 type Declaration = { identifier: string | null } | DefinitionProblem;
 
-function declaration(source: string): Declaration {
+export function controllerCompletionDeclaration(source: string): Declaration {
   if (!source.includes(HEADING)) return { identifier: null };
 
   // Only document-level headings can open or close the section. A heading
@@ -59,10 +59,12 @@ export function selectControllerCompletionContract(
 ): ControllerCompletionContract {
   const producer =
     typeof producerSource === 'string'
-      ? declaration(producerSource)
+      ? controllerCompletionDeclaration(producerSource)
       : producerSource;
   const linker =
-    typeof linkerSource === 'string' ? declaration(linkerSource) : linkerSource;
+    typeof linkerSource === 'string'
+      ? controllerCompletionDeclaration(linkerSource)
+      : linkerSource;
   if (
     'identifier' in producer &&
     'identifier' in linker &&

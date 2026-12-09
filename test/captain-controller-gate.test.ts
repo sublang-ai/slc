@@ -13,11 +13,20 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify, stripVTControlCharacters } from 'node:util';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import {
   checkGearsFsmArtifact,
   emitFsmCoverageTest,
@@ -40,7 +49,10 @@ import {
   emitVerifierSupport,
   VERIFIER_SUPPORT_MODULE,
 } from '../src/verify-support.js';
-import { readCaptainFixtures } from './captain-controller-fixture.js';
+import {
+  readCaptainFixtures,
+  stageMarkedControllerCompiler,
+} from './captain-controller-fixture.js';
 
 const repository = fileURLToPath(new URL('../', import.meta.url));
 const lockedDefinitions = reservedSlcPipelineDir();
@@ -70,8 +82,20 @@ const startupOverrideFinding =
   'artifact: invalid public coverageWitnesses: startup options must not override compiler-owned host authority or private runtime state';
 
 describe('recorded Captain coverage (verification-87)', () => {
+  let compilerRoot: string;
+  let markedCompiler: string;
   let root: string;
   let fixtures: Awaited<ReturnType<typeof readCaptainFixtures>>;
+
+  beforeAll(async () => {
+    compilerRoot = await mkdtemp(join(tmpdir(), 'slc-marked-captain-checker-'));
+    ({ compiler: markedCompiler } =
+      await stageMarkedControllerCompiler(compilerRoot));
+  });
+
+  afterAll(async () => {
+    if (compilerRoot) await rm(compilerRoot, { recursive: true, force: true });
+  });
 
   beforeEach(async () => {
     fixtures = await readCaptainFixtures();
@@ -143,11 +167,25 @@ describe('recorded Captain coverage (verification-87)', () => {
     return { result, target };
   }
 
-  async function standalone(target: string, ...args: string[]) {
+  async function stageStandalone(fsm: Buffer) {
+    const source = join(root, 'captain.gears.md');
+    const target = join(root, 'standalone.fsm.ts');
+    await Promise.all([
+      writeFile(source, fixtures.gears),
+      writeFile(target, fsm),
+    ]);
+    return { source, target };
+  }
+
+  async function standalone(
+    target: string,
+    args: string[] = [],
+    compiler = repository,
+  ) {
     const { code, stdout } = await invoke(
       process.execPath,
       [
-        join(repository, 'dist', 'cli.js'),
+        join(compiler, 'dist', 'cli.js'),
         'check',
         'fsm',
         join(root, 'captain.gears.md'),
@@ -169,6 +207,82 @@ describe('recorded Captain coverage (verification-87)', () => {
     return { code, report: JSON.parse(stdout) };
   }
 
+  async function expectStandaloneRefusal(target: string, definitions: string) {
+    const options = ['--definitions', definitions];
+    const refusal = await standalone(target, options);
+    expect(refusal).toMatchObject({
+      code: 1,
+      report: {
+        status: 'failed',
+        category: 'environment',
+        findings: [
+          expect.stringContaining(
+            'environment: unsupported controller completion contract',
+          ),
+        ],
+      },
+    });
+    expect(await standalone(target, [runtime, ...options])).toEqual(refusal);
+    expect(await standalone(target, options, markedCompiler)).toEqual(refusal);
+    expect(
+      await standalone(target, [runtime, ...options], markedCompiler),
+    ).toEqual(refusal);
+    const [finding] = refusal.report.findings;
+    expect(finding).toMatch(/compatible (?:.+ )?definition pair and checker/);
+    expect(finding).not.toContain(startupOverrideFinding);
+    return finding as string;
+  }
+
+  it('distinguishes fresh and independent CLI checks of the same recorded bytes (cli-55)', async () => {
+    const definitions = await definitionsWith(declaration);
+    const { source, target } = await stageStandalone(fixtures.reconciled);
+    const receipt = controllerContractEvidencePath(target);
+    const evidence = serializeControllerContractEvidence(
+      fixtures.reconciled,
+      null,
+    );
+    await mkdir(join(root, '.slc-verify'));
+    await writeFile(receipt, evidence);
+
+    expect(
+      await standalone(target, ['--producer-definitions', definitions]),
+    ).toMatchObject({
+      code: 0,
+      report: { status: 'verified', findings: [] },
+    });
+    expect(
+      await standalone(target, ['--definitions', definitions]),
+    ).toMatchObject({
+      code: 1,
+      report: {
+        category: 'environment',
+        findings: [expect.stringContaining('conflicting with')],
+      },
+    });
+    await expect(
+      invoke(
+        process.execPath,
+        [
+          join(repository, 'dist', 'cli.js'),
+          'check',
+          'fsm',
+          source,
+          target,
+          '--definitions',
+          definitions,
+          '--producer-definitions',
+          definitions,
+        ],
+        { cwd: root },
+      ),
+    ).rejects.toMatchObject({
+      code: 1,
+      stdout: '',
+      stderr: expect.stringContaining('usage: slc check fsm'),
+    });
+    expect(await readFile(receipt, 'utf8')).toBe(evidence);
+  });
+
   it('accepts the recorded reconciled FSM at the marked producer gate and standalone check', async () => {
     const definitions = await definitionsWith(declaration);
     const { result, target } = await produce(fixtures.reconciled, definitions);
@@ -182,7 +296,7 @@ describe('recorded Captain coverage (verification-87)', () => {
     });
     for (const schema of [[], [runtime]]) {
       expect(
-        await standalone(target, ...schema, '--definitions', definitions),
+        await standalone(target, [...schema, '--definitions', definitions]),
       ).toMatchObject({
         code: 0,
         report: { status: 'verified', findings: [] },
@@ -197,12 +311,24 @@ describe('recorded Captain coverage (verification-87)', () => {
     expect(result.diagnostics.join('\n')).toContain(startupOverrideFinding);
     for (const schema of [[], [runtime]]) {
       expect(
-        await standalone(target, ...schema, '--definitions', definitions),
+        await standalone(target, [...schema, '--definitions', definitions]),
       ).toMatchObject({
         code: 1,
         report: { status: 'failed', findings: [startupOverrideFinding] },
       });
     }
+  }, 60_000);
+
+  it('uses the unmarked and marked checker defaults on the same FSM without provenance', async () => {
+    const { target } = await stageStandalone(fixtures.reconciled);
+    expect(await standalone(target)).toMatchObject({
+      code: 1,
+      report: { status: 'failed', findings: legacyFindings },
+    });
+    expect(await standalone(target, [], markedCompiler)).toMatchObject({
+      code: 0,
+      report: { status: 'verified', findings: [] },
+    });
   }, 60_000);
 
   it.each([
@@ -253,11 +379,6 @@ describe('recorded Captain coverage (verification-87)', () => {
       additions: [declaration, null],
       problems: [JSON.stringify(CONTROLLER_COMPLETION_V1), 'unreadable'],
     },
-    {
-      name: 'recorded evidence conflicts with the target definitions',
-      additions: [declaration, declaration],
-      problems: undefined,
-    },
   ] as const)(
     'refuses $name before checking the fresh controller witness',
     async ({ additions, problems }) => {
@@ -266,51 +387,24 @@ describe('recorded Captain coverage (verification-87)', () => {
         producerAddition,
         linkerAddition,
       );
-      const receipt = controllerContractEvidencePath(
-        join(root, 'captain.playbook', 'captain.fsm.ts'),
-      );
-      if (problems === undefined) {
-        await mkdir(join(root, 'captain.playbook', '.slc-verify'), {
-          recursive: true,
-        });
-        await writeFile(
-          receipt,
-          serializeControllerContractEvidence(fixtures.fresh, null),
-        );
-      }
+      const { source, target } = await stageStandalone(fixtures.fresh);
       // The fresh fixture fails witness validation under a compatible pair.
       // These cases must stop before the checker gets to that witness.
-      const { result, target } = await produce(fixtures.fresh, definitions);
-      const refusal = await standalone(
-        target,
-        runtime,
-        '--definitions',
-        definitions,
+      const finding = await expectStandaloneRefusal(target, definitions);
+      expect(finding).toContain(
+        `${join(definitions, 'gears2fsm.md')}: ${problems[0]}`,
       );
-      expect(refusal).toMatchObject({
-        code: 1,
-        report: {
-          status: 'failed',
-          category: 'environment',
-          findings: [
-            expect.stringContaining(
-              'environment: unsupported controller completion contract',
-            ),
-          ],
-        },
+      expect(finding).toContain(
+        `${join(definitions, 'link.md')}: ${problems[1]}`,
+      );
+
+      const run = vi.fn();
+      const result = await runSlc(['playbook.gears2fsm', source], {
+        cwd: root,
+        resolver: () => [definitions],
+        executor: { run },
       });
-      const [finding] = refusal.report.findings;
-      const producer = join(definitions, 'gears2fsm.md');
-      const linker = join(definitions, 'link.md');
-      if (problems === undefined)
-        expect(finding).toContain(
-          `${receipt} declares unmarked, conflicting with ${producer} and ${linker} (both "${CONTROLLER_COMPLETION_V1}")`,
-        );
-      else {
-        expect(finding).toContain(`${producer}: ${problems[0]}`);
-        expect(finding).toContain(`${linker}: ${problems[1]}`);
-      }
-      expect(finding).toMatch(/compatible (?:.+ )?definition pair and checker/);
+      expect(run).not.toHaveBeenCalled();
       expect(result).toMatchObject({
         ok: false,
         cause: { category: 'environment', source: 'compiler-diagnostic' },
@@ -322,6 +416,23 @@ describe('recorded Captain coverage (verification-87)', () => {
     },
     60_000,
   );
+
+  it('refuses recorded evidence conflicting with the target definitions before checking the fresh witness', async () => {
+    const definitions = await definitionsWith(declaration);
+    const { target } = await stageStandalone(fixtures.fresh);
+    const receipt = controllerContractEvidencePath(target);
+    await mkdir(dirname(receipt), { recursive: true });
+    await writeFile(
+      receipt,
+      serializeControllerContractEvidence(fixtures.fresh, null),
+    );
+    const finding = await expectStandaloneRefusal(target, definitions);
+    const producer = join(definitions, 'gears2fsm.md');
+    const linker = join(definitions, 'link.md');
+    expect(finding).toContain(
+      `${receipt} declares unmarked, conflicting with ${producer} and ${linker} (both "${CONTROLLER_COMPLETION_V1}")`,
+    );
+  }, 60_000);
 
   async function replayEmission(artifactDir: string, expected: string[]) {
     const relocated = join(root, 'relocated');
@@ -427,7 +538,7 @@ describe('recorded Captain coverage (verification-87)', () => {
     );
     expect(result.ok, result.diagnostics.join('\n')).toBe(true);
     expect(
-      await standalone(target, '--definitions', definitions),
+      await standalone(target, ['--definitions', definitions]),
     ).toMatchObject({
       code: 0,
       report: { status: 'verified', findings: [] },
@@ -485,7 +596,7 @@ describe('recorded Captain coverage (verification-87)', () => {
       expect(producer.result.diagnostics.join('\n')).toContain(finding);
     const defaultCheck = await standalone(producer.target);
     expect(defaultCheck).toEqual(
-      await standalone(producer.target, '--definitions', definitions),
+      await standalone(producer.target, ['--definitions', definitions]),
     );
     expect(defaultCheck).toMatchObject({
       code: 1,
@@ -524,7 +635,7 @@ describe('recorded Captain coverage (verification-87)', () => {
     for (const finding of legacyFindings)
       expect(result.diagnostics.join('\n')).toContain(finding);
     expect(
-      await standalone(target, '--definitions', definitions),
+      await standalone(target, ['--definitions', definitions]),
     ).toMatchObject({
       code: 1,
       report: { status: 'failed', findings: legacyFindings },

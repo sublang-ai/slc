@@ -40,14 +40,17 @@ const check = async (): Promise<number> => {
     (arg) => arg === '--definitions' || arg === '--producer-definitions',
   );
   const fresh = flag !== -1 && paths[flag] === '--producer-definitions';
-  if (kind === 'fsm' && flag !== -1) {
+  if (flag !== -1) {
     if (
+      kind !== 'fsm' ||
       flag < 2 ||
       flag !== paths.length - 2 ||
       !paths[flag + 1] ||
       paths[flag + 1].startsWith('--')
     )
-      throw new Error('slc check fsm expects --definitions <directory>');
+      throw new Error(
+        'usage: slc check fsm accepts either --definitions <directory> or --producer-definitions <directory> after its paths',
+      );
     definitionsDir = resolve(paths[flag + 1]);
     paths.splice(flag);
   }
@@ -58,7 +61,7 @@ const check = async (): Promise<number> => {
     paths.length > item.count + (item.optional ?? 0)
   )
     throw new Error(
-      'usage: slc check types <target> | fsm <gears> <fsm> [runtime] [--definitions <directory>] | link <linked> <fsm> | entry <entry> <fsm>',
+      'usage: slc check types <target> | fsm <gears> <fsm> [runtime] [(--definitions | --producer-definitions) <directory>] | link <linked> <fsm> | entry <entry> <fsm>',
     );
   const values: unknown[] = paths.map((path) => resolve(path));
   const file = await loadConfigFile({

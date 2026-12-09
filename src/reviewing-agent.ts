@@ -20,6 +20,7 @@
  * mechanical checks return immediately and findings use the same bounded loop.
  */
 
+import { checkFailureCategory } from './check-report.js';
 import { messageOf } from './errors.js';
 import { hasClarificationMarker } from './clarification.js';
 import type {
@@ -100,6 +101,12 @@ export function createReviewingAgent(
         let findingCount: number;
         let findingOrigin: 'mechanical' | 'Reviewer';
         if (mechanical.length > 0) {
+          if (checkFailureCategory(mechanical) === 'environment')
+            return {
+              ...coderResult,
+              status: 'error',
+              text: mechanical.join('\n'),
+            };
           checkingRounds++;
           findings = formatMechanicalFindings(mechanical);
           findingCount = mechanical.length;

@@ -134,7 +134,6 @@ export async function readControllerContractReceipt(
 async function resolveRecordedControllerContract(
   path: string,
   fsmSource: string | Uint8Array,
-  freshProduction: boolean,
 ): Promise<ControllerCompletionContract | undefined> {
   const source = await readControllerContractReceipt(path);
   if (source === undefined) return undefined;
@@ -183,7 +182,6 @@ async function resolveRecordedControllerContract(
     );
   }
   if (record.fsmSha256 !== hashFsmSource(fsmSource)) {
-    if (freshProduction) return undefined;
     throw unsupported(
       `${path}: recorded evidence has a mismatched FSM SHA-256`,
     );
@@ -195,9 +193,10 @@ function describe(contract: ControllerCompletionContract): string {
   return contract === null ? 'unmarked' : JSON.stringify(contract);
 }
 
-async function selectTargetControllerContract(
-  paths: readonly [string, string],
+export async function resolveDefinitionControllerContract(
+  definitionsDir: string,
 ): Promise<ControllerCompletionContract> {
+  const paths = controllerDefinitionPaths(definitionsDir);
   const [producer, linker] = await Promise.all(paths.map(readDefinition));
   try {
     return selectControllerCompletionContract(
@@ -211,43 +210,34 @@ async function selectTargetControllerContract(
   }
 }
 
-/** Resolve the target pair and any artifact-bound evidence before coverage replay.
- * A fresh production may supersede valid evidence for different FSM bytes.
- */
+function controllerDefinitionPaths(dir: string): readonly [string, string] {
+  return [join(dir, 'gears2fsm.md'), join(dir, 'link.md')];
+}
+
+/** Resolve the target pair and any artifact-bound evidence for a retained FSM. */
 export async function resolveArtifactControllerContract(
   fsmPath: string,
   fsmSource: string | Uint8Array,
   definitionsDir?: string,
-  freshProduction = false,
 ): Promise<ControllerCompletionContract> {
   const evidencePath = controllerContractEvidencePath(fsmPath);
-  if (definitionsDir === undefined) {
-    if (freshProduction)
-      throw unsupported('target definitions are unavailable');
-    const recorded = await resolveRecordedControllerContract(
-      evidencePath,
-      fsmSource,
-      false,
-    );
-    return recorded === undefined
-      ? DEFAULT_CONTROLLER_COMPLETION_CONTRACT
-      : recorded;
-  }
-
-  const paths = [
-    join(definitionsDir, 'gears2fsm.md'),
-    join(definitionsDir, 'link.md'),
-  ] as const;
-  const selected = await selectTargetControllerContract(paths);
+  const selected =
+    definitionsDir === undefined
+      ? undefined
+      : await resolveDefinitionControllerContract(definitionsDir);
   const recorded = await resolveRecordedControllerContract(
     evidencePath,
     fsmSource,
-    freshProduction,
   );
+  if (definitionsDir === undefined || selected === undefined)
+    return recorded === undefined
+      ? DEFAULT_CONTROLLER_COMPLETION_CONTRACT
+      : recorded;
   if (recorded !== undefined && selected !== recorded) {
+    const [producer, linker] = controllerDefinitionPaths(definitionsDir);
     throw unsupported(
       `${evidencePath} declares ${describe(recorded)}, conflicting with ` +
-        `${paths[0]} and ${paths[1]} (both ${describe(selected)})`,
+        `${producer} and ${linker} (both ${describe(selected)})`,
     );
   }
   return selected;

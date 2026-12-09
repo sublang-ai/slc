@@ -30,6 +30,9 @@ const decisionFields = {
   deliver: [],
   runtime: ['actionId'],
 };
+const actingDecisions = Object.keys(decisionFields).filter(
+  (action) => action !== 'respond',
+);
 const attachmentOptionalGuard =
   "case 'switch': return onlyKeys(value, ['action', 'playbookId', 'input', 'attachmentIds']) && selectedTarget(context, value.playbookId) && text(value.input) && (!Object.hasOwn(value, 'attachmentIds') || attachments(value.attachmentIds));";
 const runtimeGuard =
@@ -64,6 +67,18 @@ function optionalAttachments(source: string): string {
     clause,
     () => `The selection may include ${attachmentField}. ${requiredFields}.`,
   );
+}
+
+function expectDecisionFailures(
+  findings: string[],
+  action: string,
+  problem: string,
+): void {
+  for (const status of statuses) {
+    expect(findings).toContain(
+      `state deciding: controller result "${action}" (settlement ${status}) ${problem}`,
+    );
+  }
 }
 
 type Completion = Record<string, unknown>;
@@ -240,9 +255,14 @@ describe('recorded Captain controller completion cases', () => {
 
   it('requires the GEARS result map to agree with the optional attachment wording', async () => {
     const findings = await check(optionalAttachments(source));
+    expect(findings).toEqual([
+      expect.stringMatching(
+        /^captain-5: FSM domain result contract .* is not GEARS Results /,
+      ),
+    ]);
     for (const action of ['start', 'switch']) {
-      expect(findings).toContainEqual(
-        expect.stringMatching(new RegExp(`(?=.*result)(?=.*${action})`, 'i')),
+      expect(findings[0]).toMatch(
+        new RegExp(`\\["${action}","[^"]+ The selection may include`),
       );
     }
   });
@@ -276,8 +296,10 @@ describe('recorded Captain controller completion cases', () => {
       declared ? gears : optionalAttachments(gears),
     );
     for (const action of ['start', 'switch']) {
-      expect(findings).toContainEqual(
-        expect.stringMatching(new RegExp(`deciding.*"${action}"`, 'i')),
+      expectDecisionFailures(
+        findings,
+        action,
+        'has no reachable accepting transition',
       );
     }
   });
@@ -286,8 +308,10 @@ describe('recorded Captain controller completion cases', () => {
     const findings = await check(
       replaceOnce(source, runtimeGuard, 'runtime: () => false,'),
     );
-    expect(findings).toContainEqual(
-      expect.stringMatching(/deciding.*"runtime"/i),
+    expectDecisionFailures(
+      findings,
+      'runtime',
+      'has no reachable accepting transition',
     );
   });
 
@@ -299,10 +323,10 @@ describe('recorded Captain controller completion cases', () => {
         "recover: ({ context, event }) => hasSelection(event, context, 'recover') || hasSelection(event, context, 'runtime'),",
       ),
     );
-    expect(findings).toContainEqual(
-      expect.stringMatching(
-        /(?=.*deciding)(?=.*"runtime")(?=.*(?:arm|transition))/i,
-      ),
+    expectDecisionFailures(
+      findings,
+      'recover',
+      'selects direct arm 1, already selected by result "runtime"',
     );
   });
 
@@ -332,9 +356,13 @@ describe('recorded Captain controller completion cases', () => {
           runtimeArm,
       ),
     );
-    expect(findings).toContainEqual(
-      expect.stringMatching(/deciding.*"runtime".*arm/i),
-    );
+    expect(
+      findings.filter((finding) =>
+        finding.startsWith('state deciding: controller result "runtime"'),
+      ),
+    ).toEqual([
+      'state deciding: controller result "runtime" (settlement rejected) selects direct arm 7, expected 8 for this result',
+    ]);
   });
 
   it('refuses reporting that parks instead of returning to the hub', async () => {
@@ -348,9 +376,13 @@ describe('recorded Captain controller completion cases', () => {
       sourceText,
       coverage: { maxAttempts: 4 },
     });
-    expect(findings).toContainEqual(
-      expect.stringMatching(/"runtime".*(reporting|hub|return|shutdown)/i),
-    );
+    for (const action of actingDecisions) {
+      expectDecisionFailures(
+        findings,
+        action,
+        'reached neither the session hub nor a shutdown final',
+      );
+    }
   });
 
   it('refuses runtime requiring the undeclared second action key', async () => {
@@ -366,8 +398,10 @@ describe('recorded Captain controller completion cases', () => {
     },`,
       ),
     );
-    expect(findings).toContainEqual(
-      expect.stringMatching(/deciding.*"runtime"/i),
+    expectDecisionFailures(
+      findings,
+      'runtime',
+      'has no reachable accepting transition',
     );
   });
 
@@ -377,9 +411,7 @@ describe('recorded Captain controller completion cases', () => {
       sourceText: source,
       coverage: { maxAttempts: 2 },
     });
-    for (const key of Object.keys(decisionFields).filter(
-      (key) => key !== 'respond',
-    )) {
+    for (const key of actingDecisions) {
       expect(findings).toContainEqual(
         expect.stringMatching(
           new RegExp(`deciding.*"${key}".*failed.*unverified.*2-attempt`, 'i'),
