@@ -45,6 +45,11 @@ import {
 } from './controller-contract-evidence.js';
 import { managedCompilation } from './managed-compilation.js';
 import {
+  checkFailureCategory,
+  diagnosticFailureCategory,
+  type CheckFailureCategory,
+} from './check-report.js';
+import {
   linkObjectEdges,
   reconcileLinkObjectImportSpecifiers,
   unresolvableRelativeImports,
@@ -193,7 +198,7 @@ export interface SlcDeps {
 export interface SlcResult {
   ok: boolean;
   cause?: {
-    category: import('./check-report.js').CheckFailureCategory;
+    category: CheckFailureCategory;
     source: 'compiler-diagnostic';
   };
   /** Artifact paths written, in order. */
@@ -265,7 +270,8 @@ async function runSlcCore(
         return finish(await runFullLink(invocation, deps, coverage));
     }
   } catch (error) {
-    return failure(messageOf(error));
+    const message = messageOf(error);
+    return failure(message, diagnosticFailureCategory([message], deps.signal));
   }
 }
 
@@ -845,6 +851,7 @@ async function runCompletion(
             target: entryPath,
             reasons: [...findings],
           }),
+          checkFailureCategory(findings),
         );
       if (prepared === undefined)
         throw new Error('completion preparation missing');
@@ -1945,8 +1952,12 @@ async function executeSteps(
    * diagnostics name them and the single-phase invocation that continues from
    * the last one (DR-021, incremental-compilation-6).
    */
-  const stopped = (failedIndex: number): SlcResult => ({
+  const stopped = (
+    failedIndex: number,
+    category?: CheckFailureCategory,
+  ): SlcResult => ({
     ok: false,
+    ...(category && { cause: { category, source: 'compiler-diagnostic' } }),
     outputs,
     diagnostics:
       state === undefined || state.accepted.length === 0
@@ -2038,7 +2049,7 @@ async function executeSteps(
               ],
             }),
           );
-          return stopped(index);
+          return stopped(index, checkFailureCategory(findings));
         }
       }
       deps.progress?.({
@@ -2092,7 +2103,7 @@ async function executeSteps(
             reasons: [`invalid Source: ${step.request.source}`, ...findings],
           }),
         );
-        return stopped(index);
+        return stopped(index, checkFailureCategory(findings));
       }
     }
 
@@ -2112,7 +2123,7 @@ async function executeSteps(
             ],
           }),
         );
-        return stopped(index);
+        return stopped(index, checkFailureCategory(findings));
       }
     }
 
@@ -2154,7 +2165,7 @@ async function executeSteps(
             reasons,
           }),
         );
-        return stopped(index);
+        return stopped(index, checkFailureCategory(reasons));
       }
     }
 
@@ -2180,7 +2191,10 @@ async function executeSteps(
           reasons: selection.reasons,
         }),
       );
-      return stopped(index);
+      return stopped(
+        index,
+        diagnosticFailureCategory(selection.reasons, deps.signal),
+      );
     }
 
     if (mode.mode === 'update') {
@@ -2228,7 +2242,11 @@ async function executeSteps(
         };
       }
       diagnostics.push(formatFailureReport(result.report));
-      return stopped(index);
+      return stopped(
+        index,
+        result.category ??
+          diagnosticFailureCategory(result.report.reasons, deps.signal),
+      );
     }
     diagnostics.push(...result.diagnostics);
     // Recheck even custom executors that do not consume mechanicalReview.
@@ -2264,7 +2282,7 @@ async function executeSteps(
             reasons: [...findings],
           }),
         );
-        return stopped(index);
+        return stopped(index, checkFailureCategory(findings));
       }
     }
     const evidence = step.controllerEvidence?.();
@@ -2317,7 +2335,7 @@ async function executeSteps(
             `${missing.join(', ')} — an emitted module that cannot load ` +
             'fails the link (verification-18)',
         );
-        return stopped(index);
+        return stopped(index, 'artifact');
       }
     }
 
@@ -2337,7 +2355,7 @@ async function executeSteps(
             reasons: [...findings],
           }),
         );
-        return stopped(index);
+        return stopped(index, checkFailureCategory(findings));
       }
     }
 
@@ -2989,8 +3007,13 @@ async function revalidateChain(dir: string): Promise<void> {
   await loadPipeline(dir);
 }
 
-function failure(message: string): SlcResult {
-  return { ok: false, outputs: [], diagnostics: [message] };
+function failure(message: string, category?: CheckFailureCategory): SlcResult {
+  return {
+    ok: false,
+    outputs: [],
+    diagnostics: [message],
+    ...(category && { cause: { category, source: 'compiler-diagnostic' } }),
+  };
 }
 
 /** A custom, unlinked meta-pipeline opts in only by declaring a controller contract. */
@@ -3040,16 +3063,22 @@ export async function runSlc(
     }
   } catch (error) {
     const diagnostic = messageOf(error);
-    return diagnostic.startsWith('environment:')
-      ? {
-          ...failure(diagnostic),
-          cause: { category: 'environment', source: 'compiler-diagnostic' },
-        }
-      : failure(diagnostic);
+    return failure(
+      diagnostic,
+      diagnostic.startsWith('environment:') ? 'environment' : undefined,
+    );
   }
-  return managedCompilation(argv, deps, (_, managedDeps) =>
-    runSlcCore(invocation, managedDeps, coverage),
-  );
+  return managedCompilation(argv, deps, async (_, managedDeps) => {
+    const result = await runSlcCore(invocation, managedDeps, coverage);
+    if (
+      !result.ok &&
+      !result.clarification &&
+      !result.cause &&
+      managedDeps.signal?.aborted
+    )
+      result.cause = { category: 'canceled', source: 'compiler-diagnostic' };
+    return result;
+  });
 }
 
 function compilerCheckInstruction(kind: string, paths: string[]): string {

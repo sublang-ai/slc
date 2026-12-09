@@ -668,6 +668,7 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
         signal: controller.signal,
       });
       expect(result.ok).toBe(false);
+      expect(result.cause?.category).toBe('artifact');
       expect(calls).toHaveLength(1);
       expect(result.diagnostics.join('\n')).toContain(
         'forbidden verification side effect',
