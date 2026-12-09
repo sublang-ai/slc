@@ -154,9 +154,14 @@ createRuntime() {${stage === 'construct' ? mutation + ';' : ''}return {async ini
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   }, 30000);
-  it.each(['exit', 'cancel'])(
+  it.each([
+    ['exit', undefined],
+    ['cancel', Error('caller canceled check')],
+    ['cancel with false', false],
+    ['cancel with null', null],
+  ] as const)(
     'never accepts incomplete %s checking as a successful empty report',
-    async (mode) => {
+    async (mode, reason) => {
       const root = await mkdtemp(join(tmpdir(), 'slc-incomplete-'));
       roots.push(root);
       await prepareArtifactEnvironment({
@@ -173,24 +178,20 @@ createRuntime() {${stage === 'construct' ? mutation + ';' : ''}return {async ini
       );
       const controller = new AbortController();
       const timer =
-        mode === 'cancel'
-          ? setTimeout(
-              () => controller.abort(Error('caller canceled check')),
-              250,
-            )
-          : undefined;
+        mode === 'exit'
+          ? undefined
+          : setTimeout(() => controller.abort(reason), 250);
       try {
-        await expect(
-          isolatedCheck(
-            'lifecycle',
-            [entry, fsm, undefined],
-            controller.signal,
-          ),
-        ).rejects.toThrow(
-          mode === 'exit'
-            ? 'without a complete authenticated report'
-            : 'caller canceled check',
+        const check = isolatedCheck(
+          'lifecycle',
+          [entry, fsm, undefined],
+          controller.signal,
         );
+        if (mode === 'exit')
+          await expect(check).rejects.toThrow(
+            'without a complete authenticated report',
+          );
+        else await expect(check).rejects.toBe(reason);
       } finally {
         clearTimeout(timer);
       }

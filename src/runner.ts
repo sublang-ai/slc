@@ -45,6 +45,7 @@ import {
 } from './controller-contract-evidence.js';
 import { managedCompilation } from './managed-compilation.js';
 import {
+  checkExceptionCategory,
   checkFailureCategory,
   diagnosticFailureCategory,
   type CheckFailureCategory,
@@ -736,6 +737,7 @@ async function runCompletion(
         pending.set(path, content);
       };
       let findings: readonly string[];
+      let category: CheckFailureCategory | undefined;
       let prepared: SlcResult | undefined;
       try {
         deps.signal?.throwIfAborted();
@@ -836,6 +838,7 @@ async function runCompletion(
         }
       } catch (error) {
         const message = messageOf(error);
+        category = checkExceptionCategory(message, deps.signal);
         findings = [
           message.startsWith('environment:')
             ? message
@@ -843,7 +846,10 @@ async function runCompletion(
         ];
       }
       const changes = await unchanged();
-      if (changes.length > 0) findings = changes;
+      if (changes.length > 0) {
+        findings = changes;
+        category = 'artifact';
+      }
       if (findings.length > 0)
         return failure(
           formatFailureReport({
@@ -851,7 +857,7 @@ async function runCompletion(
             target: entryPath,
             reasons: [...findings],
           }),
-          checkFailureCategory(findings),
+          category ?? checkFailureCategory(findings),
         );
       if (prepared === undefined)
         throw new Error('completion preparation missing');
@@ -2133,6 +2139,7 @@ async function executeSteps(
     ] as const) {
       if (check === undefined) continue;
       let reasons: string[] = [];
+      let category: CheckFailureCategory | undefined;
       let checkProtectedPaths: (() => Promise<string[]>) | undefined;
       try {
         if (name === 'continuation') {
@@ -2150,12 +2157,17 @@ async function executeSteps(
         const findings = await check();
         if (findings.length > 0) reasons = ['invalid FSM source', ...findings];
       } catch (error) {
-        reasons = [`FSM ${name} check could not run: ${messageOf(error)}`];
+        const message = messageOf(error);
+        category = checkExceptionCategory(message, deps.signal);
+        reasons = [`FSM ${name} check could not run: ${message}`];
       }
       // Module imports can execute code even when the later probe fails or
       // throws. Their mutations outrank every checker outcome, before selection.
       const changes = await checkProtectedPaths?.();
-      if (changes !== undefined && changes.length > 0) reasons = changes;
+      if (changes !== undefined && changes.length > 0) {
+        reasons = changes;
+        category = 'artifact';
+      }
       if (reasons.length > 0) {
         fail();
         diagnostics.push(
@@ -2165,7 +2177,7 @@ async function executeSteps(
             reasons,
           }),
         );
-        return stopped(index, checkFailureCategory(reasons));
+        return stopped(index, category ?? checkFailureCategory(reasons));
       }
     }
 
@@ -2253,6 +2265,7 @@ async function executeSteps(
     // runPhase has already enforced the unchanged generic protection checks.
     if (step.compileFidelity !== undefined) {
       let findings: readonly string[];
+      let category: CheckFailureCategory | undefined;
       let checkProtectedPaths: (() => Promise<string[]>) | undefined;
       try {
         checkProtectedPaths = await watchProtectedPaths(
@@ -2267,12 +2280,17 @@ async function executeSteps(
         );
         findings = await step.compileFidelity();
       } catch (error) {
-        findings = [`mechanical review could not run: ${messageOf(error)}`];
+        const message = messageOf(error);
+        category = checkExceptionCategory(message, deps.signal);
+        findings = [`mechanical review could not run: ${message}`];
       }
       // Coverage executes artifact guards/actions after generic acceptance.
       // Their protected-input mutations outrank success, findings and errors.
       const changes = await checkProtectedPaths?.();
-      if (changes !== undefined && changes.length > 0) findings = changes;
+      if (changes !== undefined && changes.length > 0) {
+        findings = changes;
+        category = 'artifact';
+      }
       if (findings.length > 0) {
         fail();
         diagnostics.push(
@@ -2282,7 +2300,7 @@ async function executeSteps(
             reasons: [...findings],
           }),
         );
-        return stopped(index, checkFailureCategory(findings));
+        return stopped(index, category ?? checkFailureCategory(findings));
       }
     }
     const evidence = step.controllerEvidence?.();
