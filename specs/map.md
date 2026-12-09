@@ -92,7 +92,7 @@ meta.md       The spec of specs
 | [DR-066](decisions/066-string-list-child-input-relay.md) | 066-string-list-child-input-relay.md | String-list child-input relay: a reached list of strings fills a token as its elements joined by `, `, proved from reached cases |
 | [DR-067](decisions/067-empty-labelled-relay-omission.md) | 067-empty-labelled-relay-omission.md | Empty labelled relay omission: in reached-case proof an invocation keeps or omits every empty labelled relay line, one way throughout |
 | [DR-068](decisions/068-standalone-compilation-environment.md) | 068-standalone-compilation-environment.md | Global standalone compilation, selected runtime identity, ESM entries and compiler-owned checks |
-| [DR-069](decisions/069-controller-completion-coverage.md) | 069-controller-completion-coverage.md | Schema-3 controller probes tied to adopted producer and linker declarations, with host settlement, clause-declared attachment lists and witnessed host selections |
+| [DR-069](decisions/069-controller-completion-coverage.md) | 069-controller-completion-coverage.md | A shared producer and linker identifier selects schema-3 controller probes for host settlement, clause-declared attachment lists and witnessed host selections |
 
 ## Packages
 
