@@ -104,11 +104,11 @@ export async function isolatedCheck(
             foreignMessages,
             error: error instanceof Error ? error.message : error,
           });
-          if (error) reject(error);
-          else resolve(findings ?? []);
+          if (findings === undefined) reject(error);
+          else resolve(findings);
         })().catch(reject);
       };
-      const abort = () => end(signal?.reason ?? new Error('canceled'));
+      const abort = () => end(signal?.reason);
       const coverage = args.find(
         (value): value is { maxDurationMs: number } =>
           !!value &&
