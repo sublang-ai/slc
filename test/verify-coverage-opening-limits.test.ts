@@ -2,18 +2,18 @@
 // SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
 
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import { checkFsmCoverage, loadFsmModule } from '../src/verify.js';
-
-const fixture = new URL(
-  './fixtures/validating-opening/seven-pr.fsm.ts.txt',
-  import.meta.url,
-);
+import {
+  readRecordedPrFsm,
+  replaceOnce,
+  writeRecordedSevenRequestHelpers,
+} from './fixtures/validating-opening/recorded-pr.js';
 const coverage = {
   maxInvocations: 24,
   maxAttempts: 512,
@@ -40,6 +40,7 @@ const variants = [
     before: policyRead,
     after:
       "  const policy = typeof output.mergePolicy === 'number' ? MERGE_POLICIES[output.mergePolicy] : undefined;",
+    hash: 'dfdbe43d2ec8193d188b75903fe2740a0c66a6c8cf23ccd011e9a35411c909ed',
     mayOpen: false,
   },
   {
@@ -55,10 +56,9 @@ function sha256(source: string): string {
   return createHash('sha256').update(source).digest('hex');
 }
 
-// Retain the real entry and ordered opening arms. End the projection after
-// the first script and observe its entry in place of the delivery journal.
-// The checker still mines candidates from the complete, uninstrumented FSM.
-const projection = `
+// Observe actual entry and concrete probes without changing the guards, actions,
+// or state graph. Mine candidates from the archived derivative before observing it.
+const observations = `
 import { types } from 'node:util';
 
 export const arrivals = { opening: [], request: [] };
@@ -76,10 +76,10 @@ function observeOpeningProbe(event) {
   if (changed.length === 1) openingProbes.set(event, JSON.stringify(changed[0]));
 }
 
-export const openingProjection = machineSetup.createMachine({
+export const observedMachine = machineSetup.createMachine({
   ...prMachine.config,
   states: {
-    ready: states.ready,
+    ...states,
     openPullRequest: {
       ...states.openPullRequest,
       entry: ({ event }) => arrivals.opening.push(event.type),
@@ -107,22 +107,17 @@ export const openingProjection = machineSetup.createMachine({
     },
     requestMerge: {
       ...states.requestMerge,
-      entry: ({ event, context }) => arrivals.request.push({
-        output: outputOf(event),
-        pullRequest: context.pullRequest,
-        mergePolicy: context.mergePolicy,
-        publishedBy: context.publishedBy,
-      }),
+      entry: [
+        ...states.requestMerge.entry,
+        ({ event, context }) =>
+          arrivals.request.push({
+            output: outputOf(event),
+            pullRequest: context.pullRequest,
+            mergePolicy: context.mergePolicy,
+            publishedBy: context.publishedBy,
+          }),
+      ],
     },
-    awaitBossReply: {
-      ...states.awaitBossReply,
-      on: { BOSS_REPLY: [resumableStates(['openPullRequest'])[0], states.awaitBossReply.on.BOSS_REPLY.at(-1)] },
-    },
-    failed: states.failed,
-    notPublished: states.notPublished,
-    waitForChecks: { id: 'waitForChecks', tags: 'playbook.parked' },
-    waitForRepairedChecks: { id: 'waitForRepairedChecks', tags: 'playbook.parked' },
-    mergePullRequest: { id: 'mergePullRequest', tags: 'playbook.parked' },
   },
 });
 `;
@@ -130,43 +125,46 @@ export const openingProjection = machineSetup.createMachine({
 it.each(variants)(
   'finishes bounded replay when $name',
   async (variant) => {
-    // Reconstruct the archived LF bytes on checkouts with CRLF conversion.
-    const archived = (await readFile(fixture, 'utf8')).replaceAll('\r\n', '\n');
-    expect(sha256(archived)).toBe(
-      '825d30a2bad04f366689349f2f815b1cd9cc7d55f8d1007eee775899b04d8191',
+    const sourceText = replaceOnce(
+      await readRecordedPrFsm('seven'),
+      variant.before,
+      variant.after,
     );
-    const parts = archived.split(variant.before);
-    expect(parts).toHaveLength(2);
-    const sourceText = parts.join(variant.after);
-    if ('hash' in variant) expect(sha256(sourceText)).toBe(variant.hash);
+    expect(sha256(sourceText)).toBe(variant.hash);
 
     const root = await mkdtemp(join(tmpdir(), 'slc-seven-script-opening-'));
+    vi.stubEnv('XDG_STATE_HOME', join(root, 'state'));
     try {
-      await symlink(
-        fileURLToPath(new URL('../node_modules', import.meta.url)),
-        join(root, 'node_modules'),
-        'junction',
-      );
-      await writeFile(join(root, 'package.json'), '{"type":"module"}');
       const path = join(root, 'pr.fsm.ts');
-      await writeFile(path, sourceText + projection);
-      const { arrivals, openingProbes, openingProjection } =
-        (await loadFsmModule(path)) as {
-          arrivals: {
-            opening: string[];
-            request: {
-              output: { guard?: string } | undefined;
-              pullRequest: string | undefined;
-              mergePolicy: string | undefined;
-              publishedBy: string | undefined;
-            }[];
-          };
-          openingProbes: ReadonlyMap<object, string>;
-          openingProjection: unknown;
+      await Promise.all([
+        mkdir(join(root, 'state')),
+        symlink(
+          fileURLToPath(new URL('../node_modules', import.meta.url)),
+          join(root, 'node_modules'),
+          'junction',
+        ),
+        writeFile(join(root, 'package.json'), '{"type":"module"}'),
+        writeFile(path, sourceText + observations),
+        writeRecordedSevenRequestHelpers(root),
+      ]);
+      const { arrivals, openingProbes, observedMachine } = (await loadFsmModule(
+        path,
+      )) as {
+        arrivals: {
+          opening: string[];
+          request: {
+            output: { guard?: string } | undefined;
+            pullRequest: string | undefined;
+            mergePolicy: string | undefined;
+            publishedBy: string | undefined;
+          }[];
         };
+        openingProbes: ReadonlyMap<object, string>;
+        observedMachine: unknown;
+      };
       const started = performance.now();
       const findings = await checkFsmCoverage(
-        { openingProjection },
+        { observedMachine },
         {
           artifactSchema: 3,
           sourceText,
@@ -184,8 +182,11 @@ it.each(variants)(
         /^state openPullRequest: onDone arm 1\b/.test(finding),
       );
       if (variant.mayOpen && openingFinding === undefined) {
-        expect(arrivals.request.length).toBeGreaterThan(0);
-        for (const request of arrivals.request) {
+        const openings = arrivals.request.filter(
+          ({ output }) => output?.guard === 'opened',
+        );
+        expect(openings.length).toBeGreaterThan(0);
+        for (const request of openings) {
           expect(request.output?.guard).toBe('opened');
           expect(request.pullRequest).toMatch(/^[1-9][0-9]*$/);
           expect(['repository', 'merge', 'squash', 'rebase']).toContain(
@@ -208,6 +209,7 @@ it.each(variants)(
         }
       }
     } finally {
+      vi.unstubAllEnvs();
       await rm(root, { recursive: true, force: true });
     }
   },

@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { createActor, fromPromise } from 'xstate';
+import { checkFailureCategory } from '../src/check-report.js';
 import { checkGearsFsmArtifact } from '../src/verify-coverage.js';
 import { emitVerifierSupport } from '../src/verify-support.js';
 import {
@@ -84,6 +85,7 @@ describe('literal child-input quote continuations', () => {
     const findings = await checkGearsFsmArtifact(gears(), {
       machine: fixture({ fault }),
     });
+    expect(checkFailureCategory(findings)).toBe('artifact');
     expect(findings.join('\n')).toContain('CHILD-1: FSM playbook text');
     expect(findings.join('\n')).not.toContain('Private report');
   });

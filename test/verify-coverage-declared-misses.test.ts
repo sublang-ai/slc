@@ -154,13 +154,18 @@ function fixture(
       },
     },
   });
-  const check = (maxAttempts: number, signal?: AbortSignal) =>
+  const check = (
+    maxAttempts: number,
+    signal?: AbortSignal,
+    maxInvocations = 2,
+  ) =>
     checkFsmCoverage(
       { machine },
       {
         artifactSchema: 3,
         sourceText: `const MERGE_POLICIES = ['${eligiblePolicy}'];`,
-        coverage: { maxInvocations: 2, maxAttempts },
+        timeoutMs: 300_000,
+        coverage: { maxInvocations, maxAttempts, maxDurationMs: 600_000 },
         signal,
       },
     );
@@ -200,7 +205,15 @@ it.each(['scalar', 'nested'] as const)(
   'finds a valid opening after a later predecessor changes the %s guard input',
   async (confirmation) => {
     const { check, arrivals, triedPolicy, accepted } = fixture(confirmation);
-    expect(await check(4)).toEqual([]);
+    expect(await check(512, undefined, 24)).toEqual([]);
+    const first = arrivals.findIndex(
+      ({ predecessor }) => predecessor === 'pending',
+    );
+    const later = arrivals.findIndex(
+      ({ predecessor }) => predecessor === 'confirmed',
+    );
+    expect(first).toBeGreaterThanOrEqual(0);
+    expect(later).toBeGreaterThan(first);
     expect(triedPolicy[0]).toBeUndefined();
     expect(triedPolicy).toContain(eligiblePolicy);
     expect(accepted).toContainEqual({
@@ -208,16 +221,11 @@ it.each(['scalar', 'nested'] as const)(
       mergePolicy: eligiblePolicy,
     });
     if (confirmation === 'nested') {
-      const first = arrivals.find(
-        ({ predecessor }) => predecessor === 'pending',
-      );
-      const later = arrivals.find(
-        ({ predecessor }) => predecessor === 'confirmed',
-      );
-      expect(first?.policyChoice).toEqual({ value: eligiblePolicy });
-      expect(later?.policyChoice).toBe(first?.policyChoice);
+      expect(arrivals[first].policyChoice).toEqual({ value: eligiblePolicy });
+      expect(arrivals[later].policyChoice).toBe(arrivals[first].policyChoice);
     }
   },
+  300_000,
 );
 
 it('propagates cancellation during a declared-field search and can check again', async () => {

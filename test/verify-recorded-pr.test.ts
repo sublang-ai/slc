@@ -13,6 +13,7 @@ import {
   eraseSevenRepairHistory,
   readRecordedPrFsm,
   readRecordedPrGears,
+  recordedPrRendererMutations,
   replaceOnce,
   writeRecordedSevenRequestHelpers,
 } from './fixtures/validating-opening/recorded-pr.js';
@@ -253,38 +254,13 @@ function expectReachedDefect(findings: string[], item: string, relay: string) {
 const skippedRepairHistory =
   /^pr-3: FSM playbook text remains unverified: .*<repair-history>; conformance stopped before replay$/;
 
-const sevenRendererDefects = [
-  [
-    'insertion-order history keys',
-    'repair-history',
-    'JSON.stringify(context.repairHistory.map(({ confirmedRevision, diagnosis, priorHead }) => ({ confirmedRevision, diagnosis, priorHead })))',
-    'JSON.stringify(context.repairHistory)',
-  ],
-  [
-    'CRLF normalized to LF',
-    'caller-input',
-    "return separator + (empty ? '>' : '> ');",
-    String.raw`return '\n' + (empty ? '>' : '> ');`,
-  ],
-  [
-    'unmarked blank continuation',
-    'caller-input',
-    "return separator + (empty ? '>' : '> ');",
-    "return separator + (empty ? '' : '> ');",
-  ],
-  [
-    'whitespace-only continuation lost',
-    'caller-input',
-    String.raw`const quoted = value.replace(/\r?\n/g,`,
-    String.raw`const quoted = value.replace(/(?<=\n)[ \t]+(?=\r?\n|$)/g, '').replace(/\r?\n/g,`,
-  ],
-  [
-    'dropped history field',
-    'repair-history',
-    '({ confirmedRevision, diagnosis, priorHead }) => ({ confirmedRevision, diagnosis, priorHead })',
-    '({ diagnosis, priorHead }) => ({ diagnosis, priorHead })',
-  ],
-] as const;
+const rendererMutations = variants.flatMap(({ form, childItem }) =>
+  recordedPrRendererMutations(form).map((mutation) => ({
+    form,
+    childItem,
+    ...mutation,
+  })),
+);
 
 describe('recorded PR GEARS and FSM pairs', () => {
   it.each(variants)(
@@ -320,17 +296,13 @@ describe('recorded PR GEARS and FSM pairs', () => {
     3 * processTimeout,
   );
 
-  it.each(sevenRendererDefects)(
-    'refuses %s at reached child entry',
-    async (_, relay, before, after) => {
+  it.each(rendererMutations)(
+    'refuses $name at reached child entry on the $form-script form',
+    async ({ form, childItem, relay, before, after }) => {
       await withFixture(
-        'seven',
+        form,
         (source) =>
-          replaceOnce(
-            correctRecordedPrRenderer(source, 'seven'),
-            before,
-            after,
-          ),
+          replaceOnce(correctRecordedPrRenderer(source, form), before, after),
         async ({ root, gears, sourceText }) => {
           const artifact = await loadFsmModule(join(root, 'pr.fsm.ts'));
           expectReachedDefect(
@@ -339,7 +311,7 @@ describe('recorded PR GEARS and FSM pairs', () => {
               coverage,
               sourceText,
             }),
-            'pr-3',
+            childItem,
             relay,
           );
         },
