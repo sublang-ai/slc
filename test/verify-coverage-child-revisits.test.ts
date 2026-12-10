@@ -188,25 +188,44 @@ function independentReview(selected: string[]) {
 }
 
 describe('bounded reached child-input replay', () => {
-  it('uses the proved transition’s remaining allowance for a second visit', async () => {
-    const gears = reviewItem + recordingItem + retryItem;
-    const traces: Visit[][] = [];
-    const fsm = { machine: recurringReview(traces) };
-    const coverage = { maxInvocations: 3, maxAttempts: 5 };
-    expect(await checkGearsFsmArtifact(gears, fsm, { coverage })).toEqual([]);
-    expect(traces.map((visits) => visits.slice(0, 3))).toContainEqual([
-      { state: 'review', history: '' },
-      { state: 'record', history: '' },
-      { state: 'review', history },
-    ]);
+  it.each([
+    ['six charged attempts', { maxInvocations: 3, maxAttempts: 6 }],
+    ['the default limits', undefined],
+  ] as const)(
+    'uses the proved transition’s remaining allowance for a second visit with %s',
+    async (_label, coverage) => {
+      const gears = reviewItem + recordingItem + retryItem;
+      const traces: Visit[][] = [];
+      const fsm = { machine: recurringReview(traces) };
+      expect(await checkGearsFsmArtifact(gears, fsm, { coverage })).toEqual([]);
+      expect(traces.map((visits) => visits.slice(0, 3))).toContainEqual([
+        { state: 'review', history: '' },
+        { state: 'record', history: '' },
+        { state: 'review', history },
+      ]);
+    },
+  );
 
-    for (const limits of [
-      { ...coverage, maxInvocations: 2 },
-      { ...coverage, maxAttempts: 3 },
-    ]) {
+  it('charges the other root turn and the second visit to the same path limits', async () => {
+    const gears = reviewItem + recordingItem + retryItem;
+    for (const [limits, limit] of [
+      [
+        { maxInvocations: 2, maxAttempts: 6 },
+        'exhausted 2-invocation path depth',
+      ],
+      [
+        { maxInvocations: 3, maxAttempts: 5 },
+        'exhausted 5-attempt path budget',
+      ],
+      [
+        { maxInvocations: 3, maxAttempts: 3 },
+        'exhausted 3-attempt path budget',
+      ],
+    ] as const) {
+      const traces: Visit[][] = [];
       const bounded = await checkGearsFsmArtifact(
         gears,
-        { machine: recurringReview([]) },
+        { machine: recurringReview(traces) },
         { coverage: limits },
       );
       expect(bounded).toEqual([
@@ -214,6 +233,8 @@ describe('bounded reached child-input replay', () => {
           /^FLOW-1: .*complete expanded GEARS child-input composition/,
         ),
       ]);
+      expect(bounded[0]).toContain(limit);
+      expect(traces.some((trace) => trace[0]?.state === 'retry')).toBe(true);
     }
   });
 

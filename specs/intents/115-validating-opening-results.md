@@ -5,8 +5,9 @@
 
 ## Status
 
-All five tasks are implemented on `fix/coverage-valid-opening-results` against the reviewed design at `6effa7d`.
-Independent review is pending.
+Tasks 1–4 and the portable regressions and handoff in task 5 are implemented on `fix/coverage-valid-opening-results`.
+The seven-script bundle at `7210122` passed after the operator resumed named phases, supplied a helper declaration and relayed the manifest diagnostic to the FSM Coder.
+Task 5’s unassisted full compilation of the unchanged recorded workflow still fails at `gears2fsm`. Its live acceptance gate remains open.
 Boss handles publication of the local branch.
 
 ## Intent
@@ -21,7 +22,8 @@ Keep the original guards, real public entry, ordered transitions and finite sear
 - [x] Reuse of completed unsuccessful searches with equivalent inputs and actionable findings on exhaustion.
 - [x] Predecessor and script replay that reaches later transitions and obtains evidence from repeated child calls.
 - [x] Literal child-input checks that distinguish a demonstrated substitution defect from a pending proof.
-- [x] Portable incident regressions, a full seven-script compilation result and a verified Playbook handoff.
+- [x] Portable incident regressions and a verified Playbook handoff.
+- [ ] A fresh seven-script full compilation that accepts the FSM and linked output without manual phase or artifact repair.
 
 ## Tasks
 
@@ -41,3 +43,7 @@ Each task includes its regressions and any necessary correction to the cited ver
 - **Controls.** Execute every case in [[verification-89](../packages/verification.md#verification-89)] through the repository integration suite. Run the incident's `opening-control.mjs` and both positive public-entry replay scripts with fresh `XDG_STATE_HOME` directories. Extend the independent replay controls to check that `108`, `"108"` and `"00108"` each store `"108"`. Test `"#108"` and an unknown policy separately for failure before any script, and redirect failure to success to exercise the independent destination assertion. Require the seven-script replay to reach `merged` after 17 invocations. From `seven/pr.playbook`, run `node replay-generated.mjs ./mutant.fsm.ts` and check the second CODE call fails its history assertion. Install the mutant as `pr.fsm.ts` on a fixture copy and require the candidate to refuse its child composition. Verify the wrong-command control and the corrected fixture at the default 8/64 limits, overriding the archived config. Apply the 300,000 ms caller deadline to the repeated-miss and late-read cases.
 - **Maintained artifacts.** In a disposable Playbook checkout at `1eeff49620e74e89e1cb90185639bd883d25e7a5`, install with `pnpm install --frozen-lockfile`. From `reference/sdlc`, run `node "$CANDIDATE_CLI" check fsm "$name.playbook/$name.gears.md" "$name.playbook/$name.fsm.ts" "$PLAYBOOK/src/runtime.ts" --definitions "$PLAYBOOK/slc"` with `PLAYBOOK` set to that checkout and `name` set in turn to `pr`, `dev`, `review`, `code`, `branch` and `inspect`. Require five script-command defects and an unverified `pr-3` relay on the maintained PR, the `dev-6` composition finding on DEV, and acceptance for the four passing controls. Check the correction for each reported artifact defect against its pinned GEARS and FSM.
 - **Live acceptance and handoff.** Use the incident's full-compile recipe to prepare a fresh seven-script directory with the archived Source, configuration, pipeline definitions and script helpers. Run `(cd "$build_dir" && node "$CANDIDATE_CLI" playbook pr.md)` with the configured Claude and Codex services and the recorded limits. Require an accepted FSM and linked output faithful to the Source. In `/Users/basicthinker/Projects/SubLang/.spex-rsi/playbook-pr-dev-artifacts-handoff.md`, record the tested build and gate results alongside the exact Playbook changes for absent script pins, repair-history initialization and canonical serialization, and the DEV review-text relay. Keep the separate maintained-main `text2gears` findings attributed to SLC.
+
+**Live verification result.** The unassisted compile of the unchanged recorded workflow exited 1 at `gears2fsm`, before linking. In the third and final checking round, `diagnoseChecks` arm 2 and `updateLocalDefault` arms 0 and 1 remained unproved at 24 invocations and 512 attempts. This required gate remains open.
+
+The unassisted full compile passed only in a separate run with Playbook’s proposed producer guidance and the shipped helper type declaration `pr-requests.d.cts`. All five phases passed. Independent replay confirmed seven native commands and two repairs in 17 calls. Active diagnosis and failure reporting still accepted only `publish` as an interrupt target.

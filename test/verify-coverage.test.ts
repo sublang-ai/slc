@@ -4501,15 +4501,23 @@ describe('checkFsmCoverage (verification-6)', () => {
 
   it.each([
     {
+      budget: '46 attempts',
       maxAttempts: 46,
       expectedFindings: [
         'state code: nested playbook onDone arm 0: exhausted 46-attempt path budget',
       ],
     },
-    { maxAttempts: 64, expectedFindings: [] },
+    { budget: '64 attempts', maxAttempts: 64, expectedFindings: [] },
+    {
+      budget: 'default limits with a required branch revisit',
+      repeatBranch: true,
+      expectedFindings: [
+        'state code: nested playbook onDone arm 0: exhausted 64-attempt path budget',
+      ],
+    },
   ])(
-    'reaches PR through the alternate public route at $maxAttempts attempts',
-    async ({ maxAttempts, expectedFindings }) => {
+    'reaches PR through the alternate public route under $budget',
+    async ({ maxAttempts, repeatBranch = false, expectedFindings }) => {
       const observed: Array<{
         id: string;
         variant: unknown;
@@ -4519,12 +4527,15 @@ describe('checkFsmCoverage (verification-6)', () => {
       const findings = await checkFsmCoverage(
         {
           machine: childChainMachine({
+            repeatBranch,
             entryVariants: { preemptive: true, observed, observedPr },
           }),
         },
         {
           sourceText: "'primary'\n'alternate'",
-          coverage: { maxInvocations: 8, maxAttempts },
+          ...(maxAttempts === undefined
+            ? {}
+            : { coverage: { maxInvocations: 8, maxAttempts } }),
         },
       );
       expect(findings).toEqual(expectedFindings);
@@ -4533,7 +4544,7 @@ describe('checkFsmCoverage (verification-6)', () => {
         expect(result.variant).toBe('alternate');
         expect(result.entryType).toBe('START');
         expect(['branch', 'both']).toContain(result.mode);
-        expect(result.branches).toBeGreaterThanOrEqual(1);
+        expect(result.branches).toBeGreaterThanOrEqual(repeatBranch ? 2 : 1);
         expect(result.codeRevision).toEqual(expect.stringMatching(/\S/));
         if (result.mode === 'both')
           expect(result.decisionRevision).toEqual(expect.stringMatching(/\S/));
