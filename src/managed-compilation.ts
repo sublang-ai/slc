@@ -33,7 +33,8 @@ import {
   readControllerContractReceipt,
   writeControllerContractReceipt,
 } from './controller-contract-evidence.js';
-import { assertSafeTarget, watchProtectedPaths } from './execution.js';
+import { assertSafeTarget } from './execution.js';
+import { verifyPhaseCheck } from './phase-check.js';
 import { messageOf } from './errors.js';
 import { compilerIdentity } from './compiler-identity.js';
 import { checkFailureCategory } from './check-report.js';
@@ -314,25 +315,34 @@ export async function managedCompilation(
           if (checked.ok && checked.outputs.includes(entry)) {
             const fsm = join(dir, stem + '.fsm.ts');
             const linked = join(dir, stem + '.playbook.ts');
-            const protectedUnchanged = await watchProtectedPaths([
-              ...new Set(inputs.map((input) => input.path)),
-            ]);
-            const findings = [
-              ...(await isolatedCheck(
-                'lifecycle',
-                [entry, fsm, undefined],
-                deps.signal,
-              )),
-              ...(await protectedUnchanged()),
-            ];
+            const refusal = await verifyPhaseCheck(
+              () =>
+                isolatedCheck(
+                  'lifecycle',
+                  [entry, fsm, undefined],
+                  deps.signal,
+                ),
+              [...new Set(inputs.map((input) => input.path))],
+              'entry lifecycle check',
+              deps.signal,
+            );
+            const findings = refusal?.reasons ?? [];
             await auditEvent('entry-lifecycle', {
               findings,
               businessExecution: false,
             });
-            if (findings.length)
+            if (refusal)
               checked = {
                 ok: false,
-                outputs: checked.outputs,
+                cause: {
+                  category: refusal.category,
+                  source: 'compiler-diagnostic',
+                },
+                outputs:
+                  refusal.category === 'checker-failed' ||
+                  refusal.category === 'canceled'
+                    ? []
+                    : checked.outputs,
                 diagnostics: [...checked.diagnostics, ...findings],
               };
             else {

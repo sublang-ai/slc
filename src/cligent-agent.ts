@@ -47,6 +47,7 @@ import type {
   PermissionPolicy,
 } from '@sublang/cligent';
 
+import { CompilerEnvironmentError } from './errors.js';
 import type { AgentClient, AgentRunResult } from './interpreter.js';
 import { formatElapsed } from './progress.js';
 import {
@@ -190,7 +191,7 @@ export function createCligentAgent(opts: {
       })),
     });
     if (available) return;
-    throw new Error(
+    throw new CompilerEnvironmentError(
       `environment: selected ${agent} adapter is unavailable; ${JSON.stringify({ native, requirements: targets, installed: targets?.map((target) => ({ package: target.package, version: readRuntimeVersion(target) })) })}; restore the SLC installation with its included SDK/native packages`,
     );
   };

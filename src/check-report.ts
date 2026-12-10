@@ -3,37 +3,23 @@
 
 export type CheckFailureCategory =
   'environment' | 'artifact' | 'unverified' | 'canceled' | 'checker-failed';
-/** Findings from a compiler-owned check default to an artifact defect. */
-export function checkFailureCategory(
-  findings: readonly string[],
-): CheckFailureCategory {
-  return classifyDiagnostics(findings, true) ?? 'artifact';
-}
-
 /** A check that threw did not establish an artifact defect. */
 export function checkExceptionCategory(
   message: string,
   signal?: AbortSignal,
 ): CheckFailureCategory {
-  return diagnosticFailureCategory([message], signal) ?? 'checker-failed';
-}
-
-/** Ordinary run diagnostics may carry no evidence for a check category. */
-export function diagnosticFailureCategory(
-  diagnostics: readonly string[],
-  signal?: AbortSignal,
-): CheckFailureCategory | undefined {
   if (signal?.aborted) return 'canceled';
-  // A worker exit diagnostic can include earlier findings in its stderr.
-  if (diagnostics.length === 1 && diagnostics[0].startsWith('checker-failed:'))
-    return 'checker-failed';
-  return classifyDiagnostics(diagnostics, false);
+  // Only the checker's own leading category belongs to the exception.
+  // Its message can quote earlier diagnostics and worker stderr.
+  for (const category of ['environment', 'artifact', 'unverified'] as const)
+    if (message.startsWith(category + ':')) return category;
+  return 'checker-failed';
 }
 
-function classifyDiagnostics(
+/** Findings from a compiler-owned check default to an artifact defect. */
+export function checkFailureCategory(
   findings: readonly string[],
-  fromCheck: boolean,
-): CheckFailureCategory | undefined {
+): CheckFailureCategory {
   const text = findings.join('\n');
   const messages = text
     .split('\n')
@@ -53,9 +39,8 @@ function classifyDiagnostics(
       )
     )
       return category;
-  if (fromCheck && /\bTS\d{4,5}:/.test(text)) return 'artifact';
+  if (/\bTS\d{4,5}:/.test(text)) return 'artifact';
   if (
-    fromCheck &&
     /remains unverified|remains unproved|exhausted.*(?:budget|depth|attempt)|no reachable entry/i.test(
       text,
     )
@@ -70,26 +55,33 @@ function classifyDiagnostics(
   )
     return 'canceled';
   if (
-    messages.some(
-      (message) =>
-        /^(?:[^\n]*Adapter requires @|requires @|missing (?:compiler-owned|included SDK|native component))/i.test(
-          message,
-        ) ||
-        /^(?:API(?: Error)?|HTTP(?: Error)?|Anthropic(?: Error)?|OpenAI(?: Error)?|Codex(?: Error)?|Claude(?: Error)?|Error):.*(?:\b(?:401|403|429)\b|authentication|unauthorized|invalid.*(?:api|auth).*key|quota|usage limit|ERR_PROXY_TUNNEL)/i.test(
-          message,
-        ) ||
-        /^(?:authentication failed|unauthorized\b|invalid.*(?:api|auth).*key|quota.*exhausted|usage limit|workspace routing discovery timed out)/i.test(
-          message,
-        ) ||
-        /^(?:You've hit your usage limit\b|unexpected status (?:401|403|429)\b)/i.test(
-          message,
-        ) ||
-        /^(?:401|403|429)\b.*(?:auth|access|quota|rate)/i.test(message) ||
-        /^Reconnecting\.\.\..*\(workspace routing discovery timed out\)/i.test(
-          message,
-        ),
-    )
+    messages.some((message) =>
+      /^(?:[^\n]*Adapter requires @|requires @|missing (?:compiler-owned|included SDK|native component))/i.test(
+        message,
+      ),
+    ) ||
+    messages.some(isTransportRefusal)
   )
     return 'environment';
-  return undefined;
+  return 'artifact';
+}
+
+/** Recognized provider error lines from a failed executor call (DR-068). */
+export function isTransportRefusal(line: string): boolean {
+  const message = line.trim();
+  return (
+    /^(?:API(?: Error)?|HTTP(?: Error)?|Anthropic(?: Error)?|OpenAI(?: Error)?|Codex(?: Error)?|Claude(?: Error)?|Error):.*(?:\b(?:401|403|429)\b|authentication|unauthorized|invalid.*(?:api|auth).*key|quota|usage limit|ERR_PROXY_TUNNEL)/i.test(
+      message,
+    ) ||
+    /^(?:authentication failed|unauthorized\b|invalid.*(?:api|auth).*key|quota.*exhausted|usage limit|workspace routing discovery timed out)/i.test(
+      message,
+    ) ||
+    /^(?:You've hit your usage limit\b|unexpected status (?:401|403|429)\b)/i.test(
+      message,
+    ) ||
+    /^(?:401|403|429)\b.*(?:auth|access|quota|rate)/i.test(message) ||
+    /^Reconnecting\.\.\..*\(workspace routing discovery timed out\)/i.test(
+      message,
+    )
+  );
 }

@@ -18,16 +18,17 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { validateArtifactManifest } from '@sublang/playbook/artifact-environment';
+import { createConfiguredExecutor } from '../src/config.js';
 import {
   controllerContractEvidencePath,
   readControllerContractReceipt,
   serializeControllerContractEvidence,
   writeControllerContractReceipt,
 } from '../src/controller-contract-evidence.js';
-import { isolatedCheck } from '../src/isolated-check.js';
+import * as checker from '../src/isolated-check.js';
 import { emitEntryModule } from '../src/entry-module.js';
 import { managedCompilation } from '../src/managed-compilation.js';
 import { createReviewingAgent } from '../src/reviewing-agent.js';
@@ -46,6 +47,7 @@ import {
 import { runSlc, type SlcDeps } from '../src/runner.js';
 
 const execFileAsync = promisify(execFile);
+const { isolatedCheck } = checker;
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 
 /** A compiled artifact that resolves to the `playbook` format (DR-005). */
@@ -462,6 +464,36 @@ describe('reserved slc pipeline and playbook format (self-hosting-4)', () => {
     });
     expect(result.ok).toBe(false);
     expect(result.diagnostics.join('\n')).toMatch(/did not resolve/);
+  });
+
+  it('reports an unavailable SDK from Cligent preflight on a custom pipeline (compiler-11, verification-83)', async () => {
+    const isAvailable = vi.fn(async () => false);
+    const run = vi.fn(() => {
+      throw new Error('SDK preflight must prevent an Agent call');
+    });
+    const result = await runSlc(['custom', source], {
+      cwd: work,
+      resolver: (reference) => (reference === 'custom' ? [slcDir] : []),
+      executor: createConfiguredExecutor(
+        { agent: 'codex' },
+        { cwd: work, adapterFactory: (agent) => ({ agent, isAvailable, run }) },
+      ),
+    });
+
+    expect(isAvailable).toHaveBeenCalledTimes(1);
+    expect(run).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      ok: false,
+      outputs: [],
+      cause: { category: 'environment', source: 'compiler-diagnostic' },
+      diagnostics: [
+        expect.stringContaining(
+          `slc: phase "text2gears" failed at "${join(work, 'text2gears.custom', 'text2gears.gears.md')}"\n  - executor threw: environment: selected codex adapter is unavailable`,
+        ),
+      ],
+    });
+    expect(result.diagnostics[0]).toContain('@openai/codex-sdk');
+    expect(result.diagnostics[0]).toContain('restore the SLC installation');
   });
 });
 
@@ -936,6 +968,49 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
     expect(await readFile(metadata, 'utf8')).toBe(original);
   });
 
+  it('retains the artifact fallback in a prepared Playbook attempt (compiler-11)', async () => {
+    const message = 'executor could not start the transformation';
+    const run = vi.fn<SlcDeps['executor']['run']>(async () => ({
+      status: 'error',
+      diagnostics: [message],
+    }));
+    const selected = { ...deps(), executor: { run } };
+    const attempts = join(artDir, '.slc', 'attempts');
+    const argv = ['playbook', source];
+
+    const unresolved = await runSlc(argv, {
+      ...selected,
+      resolver: () => [],
+    });
+    expect(unresolved).toStrictEqual({
+      ok: false,
+      outputs: [],
+      diagnostics: [
+        'pipeline reference "playbook" did not resolve to a pipeline directory',
+      ],
+    });
+    expect(run).not.toHaveBeenCalled();
+    expect(await exists(attempts)).toBe(false);
+
+    const result = await runSlc(argv, selected);
+    expect(result).toMatchObject({
+      ok: false,
+      outputs: [],
+      cause: { category: 'artifact', source: 'compiler-diagnostic' },
+      diagnostics: [
+        `slc: phase "text2gears" failed at "${join(artDir, 'code.gears.raw.md')}"\n  - ${message}`,
+      ],
+    });
+    expect(run).toHaveBeenCalledTimes(1);
+    const ids = await readdir(attempts);
+    expect(ids).toHaveLength(1);
+    const recorded = await readFile(
+      join(attempts, ids[0], 'result.json'),
+      'utf8',
+    );
+    expect(JSON.parse(recorded)).toStrictEqual(result);
+  });
+
   it.each([
     'workspace routing discovery timed out',
     "API Error: Couldn't connect through your proxy (ERR_PROXY_TUNNEL)",
@@ -1227,6 +1302,33 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
       await validateArtifactManifest(join(work, 'code.mjs')),
     ).toBeDefined();
   }, 30000);
+
+  it('records an unexpected entry lifecycle checker failure (verification-73)', async () => {
+    const message = 'fixture lifecycle checker could not allocate a worker';
+    const fault = vi
+      .spyOn(checker, 'isolatedCheck')
+      .mockImplementation(async (...args) => {
+        if (args[0] === 'lifecycle') throw new Error(message);
+        return isolatedCheck(...args);
+      });
+    try {
+      const result = await runSlc(['playbook', source], deps());
+      expect(result, result.diagnostics.join('\n')).toMatchObject({
+        ok: false,
+        outputs: [],
+        cause: { category: 'checker-failed', source: 'compiler-diagnostic' },
+      });
+      expect(result.diagnostics.join('\n')).toContain(message);
+      expect(await exists(join(artDir, 'build-manifest.json'))).toBe(false);
+      const attempts = join(artDir, '.slc', 'attempts');
+      const records = await readdir(attempts);
+      expect(records).toHaveLength(1);
+      const record = join(attempts, records[0], 'result.json');
+      expect(JSON.parse(await readFile(record, 'utf8'))).toEqual(result);
+    } finally {
+      fault.mockRestore();
+    }
+  }, 60000);
 
   it('loads an accepted runtime after removing original Source, GEARS and compiler archives', async () => {
     expect((await runSlc(['playbook', source], deps())).ok).toBe(true);

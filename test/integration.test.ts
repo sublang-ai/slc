@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
 
-import {
+import fs, {
   access,
+  chmod,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
@@ -10,6 +12,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -536,8 +539,20 @@ describe('failure paths (phase-execution-17, phase-execution-19, phase-execution
     expect(result.cause?.category).toBe('artifact');
   });
 
-  it('reports an ordinary executor failure (compiler-10)', async () => {
-    const diagnostic = 'executor could not start the transformation';
+  it.each([
+    [
+      'an ordinary executor failure',
+      'executor could not start the transformation',
+    ],
+    [
+      'an executor error from the stall watchdog without a check cause',
+      'agent call stalled: no agent activity for 2s; aborted by the stall watchdog (SLC_STALL_TIMEOUT / stallTimeout)',
+    ],
+    [
+      'an executor error from an interruption in prose without a check cause',
+      'Interrupted while editing the file',
+    ],
+  ])('reports %s (compiler-10)', async (_, diagnostic) => {
     const run = vi.fn<SlcDeps['executor']['run']>(async () => ({
       status: 'error',
       diagnostics: [diagnostic],
@@ -556,6 +571,26 @@ describe('failure paths (phase-execution-17, phase-execution-19, phase-execution
     expect(result).not.toHaveProperty('cause');
   });
 
+  it('preserves a provider authentication failure as an environment cause (DR-068, compiler-10)', async () => {
+    const diagnostic = 'unexpected status 401 Unauthorized';
+    const run = vi.fn<SlcDeps['executor']['run']>(async () => ({
+      status: 'error',
+      diagnostics: [diagnostic],
+    }));
+    const result = await runSlc(['flow', source], {
+      ...deps(makeAgent().agent),
+      executor: { run },
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.diagnostics).toEqual([
+      `slc: phase "text2gears" failed at "${join(artDir, 'onboarding.gears.md')}"\n  - ${diagnostic}`,
+    ]);
+    expect(result.outputs).toEqual([]);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(result.cause?.category).toBe('environment');
+  });
+
   it('fails when -o gives the output a wrong extension (phase-execution-17)', async () => {
     const { agent } = makeAgent();
     const out = join(srcDir, 'onboarding.fsm.txt'); // terminal phase declares .ts
@@ -569,6 +604,86 @@ describe('failure paths (phase-execution-17, phase-execution-19, phase-execution
     const result = await runSlc(['flow', source], deps(agent));
     expect(result.ok).toBe(false);
     expect(result.diagnostics.join('\n')).toContain('BLOCKED');
+  });
+
+  it.each([
+    ['an artifact label', 'artifact: the source names an obsolete artifact'],
+    ['a transport-like message', 'API Error: HTTP 401 Unauthorized'],
+  ])(
+    'preserves a BLOCKED report with %s without a check cause (compiler-10)',
+    async (_, diagnostic) => {
+      const blocked = 'BLOCKED: the source is malformed';
+      const run = vi.fn<AgentClient['run']>(async () => ({
+        status: 'success',
+        text: `${blocked}\n${diagnostic}`,
+      }));
+      const result = await runSlc(['flow', source], deps({ run }));
+
+      expect(result.ok).toBe(false);
+      expect(result.diagnostics).toEqual([
+        `slc: phase "text2gears" failed at "${join(artDir, 'onboarding.gears.md')}"\n  - ${blocked}\n  - ${diagnostic}`,
+      ]);
+      expect(result.outputs).toEqual([]);
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(result).not.toHaveProperty('cause');
+    },
+  );
+
+  it('reports a target directory that becomes unreadable after execution (compiler-10)', async () => {
+    const target = join(artDir, 'onboarding.gears.md');
+    await mkdir(artDir, { mode: 0o700 });
+    let restoreMode = false;
+    let restoreLstat: (() => void) | undefined;
+    const run = vi.fn<SlcDeps['executor']['run']>(async () => {
+      await writeFile(target, pipelineOutput(target));
+      if (process.platform !== 'win32') {
+        await chmod(artDir, 0o000);
+        restoreMode = true;
+        const observation = await lstat(target).catch(
+          (error: unknown) => error,
+        );
+        if (observation instanceof Error) {
+          expect(observation).toMatchObject({ code: 'EACCES' });
+          return { status: 'ok', diagnostics: [] };
+        }
+      }
+
+      // Windows and privileged users may still traverse the directory.
+      // Inject the same filesystem error for this target only.
+      const denial = Object.assign(
+        new Error(`EACCES: permission denied, lstat '${target}'`),
+        { code: 'EACCES' },
+      );
+      const statTarget = fs.lstat;
+      const spy = vi.spyOn(fs, 'lstat').mockImplementation((...args) => {
+        if (args[0] === target) return Promise.reject(denial);
+        return statTarget(...args);
+      });
+      restoreLstat = () => {
+        spy.mockRestore();
+        syncBuiltinESMExports();
+      };
+      syncBuiltinESMExports();
+      return { status: 'ok', diagnostics: [] };
+    });
+
+    try {
+      const result = await runSlc(['flow.text2gears', source], {
+        ...deps(makeAgent().agent),
+        executor: { run },
+      });
+
+      expect(result.ok).toBe(false);
+      expect(result.diagnostics).toEqual([
+        `slc: phase "text2gears" failed at "${target}"\n  - EACCES: permission denied, lstat '${target}'`,
+      ]);
+      expect(result.outputs).toEqual([]);
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(result).not.toHaveProperty('cause');
+    } finally {
+      restoreLstat?.();
+      if (restoreMode) await chmod(artDir, 0o700);
+    }
   });
 
   it('fails when the agent mutates the source (phase-execution-18)', async () => {
