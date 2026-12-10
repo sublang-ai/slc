@@ -6,7 +6,7 @@
 ## Status
 
 Accepted.
-Amended by [DR-050](050-required-child-relay-substitution.md), [DR-066](066-string-list-child-input-relay.md), [DR-067](067-empty-labelled-relay-omission.md).
+Amended by [DR-050](050-required-child-relay-substitution.md), [DR-066](066-string-list-child-input-relay.md), [DR-067](067-empty-labelled-relay-omission.md), [DR-070](070-valid-declared-result-replay.md).
 
 ## Context
 
@@ -20,7 +20,7 @@ Require exact equality for static object-valued child inputs.
 Verify literal child-input composition through exact whole-template matching and observable context probes, retaining literal target and one-to-one item binding.
 Infer placeholder correspondence from probe positions rather than context-field naming conventions.
 Preserve non-string context shapes and use a second set of literal values to verify stable substitution and absence of recursive replacement or JSON encoding of string relays.
-Probe complete quoted relay slots with multiline prose and inline slots with single-line values, so an inline identifier is not given an invented multiline domain value.
+Probe complete quoted relay slots with multiline prose under [DR-070](070-valid-declared-result-replay.md) and inline slots with single-line values.
 Keep source-defined empty standalone relay omission distinct from required startup configuration.
 An explicit quoted relay position requires observable runtime substitution ([DR-050](050-required-child-relay-substitution.md)), while a labelled relay line whose value is empty or absent may instead be omitted, one way throughout an invocation ([DR-067](067-empty-labelled-relay-omission.md)).
 Fail closed when this bounded surface cannot establish composition; do not waive source fidelity or infer a child output ABI from this check.
