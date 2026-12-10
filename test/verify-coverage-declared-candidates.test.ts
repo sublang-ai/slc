@@ -17,9 +17,37 @@ it.each([
     reviewStatus: 8,
     sourceText: '',
   },
+  {
+    name: 'keeps an earlier arm exclusion available before unrelated mined statuses',
+    reviewStatus: 7,
+    sourceText: 'const unrelated = [2, 3, 4, 5, 6, 8, 9, 10];',
+    earlyStatuses: [7],
+    excludesOtherNonzeroStatuses: true,
+  },
+  {
+    name: 'retains the status excluded by an earlier inline guard',
+    reviewStatus: 7,
+    sourceText: 'const unrelated = [2, 3, 4, 5, 6, 8, 9, 10];',
+    inlineEarlier: true,
+    excludesOtherNonzeroStatuses: true,
+  },
+  {
+    name: 'retains the status required by a selected named guard',
+    reviewStatus: 7,
+    sourceText: 'const unrelated = [2, 3, 4, 5, 6, 8, 9, 10];',
+    earlyStatuses: [],
+    namedSelected: true,
+  },
 ])(
   '$name during script predecessor replay',
-  async ({ reviewStatus, sourceText }) => {
+  async ({
+    reviewStatus,
+    sourceText,
+    earlyStatuses = [2, 3, 4, 5, 6, 7, 8],
+    excludesOtherNonzeroStatuses = false,
+    inlineEarlier = false,
+    namedSelected = false,
+  }) => {
     const accepted: number[] = [];
     const machine = setup({
       types: {} as { context: { reviewStatus: number | undefined } },
@@ -34,9 +62,11 @@ it.each([
         }),
       },
       guards: {
-        isClean: ({ event }, earlyStatuses: readonly number[]) =>
-          event.output.guard === 'clean' &&
-          !earlyStatuses.includes(event.output.exitStatus),
+        needsReview: ({ event }) =>
+          event.output.guard === 'attention' && event.output.exitStatus === 7,
+        earlier: ({ event }, excludedStatuses: readonly number[]) =>
+          (event.output.guard === 'clean' || excludesOtherNonzeroStatuses) &&
+          !excludedStatuses.includes(event.output.exitStatus),
       },
     }).createMachine({
       id: 'scriptCandidateOrder',
@@ -65,13 +95,18 @@ it.each([
             }),
             onDone: [
               {
-                guard: { type: 'isClean', params: [2, 3, 4, 5, 6, 7, 8] },
+                guard: inlineEarlier
+                  ? ({ event }) => event.output.exitStatus !== 7
+                  : { type: 'earlier', params: earlyStatuses },
                 target: 'clean',
               },
               {
-                guard: ({ event }) =>
-                  event.output.guard === 'attention' &&
-                  event.output.exitStatus === reviewStatus,
+                guard: namedSelected
+                  ? 'needsReview'
+                  : ({ event }) =>
+                      event.output.guard === 'attention' &&
+                      (excludesOtherNonzeroStatuses ||
+                        event.output.exitStatus === reviewStatus),
                 target: 'review',
                 actions: assign({
                   reviewStatus: ({ event }) => event.output.exitStatus,

@@ -7,7 +7,7 @@
 
 Tasks 1–4 and the portable regressions and handoff in task 5 are implemented on `fix/coverage-valid-opening-results`.
 The seven-script bundle at `7210122` passed after the operator resumed named phases, supplied a helper declaration and relayed the manifest diagnostic to the FSM Coder.
-Task 5’s unassisted full compilation of the unchanged recorded workflow still fails at `gears2fsm`. Its live acceptance gate remains open.
+Task 5’s unassisted full-compile gate remains open. At `166f799` the unchanged recorded workflow failed at `gears2fsm`. The review-fix compiler accepted the FSM and link on the unchanged archive, then exited 1 while constructing the build manifest.
 Boss handles publication of the local branch.
 
 ## Intent
@@ -18,7 +18,7 @@ Keep the original guards, real public entry, ordered transitions and finite sear
 
 ## Deliverables
 
-- [x] Bounded string candidates shared by declared-result checks, ordered-arm checks and predecessor replay.
+- [x] Bounded actor-specific candidates shared by declared-result checks, ordered-arm checks and predecessor replay.
 - [x] Reuse of completed unsuccessful searches with equivalent inputs and actionable findings on exhaustion.
 - [x] Predecessor and script replay that reaches later transitions and obtains evidence from repeated child calls.
 - [x] Literal child-input checks that distinguish a demonstrated substitution defect from a pending proof.
@@ -44,6 +44,16 @@ Each task includes its regressions and any necessary correction to the cited ver
 - **Maintained artifacts.** In a disposable Playbook checkout at `1eeff49620e74e89e1cb90185639bd883d25e7a5`, install with `pnpm install --frozen-lockfile`. From `reference/sdlc`, run `node "$CANDIDATE_CLI" check fsm "$name.playbook/$name.gears.md" "$name.playbook/$name.fsm.ts" "$PLAYBOOK/src/runtime.ts" --definitions "$PLAYBOOK/slc"` with `PLAYBOOK` set to that checkout and `name` set in turn to `pr`, `dev`, `review`, `code`, `branch` and `inspect`. Require five script-command defects and an unverified `pr-3` relay on the maintained PR, the `dev-6` composition finding on DEV, and acceptance for the four passing controls. Check the correction for each reported artifact defect against its pinned GEARS and FSM.
 - **Live acceptance and handoff.** Use the incident's full-compile recipe to prepare a fresh seven-script directory with the archived Source, configuration, pipeline definitions and script helpers. Run `(cd "$build_dir" && node "$CANDIDATE_CLI" playbook pr.md)` with the configured Claude and Codex services and the recorded limits. Require an accepted FSM and linked output faithful to the Source. In `/Users/basicthinker/Projects/SubLang/.spex-rsi/playbook-pr-dev-artifacts-handoff.md`, record the tested build and gate results alongside the exact Playbook changes for absent script pins, repair-history initialization and canonical serialization, and the DEV review-text relay. Keep the separate maintained-main `text2gears` findings attributed to SLC.
 
-**Live verification result.** The unassisted compile of the unchanged recorded workflow exited 1 at `gears2fsm`, before linking. In the third and final checking round, `diagnoseChecks` arm 2 and `updateLocalDefault` arms 0 and 1 remained unproved at 24 invocations and 512 attempts. This required gate remains open.
+**Live verification at `166f799`.** The unassisted compile of the unchanged recorded workflow exited 1 at `gears2fsm`, before linking. In the third and final checking round, `diagnoseChecks` arm 2 and `updateLocalDefault` arms 0 and 1 remained unproved at 24 invocations and 512 attempts.
 
-The unassisted full compile passed only in a separate run with Playbook’s proposed producer guidance and the shipped helper type declaration `pr-requests.d.cts`. All five phases passed. Independent replay confirmed seven native commands and two repairs in 17 calls. Active diagnosis and failure reporting still accepted only `publish` as an interrupt target.
+At that revision the unassisted full compile passed only in a separate run with Playbook’s proposed producer guidance and the shipped helper type declaration `pr-requests.d.cts`. All five phases passed. Independent replay confirmed seven native commands and two repairs in 17 calls. Active diagnosis and failure reporting still accepted only `publish` as an interrupt target.
+
+**Verifier regression control.** Preserve the previously refused FSM (SHA-256 `75e22401df9be3785718bac64c90717b34bf0380eb32e15acc85a02536a3f8d8`). Check its unchanged GEARS and FSM at 24/512 with the pinned runtime, and replay both strict boolean local-update outcomes and the second same-head diagnosis wait from public entry. Keep this mechanical check distinct from the fresh full compile.
+
+The review-fix compiler verified that exact FSM with zero findings at 24/512. Independent actor replay reached `mergedLocalUpdated` with Boolean true, `mergedLocalNotUpdated` with Boolean false and `checksFailed` after the second same-head diagnosis. The three misses at `166f799` belonged to SLC.
+
+An intermediate build with these corrections completed all five phases on the unchanged archive, then exited 1 at manifest construction. Playbook could not statically bind the generated FSM’s computed `createRequire` load of the request helper.
+
+**Current live verification.** On compiler build `2c4429553c9f458489acbaae8fd44c6af9d3de0cc67d8c30d61c4df06d39d1ad`, the unassisted `playbook pr.md` on the unchanged archive still failed. All five phases passed with the supported Codex reviewer `gpt-6-astra`, the original 24/512 limits and the 600,000 ms deadline. The retained FSM (SHA-256 `09da2362797a90c4f7b93bda79dbe3a61c03bb8431c3e214240d5cbdce88bc8b`) used a computed `createRequire` load for the shipped request helper. Final manifest construction refused that dependency after linking. The command exited 1 and emitted no accepted manifest. The only successful unassisted full compilation recorded for this intent used Playbook’s proposed producer guidance and the adjacent helper type declaration `pr-requests.d.cts` in the earlier control. The Boolean-to-exit-status guidance is optional. Playbook must require the literal helper import and ship the declaration.
+
+The four emitted suites passed eight tests. Independent replay from `BOSS_INTENT` verified all seven verbatim commands and two repairs in 17 invocations on each local-update route. It also exposed two Source-fidelity defects in the retained pair. The linked public interrupt surface allowed only `publish`, leaving active diagnosis and failure reporting unaddressable. The parent accepted a fifth undeclared property on a CODE success and published the fix. The pinned Playbook 20.0.0 bridge forwarded that property to the parent. The Playbook handoff records both corrections.
