@@ -236,7 +236,7 @@ interface StateNodeLike {
 interface ResolvedStateNodeLike {
   id?: string;
   states?: Record<string, ResolvedStateNodeLike>;
-  invoke?: Array<{ id?: string }>;
+  invoke?: InvokeLike[];
 }
 
 interface StateRef {
@@ -1207,6 +1207,7 @@ function makeActor(
   playbookScript: PlaybookScript = () => null,
   observeTransition?: (transition: TransitionObservation) => void,
   publicInput?: Record<string, unknown>,
+  observeInputs?: (provided: MachineLike) => void,
 ): DrivenActor {
   coverageCheckpoint();
   const coverageInputs = new Map<string, Record<string, unknown>>();
@@ -1254,6 +1255,7 @@ function makeActor(
       ),
     },
   });
+  observeInputs?.(provided);
   const actor = trackCoverageActor(
     createActor(
       provided as never,
@@ -3403,25 +3405,76 @@ async function replayCoveragePath(
       pending = { node, input, complete };
     });
   };
+  const checks = coverageRuns.getStore()?.literalChecks;
+  const literalChecks =
+    checks !== undefined &&
+    (path.drive === undefined ||
+      isDeepStrictEqual(path.drive.context, initializedMachineContext(machine)))
+      ? checks
+      : undefined;
+  const literalInputFailure = 'reached invocation input evaluation failed';
+  const literalInputFailures = new Set<unknown>();
+  const observeInputs =
+    literalChecks === undefined
+      ? undefined
+      : (provided: MachineLike) => {
+          for (const node of nodes) {
+            if (
+              node.kind !== 'child' ||
+              !literalChecks.tracks(node.value.invocation)
+            )
+              continue;
+            const { ref, invocationIndex, invocation } = node.value;
+            // The verifier's provided machine has its own resolved invocation
+            // objects. Record a fault only inside the real input evaluation.
+            const resolved = resolvedStateNode(provided, ref)?.invoke?.[
+              invocationIndex
+            ];
+            const input = resolved?.input;
+            if (
+              resolved === undefined ||
+              typeof input !== 'function' ||
+              resolved ===
+                resolvedStateNode(machine, ref)?.invoke?.[invocationIndex]
+            )
+              continue;
+            resolved.input = (args) => {
+              try {
+                return input(args);
+              } catch (error) {
+                literalInputFailures.add(error);
+                literalChecks.inputFailed(invocation);
+                throw error;
+              }
+            };
+          }
+        };
   const actor = controllerRoute
-    ? makeControllerActor(controllerRoute, script, path.witness?.input)
-    : makeActor(machine, script, script, undefined, path.witness?.input);
-  const trustedEntry =
-    path.drive === undefined ||
-    isDeepStrictEqual(path.drive.context, initializedMachineContext(machine));
+    ? makeControllerActor(
+        controllerRoute,
+        script,
+        path.witness?.input,
+        observeInputs,
+      )
+    : makeActor(
+        machine,
+        script,
+        script,
+        undefined,
+        path.witness?.input,
+        observeInputs,
+      );
   const observe = (current: PendingCoverageInvocation | undefined) => {
     if (
-      trustedEntry &&
+      literalChecks !== undefined &&
       current?.node.kind === 'child' &&
       atState(current.node.value.ref)(actor.getSnapshot())
     )
-      coverageRuns
-        .getStore()
-        ?.literalChecks?.observe(
-          current.node.value.invocation,
-          actor.getSnapshot().context,
-          current.input,
-        );
+      literalChecks.observe(
+        current.node.value.invocation,
+        actor.getSnapshot().context,
+        current.input,
+      );
   };
   gate.armed = true;
   if (path.drive !== undefined) actor.send(path.drive.event);
@@ -3508,6 +3561,7 @@ async function replayCoveragePath(
       eventType ===
       `xstate.error.actor.${invocationActorId(machine, expected.value)}`,
   );
+  const inputError = failure !== undefined ? failure.error : snapshot.error;
   return {
     actor,
     continueWith(script) {
@@ -3518,11 +3572,13 @@ async function replayCoveragePath(
     !atState(expected.value.ref)(snapshot)
       ? {}
       : { pending }),
-    ...(failure !== undefined
-      ? { inputFailure: coverageErrorMessage(failure.error) }
-      : snapshot.status === 'error'
-        ? { inputFailure: coverageErrorMessage(snapshot.error) }
-        : {}),
+    ...(failure !== undefined || snapshot.status === 'error'
+      ? {
+          inputFailure: literalInputFailures.has(inputError)
+            ? literalInputFailure
+            : coverageErrorMessage(inputError),
+        }
+      : {}),
   };
 }
 
@@ -4020,12 +4076,17 @@ async function searchCoverageEntry(
   }
   if (frontier.hasWork())
     limitations.add(`exhausted ${budget.maxAttempts}-attempt path budget`);
+  const limitation =
+    limitations.size === 0 ? undefined : [...limitations].join('; ');
+  if (target.kind === 'child') {
+    const literalChecks = coverageRuns.getStore()?.literalChecks;
+    for (const detail of limitations)
+      literalChecks?.searchLimited(target.value.invocation, detail);
+  }
   return {
     covered: transitionCovered,
     entered,
-    ...(limitations.size === 0
-      ? {}
-      : { limitation: [...limitations].join('; ') }),
+    ...(limitation === undefined ? {} : { limitation }),
     ...(inputFailure === undefined ? {} : { inputFailure }),
   };
 }
@@ -4576,6 +4637,7 @@ function makeControllerActor(
   route: ControllerRoute,
   script: CaptainScript,
   publicInput?: Record<string, unknown>,
+  observeInputs?: (provided: MachineLike) => void,
 ): DrivenActor {
   const completed = new WeakMap<object, CaptainRef>();
   return makeActor(
@@ -4606,6 +4668,7 @@ function makeControllerActor(
       }
     },
     publicInput,
+    observeInputs,
   );
 }
 
@@ -6238,9 +6301,11 @@ export async function checkGearsFsmConformanceAsync(
     { concurrentRoleSets: findConcurrentRoleSets(fsmModule), ...options },
   );
   options.signal?.throwIfAborted();
-  return findings.length > 0 || !literalChecks.pending()
-    ? findings
-    : fsmCoverage(fsmModule, options, literalChecks, true);
+  if (findings.length > 0)
+    return [...findings, ...literalChecks.findings(true)];
+  return literalChecks.pending()
+    ? fsmCoverage(fsmModule, options, literalChecks, true)
+    : findings;
 }
 
 /** One bounded replay owns transition coverage and reached literal-child proof. */
@@ -6278,7 +6343,7 @@ export async function checkGearsFsmArtifact(
   );
   options.signal?.throwIfAborted();
   return findings.length > 0
-    ? findings
+    ? [...findings, ...literalChecks.findings(true)]
     : fsmCoverage(fsmModule, options, literalChecks);
 }
 
@@ -6328,6 +6393,7 @@ async function fsmCoverage(
       `${error instanceof Error && error.name === 'UnverifiedCoverageWitnessInput' ? 'unverified: public coverageWitnesses' : 'artifact: invalid public coverageWitnesses'}: ${error instanceof Error ? error.message : String(error)}`,
     ];
   }
+  let durationMs = Math.min(opts.timeoutMs ?? Infinity, coverage.maxDurationMs);
   const run: CoverageRun = {
     ...(machineInput === undefined ? {} : { machineInput }),
     witnesses,
@@ -6335,8 +6401,7 @@ async function fsmCoverage(
     controllerCompletionContract,
     literalChecks,
     signal: opts.signal,
-    deadline:
-      started + Math.min(opts.timeoutMs ?? Infinity, coverage.maxDurationMs),
+    deadline: started + durationMs,
     lastYield: started,
     actors: new Set(),
     questionFindings: new Set(),
@@ -6346,15 +6411,15 @@ async function fsmCoverage(
   return coverageRuns.run(run, async () => {
     let completed = false;
     try {
-      run.deadline = Math.min(
-        run.deadline,
-        started +
-          fsmCoverageTestTimeout(
-            fsmModule,
-            coverage,
-            controllerCompletionContract,
-          ),
+      durationMs = Math.min(
+        durationMs,
+        fsmCoverageTestTimeout(
+          fsmModule,
+          coverage,
+          controllerCompletionContract,
+        ),
       );
+      run.deadline = started + durationMs;
       await coverageYield(true);
       const schema = resolveArtifactSchemaForVerification({
         config: findMachine(fsmModule).config,
@@ -6379,6 +6444,16 @@ async function fsmCoverage(
       await coverageYield(true);
       completed = true;
       return [...new Set(findings)];
+    } catch (error) {
+      if (
+        error instanceof FsmCoverageDeadlineError &&
+        literalChecks !== undefined
+      ) {
+        const outstanding = literalChecks.findings();
+        if (outstanding.length > 0)
+          error.message += ` (selected coverage duration ${durationMs} ms)\n${outstanding.join('\n')}`;
+      }
+      throw error;
     } finally {
       stopCoverageActors(run.actors, !completed);
     }
