@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { assign, createActor, fromPromise, setup } from 'xstate';
+import { checkFailureCategory } from '../src/check-report.js';
 import {
   checkGearsFsmConformance,
   prepareGearsFsmConformance,
@@ -208,12 +209,41 @@ describe('static literal-child relay classification', () => {
       );
       const findings = await checkGearsFsmArtifact(source(body), { machine });
       if (request) expect(findings).toEqual([]);
-      else
+      else {
+        expect(checkFailureCategory(findings)).toBe('artifact');
         expect(findings).toContainEqual(
           expect.stringMatching(
             /REVIEW-1: FSM playbook text does not preserve.*reached/,
           ),
         );
+      }
+    },
+  );
+
+  it.each(['scalar', 'joined list'] as const)(
+    'accepts a reached %s spelling the required relay token',
+    async (kind) => {
+      const body = repeated.replace(
+        'Finish exactly.',
+        '> Inspect <request> but preserve the domain metavariable <literal>.',
+      );
+      const render = (context: Context): string => {
+        if (!context.mode) return 'Waiting for public entry.';
+        const request =
+          kind === 'scalar'
+            ? context.request
+            : (context.history as string[]).join(', ');
+        return body.replaceAll('<request>', () => quote(request));
+      };
+      const { machine } = fixture(
+        render,
+        {},
+        { mode: true, request: '<request>', history: ['<request>'] },
+      );
+      expect(await inputAtEntry(machine)).toBe(body);
+      expect(await checkGearsFsmArtifact(source(body), { machine })).toEqual(
+        [],
+      );
     },
   );
 

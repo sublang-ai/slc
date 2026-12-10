@@ -128,6 +128,67 @@ export function correctRecordedPrRenderer(
   );
 }
 
+export function recordedPrRendererMutations(form: GeneratedPr) {
+  const history = form === 'seven' ? 'repairHistory' : 'repairs';
+  const separator =
+    form === 'seven'
+      ? "return separator + (empty ? '>' : '> ');"
+      : "(separator) => separator + '> '";
+  const quote =
+    form === 'seven'
+      ? String.raw`const quoted = value.replace(/\r?\n/g,`
+      : String.raw`lines.push(match[1] + value.replace(/\r?\n/g,`;
+  return [
+    {
+      name: 'insertion-order history keys',
+      relay: 'repair-history',
+      before: canonicalHistory(history),
+      after: `JSON.stringify(context.${history})`,
+    },
+    {
+      name: 'CRLF normalized to LF',
+      relay: 'caller-input',
+      before: separator,
+      after: separator.replace('separator +', String.raw`'\n' +`),
+    },
+    {
+      name: 'unmarked blank continuation',
+      relay: 'caller-input',
+      before: separator,
+      after:
+        form === 'seven'
+          ? "return separator + (empty ? '' : '> ');"
+          : String.raw`(separator, offset: number) => {
+      const next = offset + separator.length;
+      const empty = next === value.length || value.startsWith('\n', next) || value.startsWith('\r\n', next);
+      return separator + (empty ? '' : '> ');
+    }`,
+    },
+    {
+      name: 'whitespace-only continuation lost',
+      relay: 'caller-input',
+      before: quote,
+      after: quote.replace(
+        'value.replace(',
+        String.raw`value.replace(/(?<=\n)[ \t]+(?=\r?\n|$)/g, '').replace(`,
+      ),
+    },
+    {
+      name: 'dropped history field',
+      relay: 'repair-history',
+      before:
+        '({ confirmedRevision, diagnosis, priorHead }) => ({ confirmedRevision, diagnosis, priorHead })',
+      after: '({ diagnosis, priorHead }) => ({ diagnosis, priorHead })',
+    },
+    {
+      name: 'unresolved diagnosis relay',
+      relay: 'diagnosis',
+      before: '    diagnosis: context.diagnosis,\n',
+      after: '',
+    },
+  ];
+}
+
 export function eraseSevenRepairHistory(source: string): string {
   const original = source.includes(`'repair-history': ${sevenHistory},`);
   const renderer = original ? sevenHistory : canonicalHistory('repairHistory');

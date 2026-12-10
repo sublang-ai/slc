@@ -4491,6 +4491,7 @@ function renderLiteralChildTemplate(
  * decided by the reached-case validation, never by this match. */
 function reachedTemplateMatch(
   prompt: string,
+  requiredRelays: ReadonlySet<string>,
   text: string,
   payloads: readonly string[],
   fixed: ReadonlyMap<string, string>,
@@ -4556,11 +4557,14 @@ function reachedTemplateMatch(
         walk([...part.optional, ...rest], offset, values) ??
         walk(rest, offset, values)
       );
-    const candidates = values.has(part.token)
-      ? [values.get(part.token)!]
-      : fixed.has(part.token)
-        ? [fixed.get(part.token)!]
-        : [part.token, ...payloads];
+    const knownValue = values.get(part.token) ?? fixed.get(part.token);
+    // An explicit relay may render its own spelling only as observed data.
+    const candidates =
+      knownValue !== undefined
+        ? [knownValue]
+        : requiredRelays.has(part.token)
+          ? payloads
+          : [part.token, ...payloads];
     let consumed = false;
     for (const value of new Set(candidates)) {
       if (attempts > 4096) break;
@@ -4938,6 +4942,7 @@ function unmappedEmptyRelays(
 ): string[] {
   const matched = reachedTemplateMatch(
     work.item.prompt,
+    work.requiredRelays,
     text,
     [''],
     new Map(
@@ -5161,6 +5166,7 @@ export class ReachedLiteralChildChecks {
       const evidence: { exhausted?: boolean; token?: string } = {};
       const result = reachedTemplateMatch(
         item.prompt,
+        work.requiredRelays,
         text,
         candidates,
         fixed,
@@ -5478,6 +5484,7 @@ export class ReachedLiteralChildChecks {
           const evidence: { token?: string; exhausted?: boolean } = {};
           reachedTemplateMatch(
             item.prompt,
+            work.requiredRelays,
             reached.text,
             [],
             fixed,

@@ -51,11 +51,13 @@ function fixture({
   wrongCommand = false,
   entries = 0,
   inputThrows = false,
+  unresolved = false,
 }: {
   evidence: Evidence;
   wrongCommand?: boolean;
   entries?: number;
   inputThrows?: boolean;
+  unresolved?: boolean;
 }) {
   const supplied = JSON.stringify(evidence);
   const publicEntries = Array.from(
@@ -114,9 +116,13 @@ export const machine = setup({
             stateId: 'call',
             sourceItem: 'CHILD-1',
             playbookId: 'review',
-            text: ${JSON.stringify(childPrompt)}.replace(
-              '<evidence>', () => JSON.stringify(context.collected ?? []),
-            ),
+            text: ${
+              unresolved
+                ? `context.collected === undefined ? 'Waiting for evidence.' : ${JSON.stringify(childPrompt)}`
+                : `${JSON.stringify(childPrompt)}.replace(
+                    '<evidence>', () => JSON.stringify(context.collected ?? []),
+                  )`
+            },
           };
         },
         onDone: 'done',
@@ -168,6 +174,13 @@ it.each([
     evidence: 'Private receipt from the predecessor',
     category: 'artifact',
     reason: /reached/i,
+  },
+  {
+    name: 'refutes a required token left unresolved at reached entry',
+    evidence: 'Private receipt from the predecessor',
+    unresolved: true,
+    category: 'artifact',
+    reason: /reached entry/i,
   },
   {
     name: 'reports a pending relay beside the static script defect',
