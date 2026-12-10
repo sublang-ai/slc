@@ -5,7 +5,7 @@
 
 ## Status
 
-Accepted.
+Accepted (2026-09-13); revised (2026-12-09).
 Amends [DR-045](045-static-child-coverage-entry.md).
 Amended by [DR-070](070-valid-declared-result-replay.md).
 
