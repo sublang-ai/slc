@@ -59,8 +59,23 @@ function sha256(source: string): string {
 // the first script and observe its entry in place of the delivery journal.
 // The checker still mines candidates from the complete, uninstrumented FSM.
 const projection = `
+import { types } from 'node:util';
+
 export const arrivals = { opening: [], request: [] };
+export const openingProbes = new Map();
 const { states } = prMachine.config;
+const [question, opened, notPublished, malformedOpening] = states.openPullRequest.invoke.onDone;
+
+function observeOpeningProbe(event) {
+  const output = outputOf(event);
+  if (!output || types.isProxy(output) || output.guard !== 'opened') return;
+  if (!Object.hasOwn(output, 'pullRequest') || !Object.hasOwn(output, 'mergePolicy')) return;
+  const changed = Object.entries(output).filter(([field, value]) =>
+    field !== 'guard' && value !== 'coverage:' + field,
+  );
+  if (changed.length === 1) openingProbes.set(event, JSON.stringify(changed[0]));
+}
+
 export const openingProjection = machineSetup.createMachine({
   ...prMachine.config,
   states: {
@@ -68,6 +83,27 @@ export const openingProjection = machineSetup.createMachine({
     openPullRequest: {
       ...states.openPullRequest,
       entry: ({ event }) => arrivals.opening.push(event.type),
+      invoke: {
+        ...states.openPullRequest.invoke,
+        onDone: [
+          question,
+          {
+            ...opened,
+            guard: ({ event }) => {
+              observeOpeningProbe(event);
+              return opened.guard({ event });
+            },
+          },
+          {
+            ...notPublished,
+            guard: ({ event }) => {
+              openingProbes.delete(event);
+              return notPublished.guard({ event });
+            },
+          },
+          malformedOpening,
+        ],
+      },
     },
     requestMerge: {
       ...states.requestMerge,
@@ -114,18 +150,20 @@ it.each(variants)(
       await writeFile(join(root, 'package.json'), '{"type":"module"}');
       const path = join(root, 'pr.fsm.ts');
       await writeFile(path, sourceText + projection);
-      const { arrivals, openingProjection } = (await loadFsmModule(path)) as {
-        arrivals: {
-          opening: string[];
-          request: {
-            output: { guard?: string } | undefined;
-            pullRequest: string | undefined;
-            mergePolicy: string | undefined;
-            publishedBy: string | undefined;
-          }[];
+      const { arrivals, openingProbes, openingProjection } =
+        (await loadFsmModule(path)) as {
+          arrivals: {
+            opening: string[];
+            request: {
+              output: { guard?: string } | undefined;
+              pullRequest: string | undefined;
+              mergePolicy: string | undefined;
+              publishedBy: string | undefined;
+            }[];
+          };
+          openingProbes: ReadonlyMap<object, string>;
+          openingProjection: unknown;
         };
-        openingProjection: unknown;
-      };
       const started = performance.now();
       const findings = await checkFsmCoverage(
         { openingProjection },
@@ -159,7 +197,15 @@ it.each(variants)(
         expect(openingFinding).toMatch(
           /remains un(?:proved|verified).*?(?:exhausted \d+-(?:invocation|attempt) path (?:depth|budget)|no candidate completed at the declared target|missing .*?witness)/,
         );
-        if (!variant.mayOpen) expect(arrivals.request).toEqual([]);
+        if (!variant.mayOpen) {
+          expect(arrivals.request).toEqual([]);
+          // The opening predicates depend only on the completion event. A
+          // separate search on the same seed repeats its concrete one-field
+          // candidates. The later arm removes probes it used to test ordering.
+          const probes = [...openingProbes.values()];
+          expect(probes.length).toBeGreaterThan(0);
+          expect(new Set(probes).size).toBe(probes.length);
+        }
       }
     } finally {
       await rm(root, { recursive: true, force: true });

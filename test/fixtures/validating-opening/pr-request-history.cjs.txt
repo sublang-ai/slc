@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
+
+'use strict'
+
+const autoEvents = new Map([
+  ['AutoMergeEnabledEvent', 'MERGE'],
+  ['AutoSquashEnabledEvent', 'SQUASH'],
+  ['AutoRebaseEnabledEvent', 'REBASE'],
+])
+const queueAdd = 'AddedToMergeQueueEvent'
+const queueRemove = 'RemovedFromMergeQueueEvent'
+const autoDisable = 'AutoMergeDisabledEvent'
+const eventTypes = new Set([...autoEvents.keys(), queueAdd, queueRemove, autoDisable])
+const mergeMethods = new Set(autoEvents.values())
+const fullOid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i
+
+// Keep the bounded timeline specific to requests so unrelated PR activity cannot evict an anchor.
+const fields = `
+  id
+  autoMergeRequest { enabledAt enabledBy { login } mergeMethod }
+  mergeQueue { id configuration { mergeMethod } }
+  mergeQueueEntry { id enqueuedAt enqueuer { login } mergeQueue { id } }
+  timelineItems(last: 100, itemTypes: [AUTO_MERGE_ENABLED_EVENT, AUTO_SQUASH_ENABLED_EVENT,
+    AUTO_REBASE_ENABLED_EVENT, AUTO_MERGE_DISABLED_EVENT, ADDED_TO_MERGE_QUEUE_EVENT,
+    REMOVED_FROM_MERGE_QUEUE_EVENT]) {
+    pageInfo { hasPreviousPage }
+    nodes {
+      __typename
+      ... on AutoMergeEnabledEvent { id createdAt actor { login } enabler { login } }
+      ... on AutoSquashEnabledEvent { id createdAt actor { login } enabler { login } }
+      ... on AutoRebaseEnabledEvent { id createdAt actor { login } enabler { login } }
+      ... on AutoMergeDisabledEvent { id createdAt actor { login } disabler { login } reason }
+      ... on AddedToMergeQueueEvent { id createdAt actor { login } enqueuer { login } mergeQueue { id } }
+      ... on RemovedFromMergeQueueEvent {
+        id createdAt actor { login } enqueuer { login } mergeQueue { id } beforeCommit { oid } reason
+      }
+    }
+  }
+`
+
+function evidence(condition) {
+  if (!condition) throw new Error('GitHub did not establish the pull request merge request history')
+}
+
+function isId(value) {
+  return typeof value === 'string' && value.length > 0 && value.trim() === value
+}
+
+function time(value) {
+  return typeof value === 'string' ? Date.parse(value) : NaN
+}
+
+function login(actor) {
+  return isId(actor?.login) ? actor.login.toLowerCase() : null
+}
+
+function requestEvents(pr) {
+  const { nodes, pageInfo } = pr?.timelineItems ?? {}
+  evidence(isId(pr?.id) && Array.isArray(nodes) && nodes.length <= 100 &&
+    typeof pageInfo?.hasPreviousPage === 'boolean' && (nodes.length > 0 || !pageInfo.hasPreviousPage))
+  const ids = new Set()
+  let previousTime = -Infinity
+  for (const event of nodes) {
+    const created = time(event?.createdAt)
+    evidence(isId(event?.id) && eventTypes.has(event.__typename) && !ids.has(event.id) && created >= previousTime)
+    ids.add(event.id)
+    previousTime = created
+  }
+  return nodes
+}
+
+function lastEvent(pr) {
+  return requestEvents(pr).at(-1) ?? null
+}
+
+function afterEvent(pr, eventId) {
+  const events = requestEvents(pr)
+  if (eventId === null) {
+    evidence(!pr.timelineItems.pageInfo.hasPreviousPage)
+    return events
+  }
+  evidence(isId(eventId))
+  const index = events.findIndex((event) => event.id === eventId)
+  evidence(index >= 0)
+  return events.slice(index + 1)
+}
+
+function sameRegistration(registeredAt, event) {
+  // GitHub can persist the timeline event in the second after registering the request.
+  const delay = time(event.createdAt) - time(registeredAt)
+  return delay >= 0 && delay <= 1000
+}
+
+function matchesAuto(auto, event) {
+  const enabler = login(event?.enabler) ?? login(event?.actor)
+  return event && autoEvents.get(event.__typename) === auto.mergeMethod &&
+    sameRegistration(auto.enabledAt, event) && enabler !== null && enabler === login(auto.enabledBy)
+}
+
+function liveAcceptance(pr, latest, resolvedMethod) {
+  const { autoMergeRequest: auto, mergeQueueEntry: entry, mergeQueue: queue } = pr
+  evidence((auto === null || mergeMethods.has(auto?.mergeMethod)) && (entry === null || isId(entry?.id)))
+
+  // GitHub uses the queue's method both before admission and while queued.
+  const queueMethod = queue?.configuration?.mergeMethod ?? resolvedMethod
+  if (entry !== null || (auto !== null && queue !== null)) {
+    evidence(isId(queue?.id) && mergeMethods.has(queueMethod))
+  }
+  if (entry !== null) {
+    const enqueuer = login(latest?.enqueuer) ?? login(latest?.actor)
+    evidence(latest?.__typename === queueAdd && latest.mergeQueue?.id === queue.id &&
+      entry.mergeQueue?.id === queue.id && sameRegistration(entry.enqueuedAt, latest) &&
+      enqueuer !== null && enqueuer === login(entry.enqueuer))
+    return { kind: 'queue', eventId: latest.id, method: queueMethod, entryId: entry.id, queueId: queue.id }
+  }
+  if (auto !== null) {
+    evidence(matchesAuto(auto, latest))
+    return queue ? { kind: 'auto', eventId: latest.id, method: queueMethod, queueId: queue.id }
+      : { kind: 'auto', eventId: latest.id, method: auto.mergeMethod }
+  }
+  evidence(!latest || latest.__typename === autoDisable || latest.__typename === queueRemove)
+  return null
+}
+
+// Before adoption, the caller verifies the delivery pins and resolves the method from the base policy.
+function capture(pr, method) {
+  const acceptance = liveAcceptance(pr, lastEvent(pr), method)
+  evidence(!acceptance || acceptance.method === method)
+  return acceptance
+}
+
+function isEndOf(acceptance, anchor, event) {
+  if (acceptance.kind === 'auto') return event?.__typename === autoDisable
+  return event?.__typename === queueRemove && event.mergeQueue?.id === anchor.mergeQueue.id
+}
+
+// GitHub exposes free-text reasons, with no documented values that identify a PR-head check failure.
+// The server-owned reason must explicitly attribute a failed check to the published PR head and
+// name its full OID. A queue removal must also name that commit in beforeCommit. The caller must
+// separately establish a failed check for this exact head. Missing actor information alone,
+// generic check failure, and reasons about a synthetic merge group provide no such attribution.
+function reportsHeadCheckFailure(event, head) {
+  if (typeof head !== 'string' || !fullOid.test(head) || typeof event.reason !== 'string' ||
+      event.actor !== null || (event.__typename === queueRemove
+        ? event.enqueuer !== null || event.beforeCommit?.oid?.toLowerCase() !== head.toLowerCase()
+        : event.disabler !== null)) return false
+
+  const target = `(?:the )?(?:pull request|PR)(?:'s)? head(?: commit)? ${head}`
+  const check = '(?:(?:a |the |one or more )?(?:required )?(?:(?:status )?checks?|check runs?))'
+  const patterns = [
+    `^${check} (?:has |have )?failed (?:on|for) ${target}[.!]?$`,
+    `^${target} (?:has |have )?failed ${check}[.!]?$`,
+    `^${target} (?:has|had) (?:a |one or more )?failing (?:required )?(?:status )?checks?[.!]?$`,
+  ]
+  return patterns.some((pattern) => new RegExp(pattern, 'i').test(event.reason.trim()))
+}
+
+function inspect(pr, accepted, head) {
+  try {
+    const events = requestEvents(pr)
+    const index = events.findIndex((event) => event.id === accepted?.eventId)
+    evidence(index >= 0 && mergeMethods.has(accepted.method))
+    const anchor = events[index]
+    if (accepted.kind === 'queue') {
+      evidence(anchor.__typename === queueAdd && isId(accepted.queueId) && anchor.mergeQueue?.id === accepted.queueId &&
+        isId(accepted.entryId))
+    } else {
+      evidence(accepted.kind === 'auto' && autoEvents.has(anchor.__typename))
+    }
+
+    const current = liveAcceptance(pr, events.at(-1), pr.mergeQueue?.id === accepted.queueId ? accepted.method : undefined)
+    const subsequent = events.slice(index + 1)
+    const [next] = subsequent
+    if (!next && current?.kind === accepted.kind && current.method === accepted.method &&
+        current.entryId === accepted.entryId && current.queueId === accepted.queueId) {
+      return { state: 'active', acceptance: current }
+    }
+
+    if (subsequent.length === 1 && current?.kind === 'queue' && accepted.kind === 'auto' &&
+        current.method === accepted.method && current.queueId === accepted.queueId) {
+      // The queued entry must fulfill the request for this queue. A disable before a later queue
+      // add breaks continuity, and a simultaneously visible auto request must still match its anchor.
+      const enabler = login(anchor.enabler) ?? login(anchor.actor)
+      const enqueuer = login(next.enqueuer) ?? login(next.actor)
+      if (enabler !== null && enabler === enqueuer &&
+          (pr.autoMergeRequest === null || matchesAuto(pr.autoMergeRequest, anchor))) {
+        return { state: 'active', acceptance: current }
+      }
+    }
+
+    if (subsequent.length === 1 && !current && isEndOf(accepted, anchor, next)) {
+      return { state: reportsHeadCheckFailure(next, head) ? 'head-check-removed' : 'absent', eventId: next.id }
+    }
+    if (current && current.eventId !== accepted.eventId) return { state: 'replaced', eventId: current.eventId }
+  } catch {
+    return { state: 'unknown' }
+  }
+  return { state: 'unknown' }
+}
+
+// A lost reply can be reconciled only from this attempt's timeline anchor,
+// authenticated actor, and uninterrupted enable/admission history.
+function submittedAuto(pr, saved, head) {
+  const events = afterEvent(pr, saved.anchor)
+  const first = events[0]
+  if (saved.entryId) {
+    const entry = capture(pr, saved.method)
+    if (entry?.entryId !== saved.entryId || entry.queueId !== saved.queueId) return null
+    // Admission can complete inside the enable mutation. Its acknowledged
+    // queue entry and matching add event also prove acceptance without a
+    // separately visible auto-merge event.
+    if (events.length === 1 && first.__typename === queueAdd && first.id === entry.eventId &&
+        (login(first.enqueuer) ?? login(first.actor)) === saved.viewer) return entry
+  }
+  const nativeMethod = autoEvents.get(first?.__typename)
+  if (!nativeMethod || (!saved.queueId && nativeMethod !== saved.method) ||
+      (login(first.enabler) ?? login(first.actor)) !== saved.viewer ||
+      (saved.enabledAt && !sameRegistration(saved.enabledAt, first))) return null
+  const accepted = { kind: 'auto', method: saved.method, eventId: first.id, queueId: saved.queueId }
+  const observed = inspect(pr, accepted, head)
+  return observed.state === 'active' ? observed.acceptance : null
+}
+
+module.exports = { fields, capture, inspect, lastEvent, afterEvent, submittedAuto }

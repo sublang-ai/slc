@@ -1,0 +1,1418 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai> -->
+
+# pr: PR
+
+## Intent
+
+`pr` delivers a reviewed branch into the repository default branch through a GitHub pull request: it publishes the reviewed branch, immediately requests merge under GitHub's current settings, observes checks, calls `code` for supported repairs, and confirms which head merged.
+On sublang-ai/cligent#108 the publishing run stopped before requesting merge, leaving the green pull request open.
+It ends when the local update after GitHub's confirmed merge finishes, or earlier when delivery fails or ends without a confirmed merge.
+
+Roles:
+
+- Coder
+
+## External Behavior
+
+### pr-8
+
+When a caller starts `pr`, the caller shall supply the original request, including any named issue, and may also supply:
+
+- the issue summary;
+- the branch to deliver and the base revision it was created from;
+- the last `code`-owned commit and the exact evaluated repository revision;
+- the intended GitHub remote repository and its default base branch;
+- relevant context.
+
+### pr-9
+
+When the local update ends with either outcome [[pr-7](#pr-7)], `pr` shall complete with the pull request number [[pr-1](#pr-1)] [[pr-51](#pr-51)], URL [[pr-1](#pr-1)], merged status [[pr-6](#pr-6)] and local update status [[pr-7](#pr-7)].
+
+### pr-10
+
+When Coder reports not published [[pr-1](#pr-1)], `pr` shall fail and report Coder's complete result with its reason to its caller.
+
+### pr-11
+
+When `code` finishes with an authored abort or failure, or a terminal result that does not prove its success [[pr-3](#pr-3)] [[pr-39](#pr-39)], `pr` shall fail relaying that canonical result and shall leave the pull request open.
+
+### pr-12
+
+When the nested `code` call [[pr-3](#pr-3)] fails outside that authored result contract [[pr-39](#pr-39)], `pr` shall park as failed and retain the control-plane error instead of reporting an authored outcome.
+
+### pr-14
+
+When Coder's diagnosis is blocked, or Coder requests a further wait on an OID whose wait was already repeated, including after restore [[pr-40](#pr-40)] [[pr-92](#pr-92)], `pr` shall end delivery with Coder's complete report and leave the pull request open.
+
+### pr-13
+
+When the failure report finds an open, closed unmerged or uncertain PR [[pr-44](#pr-44)], `pr` shall end as fix not published after fix publication [[pr-4](#pr-4)], otherwise as merge unconfirmed.
+
+### pr-45
+
+When the failure report identifies a different merged delivery [[pr-44](#pr-44)], `pr` shall end as merge unconfirmed.
+
+### pr-46
+
+When the final confirmation of the failure report's recheck [[pr-109](#pr-109)] fails [[pr-6](#pr-6)], `pr` shall end as merge unconfirmed.
+
+### pr-18
+
+`pr` shall make no file edits or commits of its own, CODE supplying the evaluated repair revision, including any REVIEW fixes [[pr-3](#pr-3)] [[pr-39](#pr-39)].
+
+### pr-19
+
+`pr` shall keep the repository exact in every outcome of the publication [[pr-1](#pr-1)]: pushing a branch and opening a pull request change neither HEAD's commit nor the working tree.
+
+### pr-47
+
+`pr` shall also preserve the index in every outcome of the publication [[pr-1](#pr-1)].
+
+### pr-48
+
+When the pull request merges [[pr-6](#pr-6)], `pr` shall leave closing a linked issue to GitHub.
+
+### pr-112
+
+`pr` shall check out the local default branch, create it at the fetched tip when absent, or fast-forward it when needed [[pr-7](#pr-7)] only when those operations preserve local work.
+
+### pr-113
+
+`pr` shall let a local default branch already ahead of the fetched tip [[pr-7](#pr-7)] retain its commits.
+
+### pr-114
+
+`pr` shall remove the local delivery ref in cleanup [[pr-7](#pr-7)] only with evidence that it is unchanged, no worktree or open pull request needs it, and its commits remain reachable from the local default branch.
+
+### pr-17
+
+`pr` shall leave remote branch cleanup [[pr-7](#pr-7)] to the repository.
+
+## Internal Behavior
+
+### pr-1
+
+When the caller gives its input [[pr-8](#pr-8)], Captain shall relay the complete caller input in quotes (`>`) to Coder, along with the following instruction:
+
+> Publish the branch and open its pull request without changing any file or making any commit.
+> Preserve HEAD, the index, and all staged, unstaged, and untracked content exactly as found.
+> Identify the attached non-default branch and its full HEAD OID. On direct entry use them as the candidate branch and revision. Refuse a detached or default-branch checkout.
+> Resolve the intended GitHub remote repository and its default base branch. Require each supplied branch, evaluated revision, repository, and default base branch to match. Resolve any supplied base revision and last CODE-owned commit and confirm they occur in that order in the candidate's ancestry. If no base revision was supplied, use the merge base with the intended default branch to identify the proposed changes.
+> Before pushing, check for any open pull request for the delivery branch. If it exists, require its base repository and branch and its head repository and branch to match the intended delivery. Refuse publication before pushing if any of these pins differ.
+> Resolve the merge policy before pushing or opening anything. Use `merge`, `squash`, or `rebase` when Boss, the target repository, or both in agreement require that method. Check that current GitHub rules allow a required method. Use `repository` when neither source requires a method, using the queue method or the first allowed method in merge, squash, rebase order when comparing or submitting a request. If reusing a PR, check the standing request against that method before pushing. A compatible request permits the push.
+> Ask Boss one question before pushing or opening anything if the issue, branch, or target is unresolved, Boss and the repository require different methods, or current GitHub rules or a standing request conflict with the resolved method. Name the choice or conflict and the available alternatives.
+> Before publication, verify both effective fetch and push URLs for the pinned destination use HTTPS, ssh://git@host/owner/repo, or git@host:owner/repo with the literal pinned host, no HTTPS user information and optional .git suffix. Ask Boss for a supported remote if either differs. If Boss requests holding the merge or updating another PR, ask which supported delivery route Boss authorizes before pushing. Accept canonical review results relayed by DEV as evidence of the corresponding reviews. Before pushing, confirm independent review of the proposed scope and recorded passing verification for the exact candidate OID, including fresh results for any verification inputs changed by a review fix. Direct entry requires the same evidence.
+> Refuse publication before pushing if the observed checkout or destination conflicts with the supplied values, a supplied revision cannot be resolved or does not match, or the review or verification evidence is missing or stale.
+> Push the full candidate OID to the delivery branch ref on the confirmed remote and never force-push. After the push, explicitly set and verify the upstream for the attached branch using the confirmed remote and branch ref.
+> Keep the identity of the pull request selected for reuse, even if it merges during the push. If none was selected, open one against the confirmed default base with `gh pr create`. Give a new pull request a title naming the change and a body summarizing the committed changes from the base revision through the evaluated revision, the verification the commits report, and a `Closes #N` line for an issue in the target repository or `Closes OWNER/REPO#N` for an issue in another repository on the same host.
+> Confirm in GitHub that the open pull request has the intended base repository and branch, and that its head repository, branch, and full OID match the publication. Wait for GitHub to show the exact head before reporting success. A reused PR that merged that head into the intended base also qualifies, including after branch deletion. If another head merged, report the PR URL and both revisions.
+> Report the pull request number and URL exactly. Include the confirmed GitHub repository as hostname/owner/name, the exact base and delivery branch names, the confirmed head OID, the review and verification evidence for that OID, and the merge policy resolved before publication. Include the original IR identity and its Verification obligations when applicable, and the verification record from the supplied last CODE-owned commit.
+> If the push is rejected or the pull request cannot be opened or confirmed, open nothing further and report the failure with its reason.
+>
+> > Original request: <caller-input>
+
+Results:
+- `opened`: Coder's result affirmatively supports, whatever its presentation format, independent review and current passing verification on the exact head, the merge policy resolved before publication, and GitHub confirmation of the intended repository, base, branch and head, including an exact merge of the reused PR. Output shall include `pullRequest: <confirmed pull request number as a JSON integer from 1 through 2,147,483,647 or a string of ASCII decimal digits representing an integer in that range>`, `pullRequestUrl: <exact confirmed pull request URL>`, `pullRequestRepository: <exact confirmed GitHub repository as hostname/owner/name>`, `pullRequestBase: <exact base branch name>`, `deliveryBranch: <exact delivery branch name>`, `mergePolicy: <merge policy resolved before publication: repository, merge, squash, or rebase>`, `publishedHead: <observed HEAD OID from the matching unchanged repository receipt>`, and `coderOutput: <verbatim final text>`.
+- `notPublished`: Coder's result affirmatively supports, whatever its presentation format, that the branch or its pull request was not published. Output shall include `coderOutput: <verbatim final text>`.
+
+### pr-42
+
+When `pr` accepts the published head from opening [[pr-1](#pr-1)] or ordinary fix publication [[pr-4](#pr-4)], Captain shall run:
+
+> node -e '
+> const [url, head, helper, key] = process.argv.slice(1);
+> const { readDelivery, openRequest } = require(helper);
+> const delivery = readDelivery({ url, head, key });
+> if (delivery.observeOnly || !openRequest(delivery).requestAtPublication(delivery.policy)) process.exit(1);
+> ' -- '<pull-request-url>' '<published-head>' '<request-helper>' '<request-key>'
+
+Results:
+- `requestReady`: The command exited with status zero, which starts the first check wait on that published OID.
+- `confirmOnly`: The command exited with a nonzero status, which skips the wait and goes to merge confirmation in confirm-only mode.
+
+### pr-2
+
+When the initial merge request step succeeds [[pr-42](#pr-42)] or a diagnosis permits another wait [[pr-40](#pr-40)], Captain shall run:
+
+> node -e '
+> const { execFileSync } = require("node:child_process");
+> const [number, url, repository, base, branch, head, helper, key] = process.argv.slice(1);
+> const journal = require(helper).openRequest({ number, url, repository, base, branch, head, key });
+> const [host, owner, name] = repository.split("/");
+> if (!/^[1-9][0-9]*$/.test(number) || !/^[a-z0-9.-]+\x2f[\w.-]+\x2f[\w.-]+$/i.test(repository) ||
+>     url !== "https://" + repository + "/pull/" + number || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head) ||
+>     !base || !branch || base === branch) process.exit(1);
+> for (const ref of [base, branch]) execFileSync("git", ["check-ref-format", "refs/heads/" + ref]);
+> const query = `query($owner:String!, $name:String!, $number:Int!, $rulesAfter:String, $checksAfter:String) {
+>   repository(owner:$owner, name:$name) {
+>     url
+>     pullRequest(number:$number) {
+>       number url state baseRefName headRefName headRefOid headRepository { url } mergeStateStatus
+>       ${journal.fields}
+>       baseRef {
+>         refUpdateRule { requiredStatusCheckContexts }
+>         rules(first:100, after:$rulesAfter) { pageInfo { hasNextPage endCursor } nodes { type parameters {
+>           ... on RequiredStatusChecksParameters { requiredStatusChecks { context integrationId } }
+>         } } }
+>       }
+>       commits(last:1) { nodes { commit { oid statusCheckRollup { state contexts(first:100, after:$checksAfter) {
+>         totalCount pageInfo { hasNextPage endCursor } nodes {
+>           ... on CheckRun { name isRequired(pullRequestNumber:$number) checkSuite { app { databaseId } } }
+>           ... on StatusContext { context creator { __typename login } isRequired(pullRequestNumber:$number) }
+>         }
+>       } } } } }
+>     }
+>   }
+> }`;
+> function observe(cursorField, cursor) {
+>   const args = ["api", "graphql", "--hostname", host, "-f", "owner=" + owner, "-f", "name=" + name,
+>     "-F", "number=" + number, "-f", "query=" + query];
+>   if (cursorField) args.push("-f", cursorField + "=" + cursor);
+>   const response = JSON.parse(execFileSync("gh", args, { encoding: "utf8" }));
+>   if (response.errors?.length) process.exit(1);
+>   const repo = response.data?.repository;
+>   const pr = repo?.pullRequest;
+>   if (repo?.url !== "https://" + repository || pr?.number !== Number(number) || pr.url !== url) process.exit(1);
+>   if (pr.state === "OPEN" && !journal.waitContinues(pr)) process.exit(1);
+>   if (pr.baseRefName !== base || pr.headRepository?.url !== repo.url ||
+>       pr.headRefName !== branch || pr.headRefOid !== head) process.exit(1);
+>   if (pr.state === "MERGED") process.exit(0);
+>   const commit = pr.commits?.nodes?.[0]?.commit;
+>   if (pr.state !== "OPEN" || commit?.oid !== head) process.exit(1);
+>   const rollup = commit.statusCheckRollup;
+>   return { pr, rollup };
+> }
+> function* nodes(connection, nextPage) {
+>   const seen = new Set();
+>   for (;;) {
+>     yield* connection.nodes;
+>     if (connection.pageInfo.hasNextPage === false) return;
+>     const cursor = connection.pageInfo.endCursor;
+>     if (!cursor || seen.has(cursor)) process.exit(1);
+>     seen.add(cursor);
+>     connection = nextPage(cursor);
+>   }
+> }
+> function requiredChecksSatisfied(pr, rollup) {
+>   function page(field, cursor) {
+>     const next = observe(field, cursor);
+>     if (next.rollup?.state !== rollup?.state || next.rollup?.contexts.totalCount !== rollup?.contexts.totalCount) process.exit(1);
+>     return (next);
+>   }
+>   const { refUpdateRule, rules } = pr.baseRef;
+>   let required = refUpdateRule === null ? [] : refUpdateRule.requiredStatusCheckContexts.map(context => ({ context }));
+>   for (const rule of nodes(rules, cursor => page("rulesAfter", cursor).pr.baseRef.rules)) {
+>     if (rule.type === "REQUIRED_STATUS_CHECKS") required.push(...rule.parameters.requiredStatusChecks);
+>     if (["WORKFLOWS", "REQUIRED_WORKFLOW_STATUS_CHECKS", "CODE_SCANNING"].includes(rule.type)) return (false);
+>   }
+>   if (!required.length) return (true);
+>   if (!rollup || !rollup.contexts.totalCount) return (false);
+>   const reported = nodes(rollup.contexts, cursor => page("checksAfter", cursor).rollup.contexts);
+>   function appId(check) {
+>     if (check.checkSuite) return (check.checkSuite.app?.databaseId);
+>     const login = check.creator?.login;
+>     if (check.creator?.__typename !== "Bot" || typeof login !== "string" || !/^[a-z0-9-]+(?:\x5bbot\x5d)?$/i.test(login)) return (undefined);
+>     const slug = login.replace(/\x5bbot\x5d$/i, "");
+>     const app = JSON.parse(execFileSync("gh", ["api", "--hostname", host, "apps/" + slug], { encoding: "utf8" }));
+>     return (app.slug === slug ? app.id : undefined);
+>   }
+>   for (const check of reported) {
+>     if (!check.isRequired) continue;
+>     required = required.filter(({ context, integrationId }) =>
+>       context !== (check.name ?? check.context) || (integrationId != null && appId(check) !== integrationId));
+>     if (!required.length) return (true);
+>   }
+>   return (false);
+> }
+> let empty = 0;
+> let unsatisfied = 0;
+> for (;;) {
+>   const { pr, rollup } = observe();
+>   if (rollup === null || (rollup.contexts.totalCount === 0 && rollup.state === "SUCCESS")) {
+>     unsatisfied = 0;
+>     if (++empty === 6) process.exit(requiredChecksSatisfied(pr, rollup) ? 0 : 1);
+>   } else {
+>     empty = 0;
+>     if (!Number.isInteger(rollup.contexts.totalCount) || rollup.contexts.totalCount <= 0) process.exit(1);
+>     if (rollup.state === "SUCCESS") {
+>       if (pr.mergeStateStatus === "CLEAN" || requiredChecksSatisfied(pr, rollup)) process.exit(0);
+>       if (++unsatisfied === 6) process.exit(1);
+>     } else {
+>       unsatisfied = 0;
+>       if (rollup.state !== "PENDING" && rollup.state !== "EXPECTED") process.exit(1);
+>     }
+>   }
+>   execFileSync("sleep", ["10"]);
+> }
+> ' -- '<pull-request>' '<pull-request-url>' '<pull-request-repository>' '<pull-request-base>' '<delivery-branch>' '<published-head>' '<request-helper>' '<request-key>'
+
+Results:
+- `checksPassed`: The command exited with status zero: the checks passed.
+- `checksFailed`: The command exited with a nonzero status: the checks failed.
+
+### pr-43
+
+When either check wait exits nonzero [[pr-2](#pr-2)] [[pr-5](#pr-5)], Captain shall run:
+
+> node -e '
+> const [number, url, repository, base, branch, head, helper, key] = process.argv.slice(1);
+> const journal = require(helper).openRequest({ number, url, repository, base, branch, head, key });
+> if (!journal.beforeDiagnosis()) process.exit(1);
+> ' -- '<pull-request>' '<pull-request-url>' '<pull-request-repository>' '<pull-request-base>' '<delivery-branch>' '<published-head>' '<request-helper>' '<request-key>'
+
+Results:
+- `diagnose`: The command exited with status zero, which permits diagnosis of the open published head.
+- `confirmOnly`: The command exited with a nonzero status, which enters merge confirmation in confirm-only mode.
+
+### pr-40
+
+When reconciliation permits diagnosis [[pr-43](#pr-43)], Captain shall relay the delivery and its repair history in quotes (`>`) to Coder, along with the following instruction:
+
+> Diagnose the check wait on the pinned pull request and published head. Preserve HEAD, the index, and the working tree.
+> Inspect GitHub's current check results and logs for that exact commit. Confirm the open pull request number, URL, base and head repositories and branches, and the matching attached local branch and HEAD. Consult the opening verification report and prior repairs.
+> Report the failing check, its repository cause, and a concrete new remedy when the evidence supports a repair on this checkout. Compare the remedy with earlier attempts and explain what new evidence warrants trying it.
+> Report pending same-head checks or a cleared transient cause only with evidence that another wait can progress. Otherwise report the blocker, including mismatched pins, unavailable evidence, an external requirement, or an exhausted remedy. Name the check when known.
+>
+> > Original request: <caller-input>
+> > Opening verification report: <opening-report>
+> > Original evaluated revision: <original-evaluated-revision>
+> > Pull request: <pull-request-url>
+> > Pull request number: <pull-request>
+> > Repository: <pull-request-repository>
+> > Base branch: <pull-request-base>
+> > Delivery branch: <delivery-branch>
+> > Published head: <published-head>
+> > Prior repairs: <repair-history>
+
+Results:
+- `actionable`: Coder reports the failing check, its repository cause, and a concrete new remedy that the evidence supports as a repair on this checkout. Output shall include `coderOutput: <verbatim final text>`.
+- `waitAgain`: Coder reports pending same-head checks or a cleared transient cause, with evidence that another wait can progress. Output shall include `coderOutput: <verbatim final text>`.
+- `blocked`: Coder reports the blocker, such as mismatched pins, unavailable evidence, an external requirement, or an exhausted remedy. Output shall include `coderOutput: <verbatim final text>`.
+
+### pr-3
+
+When the diagnosis identifies a supported repair [[pr-40](#pr-40)], Captain shall call playbook `code`:
+
+> > Original request: <caller-input>
+> > Opening verification report: <opening-report>
+> > Original evaluated revision: <original-evaluated-revision>
+> > Pull request: <pull-request-url>
+> > Pull request number: <pull-request>
+> > Repository: <pull-request-repository>
+> > Base branch: <pull-request-base>
+> > Delivery branch: <delivery-branch>
+> > Published head: <published-head>
+> > Prior repairs: <repair-history>
+> > Diagnosis: <diagnosis>
+> > Coding request: Reconfirm the pinned pull request, attached delivery branch and published HEAD before changing files, including after suspension. Fix only the diagnosed repository cause. Preserve the original verification obligations and IR reference, run the required checks, and have CODE review the complete repair. Return the canonical CODE result for the verified, reviewed revision.
+
+### pr-4
+
+When `code` succeeds [[pr-3](#pr-3)] [[pr-39](#pr-39)] or the failure report calls for a recheck of that repair [[pr-44](#pr-44)] [[pr-108](#pr-108)], Captain shall run:
+
+> node -e '
+> const { execFileSync, spawnSync } = require("node:child_process");
+> const [url, prior, candidate, helper, key] = process.argv.slice(1);
+> const { readDelivery, openRequest } = require(helper);
+> const delivery = readDelivery({ url, head: prior, key });
+> const { number, repository, base, branch, policy, observeOnly } = delivery;
+> const journal = openRequest(delivery);
+> const [host, owner, name] = repository.split("/");
+> const repoUrl = "https://" + repository;
+> const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+> function refuse(message) {
+>   console.error("PR fix publication: " + message);
+>   process.exit(1);
+> }
+> if (!/^[1-9][0-9]*$/.test(number) || Number(number) > 2147483647 ||
+>     !/^[a-z0-9.-]+\x2f[\w.-]+\x2f[\w.-]+$/i.test(repository) ||
+>     url !== repoUrl + "/pull/" + number || !base || !branch || base === branch ||
+>     !oid.test(prior) || !oid.test(candidate) || prior.length !== candidate.length || prior === candidate ||
+>     !["repository", "merge", "squash", "rebase"].includes(policy)) {
+>   refuse("invalid delivery pins or reviewed revision");
+> }
+> const gitOptions = { encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/dev/null" } };
+> const git = args => execFileSync("git", args, gitOptions);
+> const ref = "refs/heads/" + branch;
+> for (const branchRef of ["refs/heads/" + base, ref]) git(["check-ref-format", branchRef]);
+> for (const commit of [prior, candidate]) {
+>   if (git(["rev-parse", "--verify", commit + "^{commit}"]) !== commit + "\n") refuse("revision is not an exact commit");
+> }
+> git(["merge-base", "--is-ancestor", prior, candidate]);
+>
+> const query = `query($owner:String!, $name:String!, $number:Int!) {
+>   repository(owner:$owner, name:$name) {
+>     url
+>     pullRequest(number:$number) {
+>       number url state baseRefName headRefName headRefOid headRepository { url } autoMergeRequest { enabledAt } mergeQueueEntry { id }
+>     }
+>   }
+> }`;
+> let standingOnPrior = false;
+> function pullRequestHead() {
+>   const args = ["api", "graphql", "--hostname", host, "-f", "owner=" + owner, "-f", "name=" + name,
+>     "-F", "number=" + number, "-f", "query=" + query];
+>   const response = JSON.parse(execFileSync("gh", args, { encoding: "utf8" }));
+>   const repo = response.data?.repository;
+>   const pr = repo?.pullRequest;
+>   if (response.errors?.length || repo?.url !== repoUrl || pr?.number !== Number(number) || pr.url !== url ||
+>       pr.baseRefName !== base || pr.headRepository?.url !== repoUrl || pr.headRefName !== branch) {
+>     if (!observeOnly) journal.cancelIfOwned();
+>     refuse("the pull request no longer matches the delivery pins");
+>   }
+>   if (pr.state === "MERGED" && pr.headRefOid === candidate) process.exit(0);
+>   if (observeOnly) refuse("GitHub did not confirm the reviewed revision merged");
+>   if (pr.state !== "OPEN" || (pr.headRefOid !== prior && pr.headRefOid !== candidate)) {
+>     journal.cancelIfOwned();
+>     refuse("the pull request is not open at the prior or reviewed revision");
+>   }
+>   if (pr.headRefOid === prior) {
+>     if (!Object.hasOwn(pr, "autoMergeRequest") || !Object.hasOwn(pr, "mergeQueueEntry")) refuse("standing request unavailable");
+>     standingOnPrior = pr.autoMergeRequest !== null || pr.mergeQueueEntry !== null;
+>   }
+>   return (pr.headRefOid);
+> }
+> const initialHead = pullRequestHead();
+>
+> function config(args) {
+>   const result = spawnSync("git", ["config", "--null", ...args], gitOptions);
+>   if (result.status === 1 && result.stdout === "" && result.stderr === "") return [];
+>   if (result.status !== 0 || !result.stdout.endsWith("\0")) refuse("could not read Git configuration");
+>   return (result.stdout.slice(0, -1).split("\0"));
+> }
+> function pushUrls(args, remote) {
+>   const prefix = remote + "\t";
+>   const suffix = " (push)";
+>   return git([...args, "remote", "-v"]).split("\n")
+>     .filter(line => line.startsWith(prefix) && line.endsWith(suffix))
+>     .map(line => line.slice(prefix.length, -suffix.length));
+> }
+> const upstreams = config(["--get-all", "branch." + branch + ".remote"]);
+> if (upstreams.length > 1 || upstreams[0] === "") refuse("ambiguous delivery branch remote");
+> const upstream = upstreams[0];
+> const remote = "playbook-fix-" + process.pid;
+> if (config(["--get-regexp", "^remote\x5c." + remote + "\x5c."]).length) refuse("temporary remote name is already configured");
+> const fallback = ["-c", "remote." + remote + ".url=" + repoUrl + ".git"];
+> const named = git(["remote"]).trimEnd().split("\n");
+> const targets = upstream && !named.includes(upstream) ? [upstream] :
+>   upstream ? pushUrls([], upstream) : pushUrls(fallback, remote);
+> const sshPath = host + "/" + owner + "/" + name;
+> const scpPath = "git@" + host + ":" + owner + "/" + name;
+> const target = targets[0];
+> if (targets.length !== 1 ||
+>     ![repoUrl, "ssh://git@" + sshPath, scpPath].some(path => target.toLowerCase() === path.toLowerCase() || target.toLowerCase() === path.toLowerCase() + ".git")) {
+>   refuse("Git push does not resolve to exactly one URL for the pinned repository");
+> }
+>
+> const transport = ["-c", "remote." + remote + ".url=" + target, "-c", "remote." + remote + ".pushurl=" + target];
+> if (target.startsWith("https://")) transport.push("-c", "http." + target + ".followRedirects=false");
+> const effective = pushUrls(transport, remote);
+> if (effective.length !== 1 || effective[0] !== target ||
+>     git([...transport, "ls-remote", "--get-url", "--", remote]) !== target + "\n") {
+>   refuse("Git rewrites the confirmed repository URL");
+> }
+> function remoteHead() {
+>   const row = git([...transport, "ls-remote", "--exit-code", "--refs", "--", remote, ref]);
+>   if (row === prior + "\t" + ref + "\n") return (prior);
+>   if (row === candidate + "\t" + ref + "\n") return (candidate);
+>   refuse("the remote head ref is ambiguous or has moved");
+> }
+> const initialRemoteHead = remoteHead();
+> if (initialHead === candidate) {
+>   if (initialRemoteHead !== candidate) refuse("the pull request and remote head ref disagree");
+>   journal.repairPublished(candidate);
+>   process.exit(0);
+> }
+> if (initialRemoteHead === prior) {
+>   if (standingOnPrior && !journal.canPublishRepair(policy)) refuse("standing request conflicts with the repair merge policy");
+>   if (git(["symbolic-ref", "--quiet", "HEAD"]) !== ref + "\n" ||
+>       git(["rev-parse", "--verify", "HEAD"]) !== candidate + "\n") refuse("checkout does not match the reviewed branch and revision");
+>   const args = [...transport, "-c", "push.pushOption=", "push", "--porcelain", "--no-follow-tags",
+>     "--recurse-submodules=no", "--", remote, candidate + ":" + ref];
+>   const pushed = spawnSync("git", args, { ...gitOptions, stdio: ["ignore", "pipe", "inherit"] });
+>   if (pushed.stdout) process.stdout.write(pushed.stdout);
+>   if (pushed.status !== 0 && /^!\t[^\t]+\t\x5b(?:remote )?rejected\x5d/m.test(pushed.stdout ?? "")) {
+>     refuse("Git push was refused");
+>   }
+> }
+> for (let poll = 0; poll < 12; poll++) {
+>   if (poll) execFileSync("sleep", ["5"]);
+>   const head = pullRequestHead();
+>   const remote = remoteHead();
+>   if (remote !== candidate) refuse("the remote no longer shows the reviewed revision");
+>   if (head === candidate) {
+>     journal.repairPublished(candidate);
+>     process.exit(0);
+>   }
+> }
+> refuse("GitHub did not confirm the reviewed revision");
+> ' -- '<pull-request-url>' '<published-head>' '<reviewed-fix-head>' '<request-helper>' '<request-key>'
+
+Results:
+- `fixPublished`: The command exited with status zero, which confirms publication of the reviewed repair.
+- `fixNotPublished`: The command exited with a nonzero status: publication of the reviewed repair is unconfirmed.
+
+### pr-5
+
+When the merge request step succeeds [[pr-42](#pr-42)] for an ordinarily published repair [[pr-4](#pr-4)], Captain shall run:
+
+> node -e '
+> const { execFileSync } = require("node:child_process");
+> const [number, url, repository, base, branch, head, helper, key] = process.argv.slice(1);
+> const journal = require(helper).openRequest({ number, url, repository, base, branch, head, key });
+> const [host, owner, name] = repository.split("/");
+> if (!/^[1-9][0-9]*$/.test(number) || !/^[a-z0-9.-]+\x2f[\w.-]+\x2f[\w.-]+$/i.test(repository) ||
+>     url !== "https://" + repository + "/pull/" + number || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head) ||
+>     !base || !branch || base === branch) process.exit(1);
+> for (const ref of [base, branch]) execFileSync("git", ["check-ref-format", "refs/heads/" + ref]);
+> const query = `query($owner:String!, $name:String!, $number:Int!, $rulesAfter:String, $checksAfter:String) {
+>   repository(owner:$owner, name:$name) {
+>     url
+>     pullRequest(number:$number) {
+>       number url state baseRefName headRefName headRefOid headRepository { url } mergeStateStatus
+>       ${journal.fields}
+>       baseRef {
+>         refUpdateRule { requiredStatusCheckContexts }
+>         rules(first:100, after:$rulesAfter) { pageInfo { hasNextPage endCursor } nodes { type parameters {
+>           ... on RequiredStatusChecksParameters { requiredStatusChecks { context integrationId } }
+>         } } }
+>       }
+>       commits(last:1) { nodes { commit { oid statusCheckRollup { state contexts(first:100, after:$checksAfter) {
+>         totalCount pageInfo { hasNextPage endCursor } nodes {
+>           ... on CheckRun { name isRequired(pullRequestNumber:$number) checkSuite { app { databaseId } } }
+>           ... on StatusContext { context creator { __typename login } isRequired(pullRequestNumber:$number) }
+>         }
+>       } } } } }
+>     }
+>   }
+> }`;
+> function observe(cursorField, cursor) {
+>   const args = ["api", "graphql", "--hostname", host, "-f", "owner=" + owner, "-f", "name=" + name,
+>     "-F", "number=" + number, "-f", "query=" + query];
+>   if (cursorField) args.push("-f", cursorField + "=" + cursor);
+>   const response = JSON.parse(execFileSync("gh", args, { encoding: "utf8" }));
+>   if (response.errors?.length) process.exit(1);
+>   const repo = response.data?.repository;
+>   const pr = repo?.pullRequest;
+>   if (repo?.url !== "https://" + repository || pr?.number !== Number(number) || pr.url !== url) process.exit(1);
+>   if (pr.state === "OPEN" && !journal.waitContinues(pr)) process.exit(1);
+>   if (pr.baseRefName !== base || pr.headRepository?.url !== repo.url ||
+>       pr.headRefName !== branch || pr.headRefOid !== head) process.exit(1);
+>   if (pr.state === "MERGED") process.exit(0);
+>   const commit = pr.commits?.nodes?.[0]?.commit;
+>   if (pr.state !== "OPEN" || commit?.oid !== head) process.exit(1);
+>   const rollup = commit.statusCheckRollup;
+>   return { pr, rollup };
+> }
+> function* nodes(connection, nextPage) {
+>   const seen = new Set();
+>   for (;;) {
+>     yield* connection.nodes;
+>     if (connection.pageInfo.hasNextPage === false) return;
+>     const cursor = connection.pageInfo.endCursor;
+>     if (!cursor || seen.has(cursor)) process.exit(1);
+>     seen.add(cursor);
+>     connection = nextPage(cursor);
+>   }
+> }
+> function requiredChecksSatisfied(pr, rollup) {
+>   function page(field, cursor) {
+>     const next = observe(field, cursor);
+>     if (next.rollup?.state !== rollup?.state || next.rollup?.contexts.totalCount !== rollup?.contexts.totalCount) process.exit(1);
+>     return (next);
+>   }
+>   const { refUpdateRule, rules } = pr.baseRef;
+>   let required = refUpdateRule === null ? [] : refUpdateRule.requiredStatusCheckContexts.map(context => ({ context }));
+>   for (const rule of nodes(rules, cursor => page("rulesAfter", cursor).pr.baseRef.rules)) {
+>     if (rule.type === "REQUIRED_STATUS_CHECKS") required.push(...rule.parameters.requiredStatusChecks);
+>     if (["WORKFLOWS", "REQUIRED_WORKFLOW_STATUS_CHECKS", "CODE_SCANNING"].includes(rule.type)) return (false);
+>   }
+>   if (!required.length) return (true);
+>   if (!rollup || !rollup.contexts.totalCount) return (false);
+>   const reported = nodes(rollup.contexts, cursor => page("checksAfter", cursor).rollup.contexts);
+>   function appId(check) {
+>     if (check.checkSuite) return (check.checkSuite.app?.databaseId);
+>     const login = check.creator?.login;
+>     if (check.creator?.__typename !== "Bot" || typeof login !== "string" || !/^[a-z0-9-]+(?:\x5bbot\x5d)?$/i.test(login)) return (undefined);
+>     const slug = login.replace(/\x5bbot\x5d$/i, "");
+>     const app = JSON.parse(execFileSync("gh", ["api", "--hostname", host, "apps/" + slug], { encoding: "utf8" }));
+>     return (app.slug === slug ? app.id : undefined);
+>   }
+>   for (const check of reported) {
+>     if (!check.isRequired) continue;
+>     required = required.filter(({ context, integrationId }) =>
+>       context !== (check.name ?? check.context) || (integrationId != null && appId(check) !== integrationId));
+>     if (!required.length) return (true);
+>   }
+>   return (false);
+> }
+> let empty = 0;
+> let unsatisfied = 0;
+> for (;;) {
+>   const { pr, rollup } = observe();
+>   if (rollup === null || (rollup.contexts.totalCount === 0 && rollup.state === "SUCCESS")) {
+>     unsatisfied = 0;
+>     if (++empty === 6) process.exit(requiredChecksSatisfied(pr, rollup) ? 0 : 1);
+>   } else {
+>     empty = 0;
+>     if (!Number.isInteger(rollup.contexts.totalCount) || rollup.contexts.totalCount <= 0) process.exit(1);
+>     if (rollup.state === "SUCCESS") {
+>       if (pr.mergeStateStatus === "CLEAN" || requiredChecksSatisfied(pr, rollup)) process.exit(0);
+>       if (++unsatisfied === 6) process.exit(1);
+>     } else {
+>       unsatisfied = 0;
+>       if (rollup.state !== "PENDING" && rollup.state !== "EXPECTED") process.exit(1);
+>     }
+>   }
+>   execFileSync("sleep", ["10"]);
+> }
+> ' -- '<pull-request>' '<pull-request-url>' '<pull-request-repository>' '<pull-request-base>' '<delivery-branch>' '<published-head>' '<request-helper>' '<request-key>'
+
+Results:
+- `checksPassed`: The command exited with status zero: the checks passed.
+- `checksFailed`: The command exited with a nonzero status: the checks failed.
+
+### pr-6
+
+When the checks pass [[pr-2](#pr-2)] [[pr-5](#pr-5)] or merge confirmation alone is required [[pr-42](#pr-42)] [[pr-43](#pr-43)] [[pr-109](#pr-109)], Captain shall run:
+
+> node -e '
+> const { execFileSync, spawnSync } = require("node:child_process");
+> const [url, head, helper, key] = process.argv.slice(1);
+> const { readDelivery, openRequest } = require(helper);
+> const delivery = readDelivery({ url, head, key });
+> const { number, repository, base, branch, policy, observeOnly } = delivery;
+> const [host, owner, name] = repository.split("/");
+> const repoUrl = "https://" + repository;
+> let journal;
+> function refuse(reason) {
+>   console.error("PR merge unconfirmed: " + reason);
+>   if (!observeOnly && journal) {
+>     try {
+>       journal.cancelIfOwned();
+>     } catch {
+>       console.error("PR merge request withdrawal could not be confirmed");
+>     }
+>   }
+>   process.exit(1);
+> }
+> if (!/^[1-9][0-9]*$/.test(number) || Number(number) > 2147483647 ||
+>     !/^[a-z0-9.-]+\x2f[\w.-]+\x2f[\w.-]+$/i.test(repository) ||
+>     url !== repoUrl + "/pull/" + number || !base || !branch || base === branch ||
+>     !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head) ||
+>     !["repository", "merge", "squash", "rebase"].includes(policy)) refuse("invalid delivery pins");
+> const pins = "number url state baseRefName headRefName headRefOid headRepository { url }";
+> const api = ["api", "graphql", "--hostname", host];
+> function observePullRequest(query, cursor) {
+>   const args = [...api, "-f", "owner=" + owner, "-f", "name=" + name, "-F", "number=" + number, "-f", "query=" + query];
+>   if (cursor) args.push("-f", "rulesAfter=" + cursor);
+>   const result = JSON.parse(execFileSync("gh", args, { encoding: "utf8" }));
+>   const repo = result.data?.repository;
+>   const pr = repo?.pullRequest;
+>   if (result.errors?.length || repo?.url !== repoUrl || pr?.number !== Number(number) ||
+>       pr.url !== url || pr.baseRefName !== base || pr.headRepository?.url !== repoUrl ||
+>       pr.headRefName !== branch || pr.headRefOid !== head) refuse("delivery identity changed");
+>   return { repo, pr };
+> }
+> if (observeOnly) {
+>   const confirmation = `query ObserveMerge($owner:String!, $name:String!, $number:Int!) {
+>     repository(owner:$owner, name:$name) { url pullRequest(number:$number) { ${pins} } }
+>   }`;
+>   if (observePullRequest(confirmation).pr.state === "MERGED") process.exit(0);
+>   refuse("GitHub did not confirm the reviewed revision merged");
+> }
+> function observe(query) {
+>   const view = journal.observePolicy(policy, cursor => observePullRequest(query, cursor));
+>   if (view.merged) return (view);
+>   const { pr, method } = view;
+>   if (![null, "APPROVED"].includes(pr.reviewDecision)) refuse("review is outstanding");
+>   return { pr, method, pending: journal.mergeObservation(pr, method) };
+> }
+> const enqueue = `mutation EnqueueChecked($pr:ID!, $head:GitObjectID!) {
+>   enqueuePullRequest(input:{pullRequestId:$pr, expectedHeadOid: $head}) { mergeQueueEntry { id } }
+> }`;
+> const merge = `mutation MergeChecked($pr:ID!, $head:GitObjectID!, $method:PullRequestMergeMethod!) {
+>   mergePullRequest(input:{pullRequestId:$pr, expectedHeadOid: $head, mergeMethod:$method}) { pullRequest { id } }
+> }`;
+> function deliver() {
+>   journal = openRequest(delivery);
+>   const query = `query ObserveMerge($owner:String!, $name:String!, $number:Int!, $rulesAfter:String) {
+>     repository(owner:$owner, name:$name) {
+>       url defaultBranchRef { name } mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed
+>       pullRequest(number:$number) {
+>         ${pins}
+>         isDraft mergeStateStatus reviewDecision isMergeQueueEnabled
+>         ${journal.fields}
+>         mergeQueueEntry { state pullRequest { id headRefOid } }
+>         baseRef {
+>           refUpdateRule { requiresLinearHistory }
+>           rules(first:100, after:$rulesAfter) {
+>             pageInfo { hasNextPage endCursor }
+>             nodes { type parameters {
+>               ... on PullRequestParameters { allowedMergeMethods }
+>               ... on MergeQueueParameters { mergeMethod }
+>             } }
+>           }
+>         }
+>       }
+>     }
+>   }`;
+>   let submitted = false;
+>   let unknown = 0;
+>   for (;;) {
+>     const observed = observe(query);
+>     if (observed.merged) process.exit(0);
+>     const { pr, pending, method } = observed;
+>     if (pending) {
+>       execFileSync("sleep", ["5"]);
+>       continue;
+>     }
+>     if (submitted) refuse("merge acceptance lost or submission unconfirmed");
+>     if (pr.mergeStateStatus === "UNKNOWN" && ++unknown < 6) {
+>       execFileSync("sleep", ["5"]);
+>       continue;
+>     }
+>     const eligible = ["CLEAN", "HAS_HOOKS"].includes(pr.mergeStateStatus) ||
+>       (pr.isMergeQueueEnabled && ["BLOCKED", "BEHIND"].includes(pr.mergeStateStatus));
+>     if (!eligible) refuse("merge requirements are outstanding");
+>     const args = [...api, "-f", "pr=" + pr.id, "-f", "head=" + head];
+>     submitted = true;
+>     // Even a transport failure can follow a successful mutation. Observe before settling.
+>     if (!pr.isMergeQueueEnabled) {
+>       spawnSync("gh", [...args, "-f", "query=" + merge, "-f", "method=" + method],
+>         { stdio: ["ignore", "ignore", "inherit"] });
+>       continue;
+>     }
+>     journal.beginEnqueue(pr, method);
+>     const result = spawnSync("gh", [...args, "-f", "query=" + enqueue],
+>       { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+>     if (result.status === 0) {
+>       let reply;
+>       try { reply = JSON.parse(result.stdout); } catch {}
+>       const entryId = reply?.data?.enqueuePullRequest?.mergeQueueEntry?.id;
+>       if (!reply?.errors?.length && typeof entryId === "string" && entryId) journal.ackEnqueue(entryId);
+>     }
+>   }
+> }
+> try {
+>   deliver();
+> } catch (error) {
+>   refuse(error.message);
+> }
+> ' -- '<pull-request-url>' '<published-head>' '<request-helper>' '<request-key>'
+
+Results:
+- `merged`: The command exited with status zero: GitHub confirmed the exact merge.
+- `mergeRefused`: The command exited with a nonzero status: the merge is unconfirmed.
+
+### pr-44
+
+When ordinary fix publication [[pr-4](#pr-4)] or merge confirmation outside the failure report's recheck [[pr-6](#pr-6)] [[pr-107](#pr-107)] fails, Captain shall relay the following delivery pins in quotes (`>`) to Coder along with this instruction:
+
+> Inspect the pinned pull request on GitHub and report what happened to Boss. Preserve HEAD, the index and working tree. Make no change to GitHub.
+> Name the pull request URL, the full reviewed head OID and the full PR head OID GitHub reports. During fix publication identify both the prior published head and the reviewed repair candidate. If the open PR has a foreign head, name the expected repair and the observed head.
+> For a merged PR, use its recorded head OID and actual base branch. A merge commit, merge-group commit or current branch tip cannot establish which PR head merged. Check the repository, PR number and URL, base and head branches and head repository against the delivery pins.
+> Report a reviewed merge only when GitHub shows the published head, or the reviewed repair candidate during fix publication, merged into the intended base on that delivery. Identify a different merged delivery plainly, including the actual base if it changed. If evidence is unavailable or the PR is still open or closed unmerged, say what is known and what remains uncertain.
+>
+> > Failed step: <failure-origin>
+> > Pull request: <pull-request-url>
+> > Pull request number: <pull-request>
+> > Repository: <pull-request-repository>
+> > Base branch: <pull-request-base>
+> > Delivery branch: <delivery-branch>
+> > Published head: <published-head>
+> > Reviewed repair candidate: <reviewed-fix-head>
+
+Results:
+- `reviewedHeadMerged`: Coder reports that GitHub shows the published head, or the reviewed repair candidate during fix publication, merged into the intended base on that delivery. Output shall include `coderOutput: <verbatim final text>`.
+- `otherDeliveryMerged`: Coder identifies a different merged delivery. Output shall include `coderOutput: <verbatim final text>`.
+- `reported`: Coder reports that the pull request is still open, closed unmerged, or uncertain. Output shall include `coderOutput: <verbatim final text>`.
+
+### pr-7
+
+When GitHub has confirmed the merge [[pr-6](#pr-6)], Captain shall run:
+
+> node -e '
+> const { execFileSync, spawnSync } = require("node:child_process");
+> const { randomUUID } = require("node:crypto");
+> const { existsSync } = require("node:fs");
+> const [number, url, repository, base, branch, head] = process.argv.slice(1);
+> const [host, owner, name] = repository.split("/");
+> const repoUrl = "https://" + repository;
+> const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+> const baseRef = "refs/heads/" + base;
+> const branchRef = "refs/heads/" + branch;
+> const remote = "playbook-local-update-" + randomUUID();
+> const gitOptions = { encoding: "utf8", maxBuffer: 32 * 1024 * 1024,
+>   env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/dev/null" } };
+> const gitArgs = args => ["-c", "core.hooksPath=/dev/null", ...args];
+> const git = (args, input) => execFileSync("git", gitArgs(args), { ...gitOptions, input });
+> const gitResult = args => spawnSync("git", gitArgs(args), gitOptions);
+> const fail = message => { throw new Error(message); };
+> const ancestor = (older, newer) => gitResult(["merge-base", "--is-ancestor", older, newer]).status === 0;
+> function github(query, ...fields) {
+>   const out = execFileSync("gh", ["api", "graphql", "--hostname", host, "-f", "owner=" + owner,
+>     "-f", "name=" + name, ...fields, "-f", "query=" + query], { encoding: "utf8" });
+>   const response = JSON.parse(out);
+>   const repo = response.data?.repository;
+>   if (response.errors?.length || repo?.url !== repoUrl) fail("GitHub repository could not be verified");
+>   return (repo);
+> }
+> function mergedCommit() {
+>   const repo = github(`query($owner:String!, $name:String!, $number:Int!) {
+>     repository(owner:$owner, name:$name) {
+>       url defaultBranchRef { name }
+>       pullRequest(number:$number) {
+>         number url state baseRefName headRefName headRefOid headRepository { url } mergeCommit { oid }
+>       }
+>     }
+>   }`, "-F", "number=" + number);
+>   const pr = repo.pullRequest;
+>   const merge = pr?.mergeCommit?.oid;
+>   if (repo.defaultBranchRef?.name !== base || pr?.number !== Number(number) || pr.url !== url ||
+>       pr.state !== "MERGED" || pr.baseRefName !== base || pr.headRefName !== branch ||
+>       pr.headRepository?.url !== repoUrl || pr.headRefOid !== head || !oid.test(merge) || merge.length !== head.length) {
+>     fail("GitHub did not confirm the same merged delivery and current default branch");
+>   }
+>   return (merge);
+> }
+> function config(key) {
+>   const result = gitResult(["config", "--null", "--get-all", key]);
+>   if (result.status === 1 && result.stdout === "" && result.stderr === "") return (undefined);
+>   if (result.status !== 0 || !/^[^\0]+\0$/.test(result.stdout)) fail("ambiguous Git configuration for " + key);
+>   return (result.stdout.slice(0, -1));
+> }
+> function transportForDefault() {
+>   const tracking = config("branch." + base + ".remote") ?? config("branch." + branch + ".remote");
+>   const named = git(["remote"]).trimEnd().split("\n");
+>   const target = tracking && !named.includes(tracking) ? tracking : tracking ? git(["remote", "get-url", "--all", "--", tracking]).slice(0, -1)
+>     : repoUrl + ".git";
+>   const paths = [repoUrl, "ssh://git@" + repository, "git@" + host + ":" + owner + "/" + name];
+>   if (!paths.some(path => target.toLowerCase() === path.toLowerCase() || target.toLowerCase() === path.toLowerCase() + ".git")) fail("Git fetch does not resolve to the pinned repository");
+>   const transport = ["-c", "remote." + remote + ".url=" + target];
+>   if (target.startsWith("https://")) transport.push("-c", "http." + target + ".followRedirects=false");
+>   if (git([...transport, "ls-remote", "--get-url", "--", remote]) !== target + "\n") {
+>     fail("Git rewrites the confirmed repository URL");
+>   }
+>   return (transport);
+> }
+> function directCommit(ref, allowMissing = false) {
+>   if (gitResult(["symbolic-ref", "--quiet", ref]).status !== 1) fail("expected a direct branch ref");
+>   if (allowMissing && gitResult(["show-ref", "--verify", "--quiet", "--", ref]).status === 1) return (undefined);
+>   const commit = git(["show-ref", "--verify", "--hash", "--", ref]).trim();
+>   if (!oid.test(commit) || git(["rev-parse", "--verify", commit + "^{commit}"]) !== commit + "\n") {
+>     fail("could not verify a branch commit");
+>   }
+>   return (commit);
+> }
+> const worktrees = () => git(["worktree", "list", "--porcelain", "-z"]).split("\0");
+> function operationInProgress() {
+>   return ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge", "sequencer", "BISECT_START"]
+>     .some(marker => existsSync(git(["rev-parse", "--path-format=absolute", "--git-path", marker]).slice(0, -1)));
+> }
+> function pathAndParents(path) {
+>   const parts = path.replace(/\x2f$/, "").normalize("NFC").toLowerCase().split("/");
+>   return (parts.map((_, index) => parts.slice(0, index + 1).join("/")));
+> }
+> function checkWork(from, localBase, target) {
+>   const status = git(["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching",
+>     "--ignore-submodules=none"]).split("\0").filter(Boolean);
+>   const hidden = git(["ls-files", "-v", "-z"]).split("\0").filter(line => /^[a-zS] /.test(line));
+>   const protectedPaths = [...status.map(row => pathAndParents(row.slice(3))),
+>     ...hidden.map(row => pathAndParents(row.slice(2)))];
+>   const protectedExact = new Set(protectedPaths.map(paths => paths.at(-1)));
+>   const protectedPrefixes = new Set(protectedPaths.flat());
+>   for (const [before, after] of [[from, localBase], [localBase, target]]) {
+>     if (before === after) continue;
+>     const changed = git(["diff-tree", "-r", "--name-only", "--no-renames", "--no-relative", "-z", before, after, "--"]);
+>     for (const path of changed.split("\0").filter(Boolean)) {
+>       const parents = pathAndParents(path);
+>       if (protectedPrefixes.has(parents.at(-1)) || parents.some(parent => protectedExact.has(parent))) {
+>         fail("a checkout or fast-forward would affect a path with local work");
+>       }
+>     }
+>   }
+> }
+> function update(target) {
+>   const checkout = git(["symbolic-ref", "--quiet", "HEAD"]).trim();
+>   if (checkout !== baseRef && checkout !== branchRef) fail("the active checkout is unrelated to the delivery");
+>   const baseUses = worktrees().filter(row => row === "branch " + baseRef).length;
+>   if (baseUses !== Number(checkout === baseRef)) fail("the default branch is in use by another worktree");
+>   if (operationInProgress()) fail("a Git operation is already in progress");
+>   const from = directCommit(checkout);
+>   const localBase = checkout === baseRef ? from : directCommit(baseRef, true);
+>   const switchTip = localBase ?? target;
+>   let finalTip = target;
+>   if (localBase && !ancestor(localBase, target)) {
+>     if (!ancestor(target, localBase)) fail("the local default branch cannot fast-forward to the fetched tip");
+>     finalTip = localBase;
+>   }
+>   checkWork(from, switchTip, finalTip);
+>   if (checkout !== baseRef) {
+>     const args = ["switch", "--no-guess", "--no-overwrite-ignore", "--no-recurse-submodules"];
+>     if (localBase) git([...args, "--", base]);
+>     else git([...args, "--no-track", "--create", base, "--", target]);
+>   }
+>   if (git(["symbolic-ref", "--quiet", "HEAD"]) !== baseRef + "\n" || directCommit(baseRef) !== switchTip) {
+>     fail("the default checkout changed during the update");
+>   }
+>   if (finalTip !== switchTip) {
+>     git(["-c", "submodule.recurse=false", "-c", "branch." + base + ".mergeOptions=",
+>       "merge", "--ff-only", "--no-overwrite-ignore", "--no-autostash", "--no-edit", finalTip]);
+>   }
+>   if (git(["symbolic-ref", "--quiet", "HEAD"]) !== baseRef + "\n" || directCommit(baseRef) !== finalTip) {
+>     fail("the local default branch did not include the fetched tip");
+>   }
+> }
+> function cleanup(transport) {
+>   if (directCommit(branchRef, true) !== head) return;
+>   const localBase = directCommit(baseRef);
+>   if (!ancestor(head, localBase)) return;
+>   const reflog = git(["reflog", "show", "--format=%H", branchRef]).trim().split("\n").filter(Boolean);
+>   if (reflog.some(commit => !oid.test(commit)) ||
+>       git(["rev-list", "--max-count=1", head, ...new Set(reflog), "--not", localBase]) !== "") return;
+>   const remoteHead = gitResult([...transport, "ls-remote", "--exit-code", "--refs", "--", remote, branchRef]);
+>   if (!(remoteHead.status === 0 && remoteHead.stdout === head + "\t" + branchRef + "\n") &&
+>       !(remoteHead.status === 2 && remoteHead.stdout === "" && remoteHead.stderr === "")) return;
+>   const repo = github(`query($owner:String!, $name:String!, $branch:String!) {
+>     repository(owner:$owner, name:$name) {
+>       url pullRequests(states:OPEN, baseRefName:$branch, first:1) { totalCount }
+>     }
+>   }`, "-f", "branch=" + branch);
+>   if (repo.pullRequests?.totalCount !== 0) return;
+>   if (worktrees().some(row => row === "branch " + branchRef || row === "detached" || row.startsWith("prunable"))) return;
+>   git(["update-ref", "--stdin"], [
+>     "start",
+>     "option no-deref",
+>     "verify " + baseRef + " " + localBase,
+>     "option no-deref",
+>     "delete " + branchRef + " " + head,
+>     "commit",
+>     "",
+>   ].join("\n"));
+>   // Only remove configuration for a branch that is still absent.
+>   if (!directCommit(branchRef, true)) {
+>     const removed = gitResult(["config", "--local", "--remove-section", "branch." + branch]);
+>     if (removed.status !== 0 && !removed.stderr.includes("no such section")) fail("branch configuration cleanup failed");
+>   }
+> }
+> if (!/^[1-9][0-9]*$/.test(number) || Number(number) > 2147483647 ||
+>     !/^[a-z0-9.-]+\x2f[\w.-]+\x2f[\w.-]+$/i.test(repository) ||
+>     url !== repoUrl + "/pull/" + number || !base || !branch || base === branch || !oid.test(head)) {
+>   console.error("PR local update: invalid delivery pins");
+>   process.exit(1);
+> }
+> let updated = false;
+> try {
+>   for (const ref of [baseRef, branchRef]) git(["check-ref-format", ref]);
+>   gitOptions.cwd = git(["rev-parse", "--show-toplevel"]).slice(0, -1);
+>   const merge = mergedCommit();
+>   const transport = transportForDefault();
+>   const advertised = git([...transport, "ls-remote", "--exit-code", "--refs", "--", remote, baseRef]);
+>   const fetched = advertised.split("\t")[0];
+>   if (!oid.test(fetched) || fetched.length !== head.length || advertised !== fetched + "\t" + baseRef + "\n") {
+>     fail("Git did not advertise one exact tip for the pinned default branch");
+>   }
+>   git([...transport, "fetch", "--no-tags", "--no-recurse-submodules", "--no-prune", "--no-prune-tags",
+>     "--no-auto-maintenance", "--no-write-commit-graph", "--no-write-fetch-head", "--refmap=", "--",
+>     remote, fetched]);
+>   if (git(["rev-parse", "--verify", fetched + "^{commit}"]) !== fetched + "\n") fail("the fetched tip is not an exact commit");
+>   if (!ancestor(merge, fetched)) fail("the fetched default branch does not contain the verified merge");
+>   try {
+>     update(fetched);
+>     updated = true;
+>   } finally {
+>     try {
+>       cleanup(transport);
+>     } catch (error) {
+>       console.error("PR branch cleanup: " + error.message);
+>     }
+>   }
+> } catch (error) {
+>   console.error("PR local update: " + error.message);
+> }
+> process.exit(updated ? 0 : 1);
+> ' -- '<pull-request>' '<pull-request-url>' '<pull-request-repository>' '<pull-request-base>' '<delivery-branch>' '<published-head>'
+
+Results:
+- `localDefaultUpdated`: The command exited with status zero: the checked-out local default branch includes the verified fetched tip.
+- `localDefaultNotUpdated`: The command exited with a nonzero status: the checked-out local default branch does not include the verified fetched tip.
+
+### pr-41
+
+When Boss answers Coder's question [[pr-1](#pr-1)], `pr` shall resume the same governed publication call with that answer.
+
+### pr-30
+
+`pr` shall select each publication outcome [[pr-1](#pr-1)] only on affirmative support in Coder's result, and none on a fixed presentation format of Coder's reply.
+
+### pr-49
+
+`pr` shall accept opened [[pr-1](#pr-1)] only when Coder's result establishes independent review and current passing verification on the exact head, the pre-publication merge policy, and GitHub confirmation of the intended repository, base, branch and head, including an exact merge of the reused PR.
+
+### pr-50
+
+When accepting opened [[pr-1](#pr-1)], `pr` shall accept the confirmed `pullRequest` number from the Judge as a JSON integer from 1 through 2,147,483,647 or a string of ASCII decimal digits representing an integer in that range.
+
+### pr-51
+
+`pr` shall preserve the original Judge candidate in the ledger and store the accepted number [[pr-50](#pr-50)] as an unpadded decimal string for subsequent steps and each terminal whose output includes it.
+
+### pr-25
+
+`pr` shall retain the exact confirmed URL, GitHub repository, base branch, delivery branch, and resolved merge policy from opening [[pr-1](#pr-1)].
+
+### pr-52
+
+`pr` shall take the published head from the observed HEAD in the matching unchanged repository receipt of opening [[pr-1](#pr-1)].
+
+### pr-21
+
+`pr` shall retain Coder's complete opening report [[pr-1](#pr-1)] as `<opening-report>` and the original evaluated revision from that receipt [[pr-52](#pr-52)] as `<original-evaluated-revision>` for every diagnosis [[pr-40](#pr-40)] and repair [[pr-3](#pr-3)].
+
+### pr-26
+
+When a new PR run starts, `pr` shall retain a fresh UUID as `<request-key>`.
+
+### pr-53
+
+`pr` shall use the shipped `pr-requests.cjs` beside the FSM as `<request-helper>`, which keeps the run's delivery records and GitHub request history outside the delivery checkout.
+
+### pr-54
+
+When `pr` enters the native request [[pr-42](#pr-42)], fix publication [[pr-4](#pr-4)] or merge confirmation [[pr-6](#pr-6)], `pr` shall record the result of the preceding step before invoking the script, using the shipped helper's `recordDelivery({number,url,repository,base,branch,head,key,policy,observeOnly})` [[pr-53](#pr-53)] with the accepted opening pins and policy [[pr-25](#pr-25)] [[pr-51](#pr-51)], the current published head [[pr-52](#pr-52)] [[pr-97](#pr-97)] and the run UUID [[pr-26](#pr-26)].
+
+### pr-55
+
+`pr` shall record observation-only authority [[pr-54](#pr-54)] on a request [[pr-42](#pr-42)] or reconciliation [[pr-43](#pr-43)] failure and on the final recheck authorized by the failure report [[pr-107](#pr-107)].
+
+### pr-56
+
+`pr` shall apply a recorded observation-only restriction [[pr-55](#pr-55)] to every head of the run.
+
+### pr-57
+
+`pr` shall give a historical entry with accepted pins and no UUID a fresh run UUID [[pr-26](#pr-26)] [[pr-54](#pr-54)].
+
+### pr-58
+
+When the run is restored, `pr` shall preserve any already-bound invocation [[pr-42](#pr-42)] [[pr-4](#pr-4)] [[pr-6](#pr-6)].
+
+### pr-59
+
+`pr` shall locate an immutable record of the delivery and its policy [[pr-54](#pr-54)] by the URL, head and run UUID, with the locator independent of the method and observation mode.
+
+### pr-60
+
+When a step is re-entered, `pr` shall accept recording the same pins and policy again [[pr-54](#pr-54)].
+
+### pr-61
+
+When a record write [[pr-54](#pr-54)] conflicts or fails, `pr` shall bind an empty record key so the script fails before any Git or GitHub change.
+
+### pr-62
+
+While no publication has been accepted [[pr-1](#pr-1)], `pr` shall keep the command templates [[pr-42](#pr-42)] [[pr-4](#pr-4)] [[pr-6](#pr-6)] available for inspection.
+
+### pr-63
+
+`pr` shall record the preceding result [[pr-54](#pr-54)] only on actual script entry.
+
+### pr-23
+
+`pr` shall perform the merge requests [[pr-42](#pr-42)], check waits [[pr-2](#pr-2)] [[pr-5](#pr-5)], reconciliation before diagnosis [[pr-43](#pr-43)], fix publication [[pr-4](#pr-4)], merge confirmation [[pr-6](#pr-6)] and local update [[pr-7](#pr-7)] as mechanical steps, each of which:
+
+- runs one fixed command;
+- has two outcomes decided by its exit status alone;
+- reads no conversation;
+- produces no prose.
+
+### pr-64
+
+`pr` shall query the pinned repository and pull request directly in each wait [[pr-2](#pr-2)] [[pr-5](#pr-5)] and each fix publication [[pr-4](#pr-4)].
+
+### pr-65
+
+When fix publication [[pr-4](#pr-4)] makes a fresh push, `pr` shall also check the attached branch and reviewed HEAD, because the checkout can change while CODE is suspended [[pr-3](#pr-3)].
+
+### pr-66
+
+`pr` shall merge [[pr-6](#pr-6)] using the pinned GitHub pull request and the checked OID.
+
+### pr-67
+
+`pr` shall bind each identity a command uses [[pr-42](#pr-42)] [[pr-2](#pr-2)] [[pr-43](#pr-43)] [[pr-4](#pr-4)] [[pr-5](#pr-5)] [[pr-6](#pr-6)] [[pr-7](#pr-7)] as an inert single-quoted shell literal.
+
+### pr-68
+
+`pr` shall request merge [[pr-42](#pr-42)] immediately after accepting the published head from opening [[pr-1](#pr-1)] or ordinary fix publication [[pr-4](#pr-4)], and before its first check wait [[pr-2](#pr-2)] [[pr-5](#pr-5)].
+
+### pr-69
+
+When the merge request [[pr-42](#pr-42)] is entered or restored, `pr` shall read the pinned pull request, current default base, delivery branch and reviewed OID.
+
+### pr-70
+
+When the merge request [[pr-42](#pr-42)] observes an exact merge, `pr` shall let it succeed immediately.
+
+### pr-71
+
+While the pull request is open at that head, `pr` shall resolve the permitted method for the merge request [[pr-42](#pr-42)] and reconcile any earlier attempt with GitHub's history.
+
+### pr-72
+
+When the merge request [[pr-42](#pr-42)] meets a refusal, unexplained loss, policy conflict or uncertain result, `pr` shall go straight to confirmation only [[pr-6](#pr-6)].
+
+### pr-73
+
+While the delivery is the exact open delivery with a compatible policy, `pr` shall keep or adopt a compatible standing request [[pr-42](#pr-42)] without submitting again.
+
+### pr-74
+
+`pr` shall make a fresh submission or direct fallback [[pr-42](#pr-42)] only on that same exact open delivery with a permitted method and no standing request or unresolved attempt, choosing its route as follows:
+
+- On a required queue, enqueue the reviewed OID when eligible or request automatic admission once the requirements pass.
+- Outside a queue, enable auto-merge with the resolved method when offered and the PR cannot yet merge immediately.
+- Outside a queue, if auto-merge is unavailable or the PR can already merge immediately, wait for the full check rollup before direct merge.
+
+### pr-75
+
+`pr` shall record a new native submission [[pr-74](#pr-74)] durably before sending it with the full expected OID, then reconcile it on GitHub.
+
+### pr-76
+
+When a transient re-wait occurs [[pr-92](#pr-92)], `pr` shall never repeat the native submission step [[pr-75](#pr-75)].
+
+### pr-77
+
+`pr` shall start the first check wait on a published OID [[pr-2](#pr-2)] [[pr-5](#pr-5)] only on a zero exit of its merge request [[pr-42](#pr-42)], whether the OID came from opening [[pr-1](#pr-1)] or a repair [[pr-4](#pr-4)].
+
+### pr-78
+
+When the merge request exits nonzero [[pr-42](#pr-42)], `pr` shall skip the wait and go to merge confirmation [[pr-6](#pr-6)] in confirm-only mode.
+
+### pr-79
+
+When a check wait [[pr-2](#pr-2)] [[pr-5](#pr-5)] observes an exact merged delivery, `pr` shall pass it immediately, including after deletion of its remote branch.
+
+### pr-24
+
+While the pull request is open, `pr` shall confirm at each poll of a check wait [[pr-2](#pr-2)] [[pr-5](#pr-5)] its identity, base and head repositories, branches, and exact commit before evaluating its checks.
+
+### pr-80
+
+When a check wait [[pr-2](#pr-2)] [[pr-5](#pr-5)] observes six consecutive successful but unconfirmed rollups ten seconds apart, `pr` shall send the wait to reconciliation [[pr-43](#pr-43)].
+
+### pr-81
+
+`pr` shall count an empty rollup in a check wait [[pr-2](#pr-2)] [[pr-5](#pr-5)] as passed only after six observations ten seconds apart and confirmation that no required check is outstanding.
+
+### pr-82
+
+When reconciling before diagnosis [[pr-43](#pr-43)], `pr` shall record the intended withdrawal, then read the pinned PR and its request history immediately before sending the cancellation.
+
+### pr-83
+
+`pr` shall leave an observed replacement alone during reconciliation [[pr-43](#pr-43)].
+
+### pr-84
+
+When withdrawing in reconciliation [[pr-43](#pr-43)], `pr` shall dequeue the same request if it has entered the queue, and otherwise disable its continuing auto-merge request.
+
+### pr-85
+
+`pr` shall read GitHub again after every withdrawal attempt [[pr-43](#pr-43)].
+
+### pr-86
+
+`pr` shall enter diagnosis [[pr-40](#pr-40)] only when the published head is still open and the run can account for the end of its own request [[pr-43](#pr-43)].
+
+### pr-87
+
+`pr` shall treat a failure on the temporary merge-group commit as unable to qualify for diagnosis [[pr-40](#pr-40)], even when the published head is still open and this run's withdrawal is confirmed [[pr-43](#pr-43)].
+
+### pr-88
+
+When the wait [[pr-2](#pr-2)] [[pr-5](#pr-5)] or withdrawal [[pr-43](#pr-43)] observed a foreign head, `pr` shall go to confirmation [[pr-6](#pr-6)] even if the branch moves back to the reviewed head during cancellation or restore.
+
+### pr-89
+
+When reconciliation [[pr-43](#pr-43)] observes a merge or an unexplained loss, `pr` shall go to confirmation [[pr-6](#pr-6)].
+
+### pr-90
+
+When reconciliation exits nonzero [[pr-43](#pr-43)], `pr` shall enter merge confirmation [[pr-6](#pr-6)] in confirm-only mode.
+
+### pr-91
+
+When Coder's diagnosis is actionable [[pr-40](#pr-40)], `pr` shall retain the complete diagnosis with its proposed remedy as `<diagnosis>` for the repair [[pr-3](#pr-3)].
+
+### pr-92
+
+While the published OID has not yet repeated its wait, when Coder reports pending checks or a cleared transient cause [[pr-40](#pr-40)], `pr` shall record the published OID before repeating the wait [[pr-2](#pr-2)] once.
+
+### pr-22
+
+`pr` shall publish the fix [[pr-4](#pr-4)] and wait for the checks again [[pr-5](#pr-5)] only after `code` succeeds [[pr-3](#pr-3)] [[pr-39](#pr-39)].
+
+### pr-39
+
+`pr` shall take the terminal result of the `code` call [[pr-3](#pr-3)] as proving that `code` succeeded only when that result is a success under `code`'s authored result contract, whichever playbook the call is bound to, and shall require that result to carry the exact reviewed revision, the evaluated repair revision including any REVIEW fixes, that fix publication [[pr-4](#pr-4)] uses as `<reviewed-fix-head>`.
+
+### pr-93
+
+`pr` shall use in fix publication [[pr-4](#pr-4)] the exact reviewed revision from `code` [[pr-39](#pr-39)] and require it to descend strictly from the current published revision.
+
+### pr-94
+
+`pr` shall first accept in fix publication [[pr-4](#pr-4)] GitHub confirmation that the candidate already merged into the pinned base, even after branch deletion.
+
+### pr-95
+
+While in confirm-only mode, `pr` shall exit fix publication [[pr-4](#pr-4)] nonzero on any result other than that confirmation [[pr-94](#pr-94)].
+
+### pr-96
+
+While publishing ordinarily, `pr` shall check the pinned open pull request and exact remote head ref [[pr-4](#pr-4)] before deciding whether to push, await GitHub, or accept an already published fix.
+
+### pr-27
+
+`pr` shall push in fix publication [[pr-4](#pr-4)] only with the pinned branch checked out at the reviewed revision, sending only that revision to the exact branch ref on the confirmed repository.
+
+### pr-31
+
+`pr` shall check an uncertain push result [[pr-4](#pr-4)] against the remote and poll up to twelve times, five seconds apart, for GitHub to confirm the reviewed revision on the pinned pull request and remote ref.
+
+### pr-97
+
+When ordinary fix publication confirms the reviewed repair [[pr-4](#pr-4)], `pr` shall make the confirmed repair revision the published head before the next check wait [[pr-5](#pr-5)] starts.
+
+### pr-98
+
+`pr` shall record the prior head, its diagnosis and remedy [[pr-91](#pr-91)], and the confirmed revision [[pr-97](#pr-97)] as the prior repairs `<repair-history>` for the next diagnosis [[pr-40](#pr-40)] and repair [[pr-3](#pr-3)].
+
+### pr-28
+
+When the merge step [[pr-6](#pr-6)] is entered, `pr` shall observe the pinned pull request on GitHub.
+
+### pr-99
+
+When the merge step [[pr-6](#pr-6)] confirms that this delivery is already merged, `pr` shall complete the merge step immediately.
+
+### pr-100
+
+While the pull request is eligible, open and in submit mode, `pr` shall first observe any compatible pending request [[pr-6](#pr-6)] through completion.
+
+### pr-101
+
+`pr` shall submit the checked head to the required queue, or merge it directly by a method allowed on the current default branch [[pr-6](#pr-6)], only when there is no pending request and a fresh submission is permitted.
+
+### pr-20
+
+`pr` shall merge [[pr-6](#pr-6)] by the method a fixed policy requires, and under an open policy by the queue method or, for a direct merge, the first permitted method in merge, squash, rebase order.
+
+### pr-29
+
+`pr` shall poll a compatible accepted delivery [[pr-6](#pr-6)] until GitHub confirms the merge or reports an obstacle.
+
+### pr-102
+
+When the merge step [[pr-6](#pr-6)] follows a lost acknowledgement or an interruption, `pr` shall observe before any submission.
+
+### pr-15
+
+While merge confirmation is outside the failure report's recheck [[pr-107](#pr-107)], when the merge step [[pr-6](#pr-6)] meets a changed pin, incompatible method, lost acceptance or unconfirmed submission, `pr` shall go to the failure report [[pr-44](#pr-44)].
+
+### pr-103
+
+While in confirm-only mode, `pr` shall observe once in the merge step [[pr-6](#pr-6)] and exit successfully only for an exact merged delivery.
+
+### pr-104
+
+`pr` shall relay the literal `none` as the failure report's reviewed repair candidate [[pr-44](#pr-44)] until CODE supplies one [[pr-39](#pr-39)].
+
+### pr-105
+
+`pr` shall relay as the failed step `<failure-origin>` [[pr-44](#pr-44)] whichever of ordinary fix publication [[pr-4](#pr-4)] or merge confirmation [[pr-6](#pr-6)] failed.
+
+### pr-106
+
+`pr` shall preserve Coder's complete final text in `coderOutput` for each of the three failure-report outcomes [[pr-44](#pr-44)].
+
+### pr-107
+
+When the failure report reports a reviewed merge [[pr-44](#pr-44)], `pr` shall permit one observation-only recheck.
+
+### pr-108
+
+While that recheck [[pr-107](#pr-107)] follows failed fix publication, `pr` shall first re-enter fix publication [[pr-4](#pr-4)] in confirm-only mode and promote the candidate only on success.
+
+### pr-109
+
+While in that recheck [[pr-107](#pr-107)], `pr` shall then confirm the resulting published head [[pr-6](#pr-6)] in confirm-only mode.
+
+### pr-110
+
+`pr` shall let neither confirm-only step of that recheck [[pr-108](#pr-108)] [[pr-109](#pr-109)] send a failure back to Coder [[pr-44](#pr-44)] for a second report.
+
+### pr-111
+
+`pr` shall fetch in the local update [[pr-7](#pr-7)] the exact commit advertised for the pinned default branch without writing a ref or `FETCH_HEAD`, then verify it contains the merge GitHub confirmed [[pr-6](#pr-6)].
+
+## Verification
+
+### pr-32
+
+While Coder has reported the pull request opened with affirmative support without asking Boss a question, and the first merge request, the first check wait and the merge have each exited with status zero, when the local update exits with status zero, a `pr` run shall show that it:
+
+- prompted Coder once with the caller's complete input [[pr-1](#pr-1)] [[pr-8](#pr-8)] and called `code` never [[pr-3](#pr-3)];
+- recorded the accepted pins, policy, published head and run UUID before requesting merge [[pr-54](#pr-54)] [[pr-26](#pr-26)] [[pr-53](#pr-53)] [[pr-25](#pr-25)] [[pr-52](#pr-52)];
+- requested merge immediately after accepting the published head from opening and before its check wait [[pr-42](#pr-42)] [[pr-68](#pr-68)] [[pr-77](#pr-77)], then waited for the checks [[pr-2](#pr-2)], merged [[pr-6](#pr-6)] and updated the local default branch [[pr-7](#pr-7)] in that order, each as one fixed command decided by its exit status alone [[pr-23](#pr-23)] with its identities bound as single-quoted literals [[pr-67](#pr-67)];
+- queried the pinned repository and pull request directly in the wait [[pr-64](#pr-64)] and merged the pinned pull request at the checked OID [[pr-66](#pr-66)] by the permitted method [[pr-20](#pr-20)] [[pr-101](#pr-101)];
+- changed no file and made no commit of its own, leaving HEAD's commit, the working tree and the index as they were through publication [[pr-18](#pr-18)] [[pr-19](#pr-19)] [[pr-47](#pr-47)];
+- left closing a linked issue to GitHub [[pr-48](#pr-48)];
+- completed with the pull request number, URL, merged status and an updated local default branch [[pr-9](#pr-9)] [[pr-51](#pr-51)].
+
+### pr-33
+
+When Coder finishes the publication call [[pr-1](#pr-1)], a `pr` run shall treat its result as follows:
+
+| Case | Observable result |
+| --- | --- |
+| Coder's result affirmatively supports independent review, current passing verification, the pre-publication policy and GitHub confirmation of the intended repository, base, branch and head on the open pull request | Opened is accepted and the merge request follows [[pr-49](#pr-49)] [[pr-42](#pr-42)] |
+| Coder's result supports the same review, verification and policy evidence, and GitHub confirms the reused PR merged that head into the intended base | Opened is accepted [[pr-49](#pr-49)] |
+| Coder's result confirms the reused PR merged without supporting that review, verification or policy evidence | Opened is not accepted [[pr-49](#pr-49)] |
+| Coder reports not published | `pr` fails, reporting Coder's complete result with its reason to its caller, with no check wait [[pr-10](#pr-10)] |
+| Coder asks Boss one question before publication | The run waits for Boss and resumes the same governed publication call with the answer [[pr-41](#pr-41)] |
+| Coder's reply matches an outcome only by its presentation format | No outcome is selected from it [[pr-30](#pr-30)] |
+| The Judge reports the number as `42` or `"0042"` | The ledger keeps the original candidate, and later steps and the terminal use `42` [[pr-50](#pr-50)] [[pr-51](#pr-51)] |
+| The Judge reports the number as `0` or `2147483648` | It is not accepted as the pull request number [[pr-50](#pr-50)] |
+| Opened is accepted | Every later diagnosis and repair receives Coder's complete opening report and the receipt's original evaluated revision, and the published head is the receipt's observed HEAD [[pr-21](#pr-21)] [[pr-52](#pr-52)] [[pr-25](#pr-25)] |
+
+### pr-34
+
+While a published head has been accepted from opening or ordinary fix publication, when its merge request [[pr-42](#pr-42)] runs, a `pr` run shall show:
+
+| Case | Observable result |
+| --- | --- |
+| The merge request is entered or restored | It reads the pinned pull request, current default base, delivery branch and reviewed OID [[pr-69](#pr-69)] |
+| GitHub already shows the exact merge | The merge request succeeds immediately [[pr-70](#pr-70)] |
+| The PR is open at that head with a compatible standing request | The request is kept or adopted without submitting again [[pr-71](#pr-71)] [[pr-73](#pr-73)] |
+| The PR is open at that head with a permitted method and no standing request or unresolved attempt, on a required queue or with auto-merge offered while the PR cannot yet merge immediately | The native submission is recorded durably before it is sent with the full expected OID, then reconciled on GitHub [[pr-74](#pr-74)] [[pr-75](#pr-75)] |
+| The PR is open at that head with a permitted method and no standing request or unresolved attempt, outside a queue with auto-merge unavailable or the PR already able to merge immediately | No direct merge is made before the full check rollup is awaited [[pr-74](#pr-74)] |
+| The merge request meets a refusal, unexplained loss, policy conflict or uncertain result | No check wait starts, merge confirmation runs in confirm-only mode, and observation-only authority holds for every later head [[pr-72](#pr-72)] [[pr-78](#pr-78)] [[pr-55](#pr-55)] [[pr-56](#pr-56)] [[pr-103](#pr-103)] |
+
+### pr-117
+
+While the merge request for a published head has exited with status zero, when a check wait [[pr-2](#pr-2)] [[pr-5](#pr-5)] observes that head, a `pr` run shall show:
+
+| Case | Observable result |
+| --- | --- |
+| GitHub shows the exact delivery merged, even after its remote branch is deleted | The wait passes immediately [[pr-79](#pr-79)] |
+| A poll of the open PR finds a changed identity, repository, branch or commit, or a failed rollup | The wait exits nonzero and reconciliation follows [[pr-24](#pr-24)] [[pr-43](#pr-43)] |
+| Six consecutive successful but unconfirmed rollups ten seconds apart | The wait goes to reconciliation [[pr-80](#pr-80)] |
+| An empty rollup for six observations ten seconds apart with no outstanding required check | The wait passes and the merge follows [[pr-81](#pr-81)] [[pr-6](#pr-6)] |
+| An empty rollup for six observations ten seconds apart with an outstanding required check | The wait exits nonzero [[pr-81](#pr-81)] |
+
+### pr-35
+
+While the first check wait has failed, reconciliation has permitted diagnosis, Coder has reported an actionable diagnosis and `code` has succeeded, when ordinary fix publication exits with status zero, a `pr` run shall show that it:
+
+- reconciled its own request before diagnosis [[pr-43](#pr-43)] [[pr-82](#pr-82)] [[pr-84](#pr-84)] [[pr-85](#pr-85)] [[pr-86](#pr-86)];
+- prompted Coder for the diagnosis [[pr-40](#pr-40)] with the complete opening report and original evaluated revision [[pr-21](#pr-21)];
+- called `code` once with the retained diagnosis [[pr-3](#pr-3)] [[pr-91](#pr-91)];
+- published the reviewed revision only after `code` succeeded and only as a strict descendant of the prior published head [[pr-22](#pr-22)] [[pr-39](#pr-39)] [[pr-4](#pr-4)] [[pr-93](#pr-93)];
+- accepted the publication either on GitHub's confirmation that the candidate merged into the pinned base [[pr-94](#pr-94)] or, for the pinned open pull request, after checking it and the exact remote head ref [[pr-96](#pr-96)], pushing only with the delivery branch checked out at that revision [[pr-27](#pr-27)] [[pr-65](#pr-65)] and confirming a push on the pinned pull request and remote ref within twelve queries five seconds apart [[pr-31](#pr-31)];
+- made the confirmed revision the published head and recorded it before requesting merge on it [[pr-97](#pr-97)] [[pr-54](#pr-54)] [[pr-42](#pr-42)];
+- waits for the checks again on that head only after its merge request exits with status zero [[pr-5](#pr-5)] [[pr-77](#pr-77)].
+
+### pr-119
+
+While one repair has been published and its check wait has failed, when reconciliation permits diagnosis of the repaired head, a `pr` run shall prompt Coder for the second diagnosis [[pr-40](#pr-40)] with:
+
+- the confirmed repair revision as the published head [[pr-97](#pr-97)];
+- as prior repairs, the prior head, its diagnosis and remedy, and the confirmed revision [[pr-98](#pr-98)];
+- Coder's complete opening report and the original evaluated revision from opening [[pr-21](#pr-21)].
+
+### pr-36
+
+When a failed check wait does not lead to fix publication, a `pr` run shall resolve each case as follows:
+
+| Case | Observable result |
+| --- | --- |
+| Reconciliation observes a merge or an unexplained loss | Merge confirmation runs in confirm-only mode [[pr-89](#pr-89)] [[pr-90](#pr-90)] |
+| The wait or withdrawal observed a foreign head that later moves back to the reviewed head | The run still goes to confirmation [[pr-88](#pr-88)] |
+| The failure is on the temporary merge-group commit | Coder is not prompted for a diagnosis [[pr-87](#pr-87)] |
+| Reconciliation observes a replacement | The replacement is left alone [[pr-83](#pr-83)] |
+| Coder reports pending same-head checks or a cleared transient cause while the published OID has not yet repeated its wait | The OID is recorded and the wait repeats once without a new submission [[pr-92](#pr-92)] [[pr-2](#pr-2)] [[pr-76](#pr-76)] |
+| Coder reports pending checks or a cleared transient cause again after that OID repeated its wait, including after restore | The run ends with Coder's complete report and leaves the pull request open [[pr-14](#pr-14)] |
+| Coder reports a blocker | The run ends with Coder's complete report and leaves the pull request open [[pr-14](#pr-14)] |
+| `code` ends with an authored abort or failure, or a terminal result that does not prove its success | `pr` fails relaying that canonical result with the pull request open and no fix published [[pr-11](#pr-11)] [[pr-22](#pr-22)] |
+| The nested `code` call fails outside its authored result contract | `pr` parks as failed retaining the control-plane error, with no authored outcome [[pr-12](#pr-12)] |
+
+### pr-37
+
+While `code` has succeeded, when ordinary fix publication [[pr-4](#pr-4)] runs, a `pr` run shall resolve each case as follows:
+
+| Case | Observable result |
+| --- | --- |
+| The candidate descends strictly from the published head, and GitHub confirms it already merged into the pinned base, even after branch deletion | Publication is confirmed without a push [[pr-94](#pr-94)] |
+| The candidate descends strictly from the published head, and the pinned open PR and remote head ref already show it | Publication is confirmed without another push [[pr-96](#pr-96)] |
+| The candidate does not descend strictly from the published head | Nothing is pushed and the failure report follows [[pr-93](#pr-93)] [[pr-44](#pr-44)] |
+| The pinned open PR and remote head ref still show the prior head, and the suspended `code` call left another branch or HEAD checked out | Nothing is pushed, and Coder is prompted with the failed step, the prior published head and the reviewed repair candidate [[pr-27](#pr-27)] [[pr-65](#pr-65)] [[pr-105](#pr-105)] [[pr-44](#pr-44)] |
+| The push is rejected or GitHub does not confirm the candidate, and Coder reports the PR still open | No check wait starts and `pr` ends as fix not published [[pr-13](#pr-13)] |
+
+### pr-38
+
+While no failure report has authorized a recheck, when the merge step [[pr-6](#pr-6)] runs, a `pr` run shall resolve each case as follows:
+
+| Case | Observable result |
+| --- | --- |
+| The pull request is eligible, open and in submit mode with a compatible accepted request pending | It is observed through completion without resubmission [[pr-100](#pr-100)] [[pr-29](#pr-29)] |
+| A submission acknowledgement was lost or the step was interrupted | The run observes before any submission [[pr-102](#pr-102)] |
+| GitHub confirms this delivery already merged on entry | The merge step completes immediately and the local update follows [[pr-28](#pr-28)] [[pr-99](#pr-99)] [[pr-7](#pr-7)] |
+| A changed pin, incompatible method, lost acceptance or unconfirmed submission, with no repair candidate supplied by CODE | Coder is prompted with the failed step and `none` as the reviewed repair candidate [[pr-15](#pr-15)] [[pr-105](#pr-105)] [[pr-104](#pr-104)] [[pr-44](#pr-44)] |
+| The same obstacle after CODE supplied a repair candidate | Coder is prompted with the failed step and that reviewed repair candidate [[pr-15](#pr-15)] [[pr-105](#pr-105)] [[pr-104](#pr-104)] [[pr-44](#pr-44)] |
+
+### pr-118
+
+When Coder finishes the failure report [[pr-44](#pr-44)], a `pr` run shall resolve each case as follows:
+
+| Case | Observable result |
+| --- | --- |
+| Coder identifies a different merged delivery | `pr` ends as merge unconfirmed without a local update [[pr-45](#pr-45)] |
+| Coder reports an open, closed unmerged or uncertain PR after merge confirmation failed | `pr` ends as merge unconfirmed [[pr-13](#pr-13)] |
+| Coder reports a reviewed merge after failed fix publication | Fix publication reruns in confirm-only mode and promotes the candidate only on success, then merge confirmation runs once in confirm-only mode, and only its success starts the local update [[pr-107](#pr-107)] [[pr-108](#pr-108)] [[pr-109](#pr-109)] [[pr-95](#pr-95)] [[pr-103](#pr-103)] [[pr-55](#pr-55)] |
+| Coder reports a reviewed merge and the final confirmation of that recheck fails | `pr` ends as merge unconfirmed and Coder is not prompted again [[pr-46](#pr-46)] [[pr-110](#pr-110)] |
+| Any failure-report outcome | Coder's complete final text is preserved [[pr-106](#pr-106)] |
+
+### pr-115
+
+When GitHub has confirmed the merge, a `pr` run shall resolve the local update [[pr-7](#pr-7)] as follows:
+
+| Case | Observable result |
+| --- | --- |
+| The update command exits with status zero | The checked-out local default branch includes the verified fetched tip, which contains the confirmed merge, and `pr` completes with the local default branch updated [[pr-111](#pr-111)] [[pr-9](#pr-9)] |
+| Local work would be affected by the checkout or fast-forward | The work is preserved and `pr` completes as merged with the local default branch not updated [[pr-112](#pr-112)] [[pr-9](#pr-9)] |
+| The local default branch is already ahead of the fetched tip | Its commits are retained [[pr-113](#pr-113)] |
+| The local delivery ref changed, is needed by a worktree or open pull request, or has commits unreachable from the local default branch | The ref is retained [[pr-114](#pr-114)] |
+| The remote delivery branch remains | Its cleanup is left to the repository [[pr-17](#pr-17)] |
+
+### pr-116
+
+While a merge request, fix publication or merge confirmation is due, when its delivery record is evaluated, a `pr` run shall resolve each case as follows:
+
+| Case | Observable result |
+| --- | --- |
+| Actual entry to the step | The preceding result is recorded through the shipped helper before the command runs [[pr-54](#pr-54)] [[pr-53](#pr-53)] [[pr-63](#pr-63)] |
+| Re-entry with the same pins and policy | The same record is accepted again [[pr-60](#pr-60)] |
+| A conflicting or failed record write | An empty record key is bound and the command fails before any Git or GitHub change [[pr-61](#pr-61)] |
+| A historical entry with accepted pins and no UUID | It receives a fresh run UUID [[pr-57](#pr-57)] |
+| Restore after an invocation was bound | That invocation is preserved [[pr-58](#pr-58)] |
+| A different method or observation mode for the same URL, head and run UUID | The same immutable record is located [[pr-59](#pr-59)] |
+| The reported pull request URL holds shell syntax | Each command receives it as one inert literal argument [[pr-67](#pr-67)] |
+
+### pr-120
+
+While no publication has been accepted, when the command template of the merge request [[pr-42](#pr-42)], fix publication [[pr-4](#pr-4)] or merge confirmation [[pr-6](#pr-6)] is inspected, a `pr` run shall show the template available and record nothing [[pr-62](#pr-62)] [[pr-63](#pr-63)].
