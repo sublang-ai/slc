@@ -491,6 +491,11 @@ describe('createReviewingAgent (DR-022)', () => {
 
   it.each([
     { status: 'error', text: 'review failed' } as AgentRunResult,
+    {
+      status: 'error',
+      text: 'review provider refused',
+      failureCategory: 'environment',
+    } as AgentRunResult,
     { status: 'incomplete', text: 'review incomplete' } as AgentRunResult,
     { status: 'success', text: 'looks good' } as AgentRunResult,
     {
@@ -531,6 +536,7 @@ describe('createReviewingAgent (DR-022)', () => {
       expect(result.text).toContain('review failed closed: Reviewer returned');
       expect(result.text).toContain('latest Coder output: latest coder report');
       expect(result.text).toContain(reviewResult.text);
+      expect(result.failureCategory).toBe(reviewResult.failureCategory);
     },
   );
 

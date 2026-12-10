@@ -43,7 +43,7 @@ import {
   serializeControllerContractEvidence,
   writeControllerContractReceipt,
 } from './controller-contract-evidence.js';
-import { verifyPhaseCheck } from './phase-check.js';
+import { auditPhaseCheck, verifyPhaseCheck } from './phase-check.js';
 import { managedCompilation } from './managed-compilation.js';
 import {
   checkExceptionCategory,
@@ -849,24 +849,24 @@ async function runCompletion(
             : `completion checks could not finish: ${message}`,
         ];
       }
-      try {
-        const changes = await unchanged?.();
-        if (changes?.length) {
-          findings = changes;
-          category = 'artifact';
-        }
-      } catch (error) {
-        findings = [messageOf(error)];
-        category = checkExceptionCategory(findings[0], deps.signal);
-      }
-      if (findings.length > 0)
+      const refusal = await auditPhaseCheck(
+        unchanged,
+        findings.length
+          ? {
+              reasons: [...findings],
+              category: category ?? checkFailureCategory(findings),
+            }
+          : undefined,
+        deps.signal,
+      );
+      if (refusal)
         return failure(
           formatFailureReport({
             phase: 'complete',
             target: entryPath,
-            reasons: [...findings],
+            reasons: refusal.reasons,
           }),
-          category ?? checkFailureCategory(findings),
+          refusal.category,
         );
       if (prepared === undefined)
         throw new Error('completion preparation missing');

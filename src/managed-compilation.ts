@@ -16,6 +16,7 @@ import {
 } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import {
+  ArtifactEnvironmentError,
   inspectArtifactEnvironment,
   inspectArtifactFiles,
   prepareArtifactEnvironment,
@@ -35,9 +36,8 @@ import {
 } from './controller-contract-evidence.js';
 import { assertSafeTarget } from './execution.js';
 import { verifyPhaseCheck } from './phase-check.js';
-import { messageOf } from './errors.js';
+import { CompilerEnvironmentError, errorCode, messageOf } from './errors.js';
 import { compilerIdentity } from './compiler-identity.js';
-import { checkFailureCategory } from './check-report.js';
 import type { PhaseExecutor } from './execution.js';
 import type { SlcDeps, SlcResult } from './runner.js';
 
@@ -133,8 +133,19 @@ export async function managedCompilation(
     'attempts',
     new Date().toISOString().replace(/[:.]/g, '-') + '-' + randomUUID(),
   );
+  const audit = { path: join(attempt, 'events.jsonl') };
   let prepared = false;
   let result: SlcResult = { ok: false, outputs: [], diagnostics: [] };
+  const recordResult = async () =>
+    writeFile(
+      join(attempt, 'result.json'),
+      JSON.stringify(result, null, 2) + '\n',
+      {
+        mode: 0o600,
+      },
+    );
+  const recordFinish = () =>
+    compilationAudit.run(audit, () => auditEvent('invocation-finish', result));
   try {
     // Only a previously validated managed bundle can be restored as accepted.
     let savedFsm: string | undefined;
@@ -190,7 +201,7 @@ export async function managedCompilation(
         sha(await readFile(resolve(cwd, invocation.linkTarget))) !==
         sha(await readFile(defaultPlaybookLinkTarget()))
       )
-        throw new Error(
+        throw new CompilerEnvironmentError(
           'environment: custom link target does not establish the selected runtime identity; use the installed Playbook runtime contract',
         );
     }
@@ -201,8 +212,9 @@ export async function managedCompilation(
     });
     prepared = true;
     await mkdir(attempt, { recursive: true, mode: 0o700 });
-    return await compilationAudit.run(
-      { path: join(attempt, 'events.jsonl') },
+    result = await compilationAudit.run(
+      audit,
+      // Use the same event queue when recording the final result.
       async () => {
         const inputs: WorkflowBuildManifest['inputs'] = [];
         let serial = 0;
@@ -258,7 +270,7 @@ export async function managedCompilation(
               try {
                 installed.resolve(dependency);
               } catch {
-                throw new Error(
+                throw new CompilerEnvironmentError(
                   `environment: missing compiler-owned ${dependency}; reinstall SLC with production dependencies`,
                 );
               }
@@ -267,7 +279,7 @@ export async function managedCompilation(
               !(process.features as { typescript?: unknown }).typescript ||
               !process.allowedNodeEnvironmentFlags.has('--allow-net')
             )
-              throw new Error(
+              throw new CompilerEnvironmentError(
                 'environment: SLC compilation requires native TypeScript and network-permission support; use Node >=25.5.0',
               );
             await auditEvent('phase-start', request);
@@ -393,7 +405,7 @@ export async function managedCompilation(
           }
           return checked;
         };
-        result = await run(argv, {
+        return run(argv, {
           ...deps,
           finalize,
           revalidateReuse: invalidReuse,
@@ -405,80 +417,77 @@ export async function managedCompilation(
               }
             : {}),
           progress: (event) => {
-            void auditEvent('progress', event);
+            void auditEvent('progress', event).catch(() => {});
             deps.progress?.(event);
           },
         });
-        if (!result.ok && !result.clarification && !result.cause)
-          result.cause = {
-            category: deps.signal?.aborted
-              ? 'canceled'
-              : checkFailureCategory(result.diagnostics),
-            source: 'compiler-diagnostic',
-          };
-        await auditEvent('invocation-finish', result);
-        await writeFile(
-          join(attempt, 'result.json'),
-          JSON.stringify(result, null, 2) + '\n',
-          { mode: 0o600 },
-        );
-        return result;
       },
     );
+    if (result.ok) {
+      await recordFinish();
+      await recordResult();
+    } else if (!result.clarification && !result.cause) {
+      result.cause = {
+        category: deps.signal?.aborted ? 'canceled' : 'artifact',
+        source: 'compiler-diagnostic',
+      };
+    }
   } catch (error) {
     const diagnostic = messageOf(error);
-    const declaredEnvironment =
-      error !== null &&
-      typeof error === 'object' &&
-      'category' in error &&
-      error.category === 'environment';
-    const filesystemEnvironment =
-      error !== null &&
-      typeof error === 'object' &&
-      'code' in error &&
-      ['EACCES', 'EPERM', 'EROFS', 'ENOSPC', 'EIO'].includes(
-        String(error.code),
-      );
-    const classified = checkFailureCategory([diagnostic]);
-    const category =
-      deps.signal?.aborted || classified === 'canceled'
-        ? 'canceled'
-        : declaredEnvironment || filesystemEnvironment || !prepared
-          ? 'environment'
-          : classified === 'artifact' && !/\bartifact:/i.test(diagnostic)
-            ? 'checker-failed'
-            : classified;
+    const filesystemEnvironment = [
+      'EACCES',
+      'EPERM',
+      'EROFS',
+      'ENOSPC',
+      'EIO',
+    ].includes(errorCode(error));
+    const environmentFailure =
+      !prepared ||
+      error instanceof CompilerEnvironmentError ||
+      error instanceof ArtifactEnvironmentError ||
+      filesystemEnvironment;
+    const category = deps.signal?.aborted
+      ? 'canceled'
+      : environmentFailure
+        ? 'environment'
+        : 'checker-failed';
     result = {
       ok: false,
       outputs: [],
       diagnostics: [`${category}: ${diagnostic}`],
+      cause: { category, source: 'compiler-diagnostic' },
     };
-    result.cause = {
-      category,
-      source: 'compiler-diagnostic',
-    };
-    if (prepared)
-      await writeFile(
-        join(attempt, 'result.json'),
-        JSON.stringify(result, null, 2) + '\n',
-        { mode: 0o600 },
-      ).catch(() => {});
-    return result;
   } finally {
     if (prepared && !result.ok && saved.has(manifestPath)) {
-      for (const [path, data] of saved) await writeFile(path, data);
-      for (const item of priorLinks) {
-        await rm(item.path, { force: true });
-        if (item.target)
-          await symlink(
-            item.target,
-            item.path,
-            process.platform === 'win32' ? 'junction' : 'dir',
+      const restore = async (
+        kind: string,
+        path: string,
+        action: () => Promise<void>,
+      ) => {
+        try {
+          await action();
+        } catch (error) {
+          result.diagnostics.push(
+            `environment: cannot restore ${kind} at ${path}: ${messageOf(error)}`,
           );
+        }
+      };
+      for (const [path, data] of saved)
+        await restore('accepted file', path, () => writeFile(path, data));
+      for (const item of priorLinks) {
+        await restore('runtime link', item.path, async () => {
+          await rm(item.path, { force: true });
+          if (item.target)
+            await symlink(
+              item.target,
+              item.path,
+              process.platform === 'win32' ? 'junction' : 'dir',
+            );
+        });
       }
       if (savedReceipt !== undefined) {
         const { path, data } = savedReceipt;
-        try {
+        await restore('controller contract evidence', path, async () => {
           await assertSafeTarget(path, [...saved.keys(), ...semanticInputs], {
             allowVerifierOutput: true,
           });
@@ -489,12 +498,13 @@ export async function managedCompilation(
           ) {
             await rm(path, { force: true });
           }
-        } catch (error) {
-          result.diagnostics.push(
-            `environment: cannot restore controller contract evidence at ${path}: ${messageOf(error)}`,
-          );
-        }
+        });
       }
     }
   }
+  if (prepared && !result.ok) {
+    // Keep the original result and try both records even if either write fails.
+    await Promise.allSettled([recordFinish(), recordResult()]);
+  }
+  return result;
 }

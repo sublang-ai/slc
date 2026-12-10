@@ -47,6 +47,7 @@ import type {
   PermissionPolicy,
 } from '@sublang/cligent';
 
+import { isTransportRefusal } from './check-report.js';
 import { CompilerEnvironmentError } from './errors.js';
 import type { AgentClient, AgentRunResult } from './interpreter.js';
 import { formatElapsed } from './progress.js';
@@ -217,6 +218,7 @@ export function createCligentAgent(opts: {
       const watchdog = createWatchdog(signal, stallMs, timers);
       const texts: string[] = [];
       let resultText = '';
+      let refusal: string | undefined;
       let status: AgentRunResult['status'] = 'incomplete';
       let resumeToken: string | undefined;
 
@@ -243,7 +245,11 @@ export function createCligentAgent(opts: {
             texts.push(event.payload.content);
           } else if (event.type === 'error') {
             status = 'error';
-            texts.push(event.payload.message);
+            const message = event.payload.message;
+            refusal = message.split('\n').some(isTransportRefusal)
+              ? message
+              : undefined;
+            texts.push(message);
           } else if (event.type === 'done') {
             status =
               event.payload.status === 'success'
@@ -275,9 +281,15 @@ export function createCligentAgent(opts: {
           ...(resumeToken !== undefined ? { resumeToken } : {}),
         };
       }
+      const text = (resultText || texts.join('\n')).trim();
+      const transportRefusal = status === 'error' ? refusal : undefined;
       return {
         status,
-        text: (resultText || texts.join('\n')).trim(),
+        text:
+          transportRefusal && !text.includes(transportRefusal)
+            ? [text, transportRefusal].filter(Boolean).join('\n')
+            : text,
+        ...(transportRefusal ? { failureCategory: 'environment' } : {}),
         ...(resumeToken !== undefined ? { resumeToken } : {}),
       };
     },

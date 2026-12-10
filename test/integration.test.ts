@@ -8,6 +8,7 @@ import fs, {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   rm,
   symlink,
   writeFile,
@@ -19,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createConfiguredExecutor } from '../src/config.js';
 import {
   createInterpretedExecutor,
   type AgentClient,
@@ -102,6 +104,66 @@ const exists = async (path: string): Promise<boolean> =>
     () => true,
     () => false,
   );
+
+const inaccessibleDirectory = (
+  directory: string,
+  child: string,
+  { list = false } = {},
+) => {
+  let originalMode: number | undefined;
+  const restoreMocks: (() => void)[] = [];
+  const denied = async (operation: Promise<unknown>): Promise<boolean> =>
+    operation.then(
+      () => false,
+      (error: unknown) => {
+        expect(error).toMatchObject({ code: 'EACCES' });
+        return true;
+      },
+    );
+  const permissionError = (syscall: string, path: string): Error =>
+    Object.assign(
+      new Error(`EACCES: permission denied, ${syscall} '${path}'`),
+      {
+        code: 'EACCES',
+      },
+    );
+
+  return {
+    async deny() {
+      if (process.platform !== 'win32') {
+        originalMode = (await lstat(directory)).mode & 0o777;
+        await chmod(directory, 0o000);
+      }
+
+      // Windows and privileged users can still access these paths. Inject the
+      // same filesystem errors only for the affected directory and its child.
+      if (!(await denied(lstat(child)))) {
+        const stat = fs.lstat;
+        const spy = vi.spyOn(fs, 'lstat').mockImplementation((...args) => {
+          if (args[0] === child)
+            return Promise.reject(permissionError('lstat', child));
+          return stat(...args);
+        });
+        restoreMocks.push(() => spy.mockRestore());
+      }
+      if (list && !(await denied(readdir(directory)))) {
+        const read = fs.readdir;
+        const spy = vi.spyOn(fs, 'readdir').mockImplementation((...args) => {
+          if (args[0] === directory)
+            return Promise.reject(permissionError('scandir', directory));
+          return read(...args);
+        });
+        restoreMocks.push(() => spy.mockRestore());
+      }
+      if (restoreMocks.length) syncBuiltinESMExports();
+    },
+    async restore() {
+      for (const restore of restoreMocks) restore();
+      if (restoreMocks.length) syncBuiltinESMExports();
+      if (originalMode !== undefined) await chmod(directory, originalMode);
+    },
+  };
+};
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'slc-it-'));
@@ -571,25 +633,71 @@ describe('failure paths (phase-execution-17, phase-execution-19, phase-execution
     expect(result).not.toHaveProperty('cause');
   });
 
-  it('preserves a provider authentication failure as an environment cause (DR-068, compiler-10)', async () => {
-    const diagnostic = 'unexpected status 401 Unauthorized';
-    const run = vi.fn<SlcDeps['executor']['run']>(async () => ({
-      status: 'error',
-      diagnostics: [diagnostic],
-    }));
-    const result = await runSlc(['flow', source], {
-      ...deps(makeAgent().agent),
-      executor: { run },
-    });
-
-    expect(result.ok).toBe(false);
-    expect(result.diagnostics).toEqual([
-      `slc: phase "text2gears" failed at "${join(artDir, 'onboarding.gears.md')}"\n  - ${diagnostic}`,
-    ]);
-    expect(result.outputs).toEqual([]);
-    expect(run).toHaveBeenCalledTimes(1);
-    expect(result.cause?.category).toBe('environment');
-  });
+  it.each([
+    ['Coder prose', '401 access responses map to a status', 'invalid verdict'],
+    ['Reviewer prose', 'wrote the phase', 'Error: unauthorized branch in spec'],
+    ['adapter refusal', 'unexpected status 401 Unauthorized', ''],
+  ])(
+    'classifies only adapter evidence during review: %s',
+    async (kind, coder, reviewer) => {
+      const refused = kind === 'adapter refusal';
+      const calls: string[] = [];
+      const result = await runSlc(['flow', source], {
+        ...deps(makeAgent().agent),
+        executor: createConfiguredExecutor(
+          { agent: 'codex', reviewer: { agent: 'claude-code' } },
+          {
+            cwd: srcDir,
+            adapterFactory: (agent) => ({
+              agent,
+              async isAvailable() {
+                return true;
+              },
+              async *run() {
+                calls.push(agent);
+                const event = { agent, timestamp: 1, sessionId: agent };
+                if (refused) {
+                  yield {
+                    ...event,
+                    type: 'error',
+                    payload: { message: coder, recoverable: false },
+                  };
+                } else if (agent === 'codex') {
+                  const target = join(artDir, 'onboarding.gears.md');
+                  await writeFile(target, pipelineOutput(target));
+                }
+                yield {
+                  ...event,
+                  type: 'done',
+                  payload: {
+                    status: refused ? 'error' : 'success',
+                    result: refused
+                      ? 'Call failed'
+                      : agent === 'codex'
+                        ? 'Coder report\n' + coder
+                        : 'Reviewer report\n' + reviewer,
+                    usage: { toolUses: 0 },
+                    durationMs: 1,
+                  },
+                };
+              },
+            }),
+          },
+        ),
+      });
+      expect(result).toMatchObject({ ok: false, outputs: [] });
+      expect(result.diagnostics.join('\n')).toContain(coder);
+      if (refused) {
+        expect(calls).toEqual(['codex']);
+        expect(result.cause?.category).toBe('environment');
+      } else {
+        expect(calls).toEqual(['codex', 'claude-code']);
+        expect(result.diagnostics.join('\n')).toContain('malformed verdict');
+        expect(result.diagnostics.join('\n')).toContain(reviewer);
+        expect(result).not.toHaveProperty('cause');
+      }
+    },
+  );
 
   it('fails when -o gives the output a wrong extension (phase-execution-17)', async () => {
     const { agent } = makeAgent();
@@ -632,38 +740,10 @@ describe('failure paths (phase-execution-17, phase-execution-19, phase-execution
   it('reports a target directory that becomes unreadable after execution (compiler-10)', async () => {
     const target = join(artDir, 'onboarding.gears.md');
     await mkdir(artDir, { mode: 0o700 });
-    let restoreMode = false;
-    let restoreLstat: (() => void) | undefined;
+    const permissions = inaccessibleDirectory(artDir, target);
     const run = vi.fn<SlcDeps['executor']['run']>(async () => {
       await writeFile(target, pipelineOutput(target));
-      if (process.platform !== 'win32') {
-        await chmod(artDir, 0o000);
-        restoreMode = true;
-        const observation = await lstat(target).catch(
-          (error: unknown) => error,
-        );
-        if (observation instanceof Error) {
-          expect(observation).toMatchObject({ code: 'EACCES' });
-          return { status: 'ok', diagnostics: [] };
-        }
-      }
-
-      // Windows and privileged users may still traverse the directory.
-      // Inject the same filesystem error for this target only.
-      const denial = Object.assign(
-        new Error(`EACCES: permission denied, lstat '${target}'`),
-        { code: 'EACCES' },
-      );
-      const statTarget = fs.lstat;
-      const spy = vi.spyOn(fs, 'lstat').mockImplementation((...args) => {
-        if (args[0] === target) return Promise.reject(denial);
-        return statTarget(...args);
-      });
-      restoreLstat = () => {
-        spy.mockRestore();
-        syncBuiltinESMExports();
-      };
-      syncBuiltinESMExports();
+      await permissions.deny();
       return { status: 'ok', diagnostics: [] };
     });
 
@@ -681,10 +761,69 @@ describe('failure paths (phase-execution-17, phase-execution-19, phase-execution
       expect(run).toHaveBeenCalledTimes(1);
       expect(result).not.toHaveProperty('cause');
     } finally {
-      restoreLstat?.();
-      if (restoreMode) await chmod(artDir, 0o700);
+      await permissions.restore();
     }
   });
+
+  it.each([
+    ['without a protected source edit', false],
+    ['with a protected source edit', true],
+  ])(
+    'reports an unreadable definitions directory after execution %s (compiler-10)',
+    async (_, editSource) => {
+      const definition = join(pipelineDir, 'text2gears.md');
+      const definitionBytes = await readFile(definition, 'utf8');
+      const target = join(artDir, 'onboarding.gears.md');
+      const permissions = inaccessibleDirectory(pipelineDir, definition, {
+        list: true,
+      });
+      const run = vi.fn<SlcDeps['executor']['run']>(async () => {
+        await writeFile(target, pipelineOutput(target));
+        await permissions.deny();
+        if (editSource) await writeFile(source, 'tampered');
+        return { status: 'ok', diagnostics: [] };
+      });
+
+      try {
+        const result = await runSlc(['flow.text2gears', source], {
+          ...deps(makeAgent().agent),
+          executor: { run },
+        });
+
+        expect(result.ok).toBe(false);
+        expect(result.outputs).toEqual([]);
+        expect(run).toHaveBeenCalledTimes(1);
+        expect(result.diagnostics).toHaveLength(1);
+        const [header, ...reasons] = result.diagnostics[0].split('\n');
+        expect(header).toBe(`slc: phase "text2gears" failed at "${target}"`);
+        expect(reasons).toContain(
+          `  - pipeline chain is no longer valid: EACCES: permission denied, scandir '${pipelineDir}'`,
+        );
+        if (editSource) {
+          expect(reasons).toContain(
+            `  - protected path "${source}" changed during the run`,
+          );
+          expect(result.cause).toEqual({
+            category: 'artifact',
+            source: 'compiler-diagnostic',
+          });
+        } else {
+          expect(reasons).toContain(
+            `  - EACCES: permission denied, lstat '${definition}'`,
+          );
+          expect(result.diagnostics[0]).not.toContain('changed during the run');
+          expect(result).not.toHaveProperty('cause');
+        }
+      } finally {
+        await permissions.restore();
+      }
+
+      expect(await readFile(definition, 'utf8')).toBe(definitionBytes);
+      expect(await readFile(source, 'utf8')).toBe(
+        editSource ? 'tampered' : 'prose',
+      );
+    },
+  );
 
   it('fails when the agent mutates the source (phase-execution-18)', async () => {
     const { agent } = makeAgent({ mutate: source });
