@@ -3,7 +3,20 @@
 
 export type CheckFailureCategory =
   'environment' | 'artifact' | 'unverified' | 'canceled' | 'checker-failed';
-/** Prefer concrete checker evidence to transport-message heuristics. */
+/** A check that threw did not establish an artifact defect. */
+export function checkExceptionCategory(
+  message: string,
+  signal?: AbortSignal,
+): CheckFailureCategory {
+  if (signal?.aborted) return 'canceled';
+  // Only the checker's own leading category belongs to the exception.
+  // Its message can quote earlier diagnostics and worker stderr.
+  for (const category of ['environment', 'artifact', 'unverified'] as const)
+    if (message.startsWith(category + ':')) return category;
+  return 'checker-failed';
+}
+
+/** Findings from a compiler-owned check default to an artifact defect. */
 export function checkFailureCategory(
   findings: readonly string[],
 ): CheckFailureCategory {
@@ -42,26 +55,33 @@ export function checkFailureCategory(
   )
     return 'canceled';
   if (
-    messages.some(
-      (message) =>
-        /^(?:[^\n]*Adapter requires @|requires @|missing (?:compiler-owned|included SDK|native component))/i.test(
-          message,
-        ) ||
-        /^(?:API(?: Error)?|HTTP(?: Error)?|Anthropic(?: Error)?|OpenAI(?: Error)?|Codex(?: Error)?|Claude(?: Error)?|Error):.*(?:\b(?:401|403|429)\b|authentication|unauthorized|invalid.*(?:api|auth).*key|quota|usage limit|ERR_PROXY_TUNNEL)/i.test(
-          message,
-        ) ||
-        /^(?:authentication failed|unauthorized\b|invalid.*(?:api|auth).*key|quota.*exhausted|usage limit|workspace routing discovery timed out)/i.test(
-          message,
-        ) ||
-        /^(?:You've hit your usage limit\b|unexpected status (?:401|403|429)\b)/i.test(
-          message,
-        ) ||
-        /^(?:401|403|429)\b.*(?:auth|access|quota|rate)/i.test(message) ||
-        /^Reconnecting\.\.\..*\(workspace routing discovery timed out\)/i.test(
-          message,
-        ),
-    )
+    messages.some((message) =>
+      /^(?:[^\n]*Adapter requires @|requires @|missing (?:compiler-owned|included SDK|native component))/i.test(
+        message,
+      ),
+    ) ||
+    messages.some(isTransportRefusal)
   )
     return 'environment';
   return 'artifact';
+}
+
+/** Recognized provider error lines from the adapter (DR-068). */
+export function isTransportRefusal(line: string): boolean {
+  const message = line.trim();
+  return (
+    /^(?:API(?: Error)?|HTTP(?: Error)?|Anthropic(?: Error)?|OpenAI(?: Error)?|Codex(?: Error)?|Claude(?: Error)?|Error):.*(?:\b(?:401|403|429)\b|authentication|unauthorized|invalid.*(?:api|auth).*key|quota|usage limit|ERR_PROXY_TUNNEL)/i.test(
+      message,
+    ) ||
+    /^(?:authentication failed|unauthorized\b|invalid.*(?:api|auth).*key|quota.*exhausted|usage limit|workspace routing discovery timed out)/i.test(
+      message,
+    ) ||
+    /^(?:You've hit your usage limit\b|unexpected status (?:401|403|429)\b)/i.test(
+      message,
+    ) ||
+    /^(?:401|403|429)\b.*(?:auth|access|quota|rate)/i.test(message) ||
+    /^Reconnecting\.\.\..*\(workspace routing discovery timed out\)/i.test(
+      message,
+    )
+  );
 }

@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { messageOf } from './errors.js';
 import type { CoverageBudget } from './verify-coverage.js';
 
+let controllerEvidence: string | undefined;
 const observations: Record<string, unknown>[] = [];
 const observe = (operation: string, status: string, detail?: unknown) =>
   observations.push({
@@ -49,12 +50,15 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
     await import('./runner.js');
 
   if (job === 'fsm') {
-    const [source, target, linkTarget, coverage] = args as [
-      string,
-      string,
-      string | undefined,
-      CoverageBudget,
-    ];
+    const [source, target, linkTarget, coverage, definitionsDir, fresh] =
+      args as [
+        string,
+        string,
+        string | undefined,
+        CoverageBudget,
+        string | undefined,
+        boolean | undefined,
+      ];
     const types = await checkFsmTypeScript(target);
     return types.length
       ? types
@@ -64,15 +68,29 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
           typeof linkTarget === 'string' ? linkTarget : undefined,
           undefined,
           coverage,
+          {
+            definitionsDir,
+            fresh,
+            record(evidence) {
+              controllerEvidence = evidence;
+            },
+          },
         );
   }
   if (job === 'continuation') {
-    const [source, target, coverage] = args as [
+    const [source, target, coverage, definitionsDir] = args as [
       string,
       string | undefined,
       CoverageBudget,
+      string | undefined,
     ];
-    return fsmContinuationFindings(source, target, undefined, coverage);
+    return fsmContinuationFindings(
+      source,
+      target ?? undefined,
+      undefined,
+      coverage,
+      definitionsDir,
+    );
   }
   if (job === 'linked') {
     const [linkedPath, fsmPath, entryRequired] = args as [
@@ -247,6 +265,7 @@ if (sendReport) {
           status: 'completed',
           findings,
           observations,
+          controllerEvidence,
         });
       void (async () => {
         try {
@@ -261,7 +280,9 @@ if (sendReport) {
           complete([
             error instanceof Error && error.name === 'FsmCoverageDeadlineError'
               ? `unverified: bounded coverage duration exhausted: ${messageOf(error)}`
-              : `checker-failed: ${messageOf(error)}`,
+              : messageOf(error).startsWith('environment:')
+                ? messageOf(error)
+                : `checker-failed: ${messageOf(error)}`,
           ]);
         }
       })();

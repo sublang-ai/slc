@@ -491,6 +491,11 @@ describe('createReviewingAgent (DR-022)', () => {
 
   it.each([
     { status: 'error', text: 'review failed' } as AgentRunResult,
+    {
+      status: 'error',
+      text: 'review provider refused',
+      failureCategory: 'environment',
+    } as AgentRunResult,
     { status: 'incomplete', text: 'review incomplete' } as AgentRunResult,
     { status: 'success', text: 'looks good' } as AgentRunResult,
     {
@@ -531,6 +536,7 @@ describe('createReviewingAgent (DR-022)', () => {
       expect(result.text).toContain('review failed closed: Reviewer returned');
       expect(result.text).toContain('latest Coder output: latest coder report');
       expect(result.text).toContain(reviewResult.text);
+      expect(result.failureCategory).toBe(reviewResult.failureCategory);
     },
   );
 
@@ -797,6 +803,20 @@ describe('createReviewingAgent (DR-022)', () => {
       `unresolved Reviewer findings:\n${finalFindings}`,
     );
     expect(result.text).toContain('latest Coder output: correction two');
+  });
+
+  it('returns a checker environment failure without a Coder repair or Reviewer call', async () => {
+    const coder = queuedClient([{ status: 'success', text: 'wrote the FSM' }]);
+    const reviewer = queuedClient([]);
+    const agent = createReviewingAgent({ coder, reviewer: () => reviewer });
+    const diagnostic =
+      'environment: unsupported controller completion contract in the selected definitions';
+    const result = await agent.run(
+      request({ mechanicalReview: async () => [diagnostic] }),
+    );
+    expect(result).toMatchObject({ status: 'error', text: diagnostic });
+    expect(coder.calls).toHaveLength(1);
+    expect(reviewer.calls).toHaveLength(0);
   });
 
   it('relays a mechanical finding in place of that round’s Reviewer call (phase-execution-51)', async () => {
