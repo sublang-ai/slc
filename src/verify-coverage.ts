@@ -1704,7 +1704,6 @@ function* entryDrivesForRef(
   target: StateRef,
   extraValues: readonly unknown[] = [],
   initialContext: Record<string, unknown> = initializedMachineContext(machine),
-  allEntrySurfaces = false,
 ): Generator<InterruptDrive, void> {
   const initialPath = initialActiveRefs(machine.config, refs);
   const surfaces = [
@@ -1844,8 +1843,6 @@ function* entryDrivesForRef(
               }
             }
           }
-          // Literal proof may need another authored entry on this same iterator.
-          if (!allEntrySurfaces) return;
         }
       }
     }
@@ -3054,7 +3051,6 @@ function childCoverageDrive(
     ref,
     candidates,
     initializedMachineContext(machine),
-    coverageRuns.getStore()?.literalChecks?.pending() ?? false,
   );
   // A valid interrupt need not preserve every public entry's reached context.
   if (interrupt.satisfiable) return { drive: interrupt, alternatives };
@@ -3157,6 +3153,8 @@ interface CoveragePath {
   drive?: InterruptDrive;
   steps: readonly CoveragePathStep[];
   witness?: CoverageWitness;
+  fifoOnly?: boolean;
+  remainingStatuses?: readonly Record<string, unknown>[];
   alternatives?: Iterator<InterruptDrive, void>;
 }
 
@@ -3240,11 +3238,13 @@ function coverageArmResults(
             : [requiredResult]
           ).flatMap((key) =>
             resultOutputCandidates(node.value.binding, key, [
+              ...(selectedGuard?.probeValues ?? []),
               ...guard.probeValues,
               ...candidates,
             ]).map((output) => ({
               ...output,
-              ...(dynamicTarget === undefined
+              ...(dynamicTarget === undefined ||
+              node.value.binding.actor === 'script'
                 ? {}
                 : {
                     [dynamicTarget.playbookIdContext]: COVERAGE_PLAYBOOK_ID,
@@ -3533,6 +3533,102 @@ interface CoverageSearchResult {
   inputFailure?: string;
 }
 
+/** Distances order admitted paths; only a replay can establish an edge. */
+function predecessorDistances(
+  incoming: ReadonlyMap<string, Set<string>>,
+  target: string,
+  tried: ReadonlySet<string>,
+): Map<string, number> {
+  const distance = new Map([[target, 0]]);
+  for (const [next, depth] of distance) {
+    for (const predecessor of incoming.get(next) ?? []) {
+      if (next === target && tried.has(predecessor)) continue;
+      if (!distance.has(predecessor)) distance.set(predecessor, depth + 1);
+    }
+  }
+  return distance;
+}
+
+interface ReplayFamily {
+  paths: CoveragePath[];
+  tried: Set<string>;
+  distances?: Map<string, number>;
+}
+
+/** Keep the rotation and budget shared by every path, including lazy entries. */
+class CoverageFrontier {
+  private readonly families: ReplayFamily[];
+  private cursor = 0;
+
+  constructor(
+    roots: CoveragePath[],
+    private readonly target: string,
+    private readonly distances: Map<string, number>,
+  ) {
+    const families = new Map<string, ReplayFamily>();
+    for (const root of roots) {
+      const key = coverageNodeKey(root.root);
+      const family = families.get(key) ?? {
+        paths: [],
+        tried: new Set<string>(),
+      };
+      family.paths.push(root);
+      families.set(key, family);
+    }
+    this.families = [...families.values()];
+  }
+
+  hasWork() {
+    return this.families.some((family) => family.paths.length > 0);
+  }
+
+  private priority(path: CoveragePath, family: ReplayFamily, revisit: boolean) {
+    const last = path.steps.at(-1);
+    if (!last || path.fifoOnly) return Infinity;
+    const next = coverageNodeKey(last.next);
+    if (revisit) {
+      // Prefer a path which has already visited the pending child and can
+      // return to it. Distance here and below orders work only.
+      return path.steps.some(
+        (step) => coverageNodeKey(step.node) === this.target,
+      )
+        ? (this.distances.get(next) ?? Infinity)
+        : Infinity;
+    }
+    const source = coverageNodeKey(last.node);
+    if (next === this.target) {
+      if (last.questionWait || !family.tried.has(source)) return -1;
+      return this.distances.size + 1;
+    }
+    if (family.distances) {
+      const to = family.distances.get(next) ?? Infinity;
+      if (to < (family.distances.get(source) ?? Infinity)) return to;
+    }
+    return Infinity;
+  }
+
+  take(
+    revisit: boolean,
+  ): { path: CoveragePath; family: ReplayFamily } | undefined {
+    for (let scanned = 0; scanned < this.families.length; scanned++) {
+      const family = this.families[this.cursor];
+      this.cursor = (this.cursor + 1) % this.families.length;
+      let best = -1;
+      let bestPriority = Infinity;
+      for (const [index, path] of family.paths.entries()) {
+        const priority = this.priority(path, family, revisit);
+        if (revisit && priority === Infinity) continue;
+        if (best < 0 || priority < bestPriority) {
+          best = index;
+          bestPriority = priority;
+        }
+      }
+      if (best >= 0) return { family, path: family.paths.splice(best, 1)[0] };
+    }
+    return undefined;
+  }
+}
+
 /** Finite path replay, including bounded canonical question/reply revisits. */
 async function searchCoverageEntry(
   machine: MachineLike,
@@ -3560,36 +3656,32 @@ async function searchCoverageEntry(
       targetEntersRef(refs, targetRef, node.value.ref),
     );
   };
-  const reachable = new Set([coverageNodeKey(target)]);
+  const targetKey = coverageNodeKey(target);
+  const incoming = new Map<string, Set<string>>();
+  for (const node of nodes) {
+    for (const outcome of ['onDone', 'onError'] as const) {
+      for (const arm of transitionArms(node.value.invocation[outcome])) {
+        for (const next of nodesForTarget(arm, node.value.ref)) {
+          const key = coverageNodeKey(next);
+          if (!incoming.has(key)) incoming.set(key, new Set());
+          incoming.get(key)!.add(coverageNodeKey(node));
+        }
+      }
+    }
+  }
+  const distance = predecessorDistances(incoming, targetKey, new Set());
   const rootInterruptArms = transitionArms(
     (machine.config.on ?? {})[INTERRUPT_EVENT],
   );
-  for (let pass = 0; pass < nodes.length; pass++) {
-    if (
-      rootInterruptArms.some((arm) =>
-        nodesForTarget(arm, target.value.ref).some((next) =>
-          reachable.has(coverageNodeKey(next)),
-        ),
-      )
-    ) {
-      for (const node of nodes) reachable.add(coverageNodeKey(node));
-    }
-    for (const node of nodes) {
-      if (
-        ['onDone', 'onError'].some((outcome) =>
-          transitionArms(
-            node.value.invocation[outcome as PlaybookOutcome],
-          ).some((arm) => {
-            return nodesForTarget(arm, node.value.ref).some((next) =>
-              reachable.has(coverageNodeKey(next)),
-            );
-          }),
-        )
-      )
-        reachable.add(coverageNodeKey(node));
-    }
-  }
-  const queue: CoveragePath[] = [];
+  const canInterrupt = rootInterruptArms.some((arm) =>
+    nodesForTarget(arm, target.value.ref).some((next) =>
+      distance.has(coverageNodeKey(next)),
+    ),
+  );
+  const reachable = canInterrupt
+    ? new Set(nodes.map(coverageNodeKey))
+    : distance;
+  const roots: CoveragePath[] = [];
   for (const node of [
     target,
     ...nodes.filter(
@@ -3606,7 +3698,7 @@ async function searchCoverageEntry(
         : interruptTargetForRef(node.value.ref, node.value.ref.stableId),
       candidates,
     );
-    if (entry !== undefined) queue.push({ root: node, ...entry, steps: [] });
+    if (entry !== undefined) roots.push({ root: node, ...entry, steps: [] });
   }
   for (const node of nodes) {
     if (!reachable.has(coverageNodeKey(node))) continue;
@@ -3617,15 +3709,10 @@ async function searchCoverageEntry(
       )
         continue;
       if (witness.events.length <= budget.maxInvocations)
-        queue.unshift({ root: node, steps: [], witness });
+        roots.unshift({ root: node, steps: [], witness });
     }
   }
-  // Family identity is only the declared root invocation. Keep every actual
-  // context, prefix and lazy entry alternative distinct within that family.
-  const rootFamilies = [
-    ...new Set(queue.map((path) => coverageNodeKey(path.root))),
-  ];
-  let familyCursor = 0;
+  const frontier = new CoverageFrontier(roots, targetKey, distance);
   const attempts = controller?.attempts ?? { used: 0 };
   let entered = false;
   let transitionCovered = false;
@@ -3635,20 +3722,13 @@ async function searchCoverageEntry(
       false);
   const limitations = new Set<string>();
   let inputFailure: string | undefined;
-  while (queue.length > 0 && attempts.used < budget.maxAttempts) {
+  while (attempts.used < budget.maxAttempts) {
     await coverageYield();
-    let pathIndex = 0;
-    for (let scanned = 0; scanned < rootFamilies.length; scanned++) {
-      const family = rootFamilies[familyCursor];
-      familyCursor = (familyCursor + 1) % rootFamilies.length;
-      const candidate = queue.findIndex(
-        (path) => coverageNodeKey(path.root) === family,
-      );
-      if (candidate < 0) continue;
-      pathIndex = candidate;
-      break;
-    }
-    const [path] = queue.splice(pathIndex, 1);
+    const revisit = transitionCovered && needsLiteral();
+    const selected =
+      (revisit ? frontier.take(true) : undefined) ?? frontier.take(false);
+    if (!selected) break;
+    const { path, family } = selected;
     attempts.used++;
     let replay = await replayCoveragePath(
       machine,
@@ -3656,12 +3736,14 @@ async function searchCoverageEntry(
       path,
       controller?.route,
     );
-    let covered = false;
     try {
+      if (transitionCovered && !needsLiteral())
+        return { covered: true, entered };
       if (replay.inputFailure !== undefined) inputFailure = replay.inputFailure;
       if (
+        !transitionCovered &&
         replay.pending !== undefined &&
-        coverageNodeKey(replay.pending.node) === coverageNodeKey(target)
+        coverageNodeKey(replay.pending.node) === targetKey
       ) {
         entered = true;
         if (
@@ -3670,9 +3752,21 @@ async function searchCoverageEntry(
             continueWith: replay.continueWith,
           })
         ) {
-          covered = true;
           transitionCovered = true;
           if (!needsLiteral()) return { covered: true, entered };
+        } else {
+          const last = path.steps.at(-1);
+          if (last && !last.questionWait && !last.interrupt) {
+            const predecessor = coverageNodeKey(last.node);
+            if (!family.tried.has(predecessor)) {
+              family.tried.add(predecessor);
+              family.distances = predecessorDistances(
+                incoming,
+                targetKey,
+                family.tried,
+              );
+            }
+          }
         }
         // A target check may have completed its actor. Re-enter the same
         // authored prefix before considering successors, charging that replay
@@ -3693,10 +3787,17 @@ async function searchCoverageEntry(
         );
       }
       const pending = replay.pending;
-      if (pending === undefined) continue;
+      if (pending === undefined) {
+        family.distances ??= distance;
+        continue;
+      }
       const node = pending.node;
       const context = replay.actor.getSnapshot().context;
-      const nextSteps: CoveragePathStep[] = [];
+      type NextStep = CoveragePathStep & {
+        statuses?: Record<string, unknown>[];
+      };
+      const nextSteps: NextStep[] = [];
+
       for (const [armIndex, arm] of rootInterruptArms.entries()) {
         for (const next of nodesForTarget(arm, node.value.ref)) {
           if (coverageNodeKey(next) !== coverageNodeKey(target)) continue;
@@ -3768,8 +3869,25 @@ async function searchCoverageEntry(
                     candidates,
                     dynamic,
                   );
+            const representatives = new Map<string, NextStep>();
             for (const result of results) {
-              nextSteps.push({ node, result, next });
+              const step = { node, result, next };
+              if (
+                node.kind === 'acting' &&
+                node.value.binding.actor === 'script' &&
+                outcome === 'onDone' &&
+                result &&
+                !(result instanceof Error) &&
+                typeof result.guard === 'string'
+              ) {
+                const first = representatives.get(result.guard);
+                if (first) {
+                  (first.statuses ??= []).push(result);
+                  continue;
+                }
+                representatives.set(result.guard, step);
+              }
+              nextSteps.push(step);
             }
           }
         }
@@ -3822,8 +3940,11 @@ async function searchCoverageEntry(
           }
         }
       }
+      // A genuine dead end can guide later work. A canonical question still
+      // offers a continuation even when it returns to the same invocation.
+      if (nextSteps.length === 0) family.distances ??= distance;
       const continuations: CoveragePath[] = [];
-      for (const step of nextSteps) {
+      for (const { statuses, ...step } of nextSteps) {
         if (
           path.steps.length + (path.witness?.events.length ?? 0) + 1 >=
           budget.maxInvocations
@@ -3857,27 +3978,38 @@ async function searchCoverageEntry(
             step.questionContext.value,
             previousQuestion.questionContext.value,
           );
-        if (
-          coverageNodeKey(step.next) === coverageNodeKey(target) &&
-          step.interrupt === undefined &&
-          !repeatedQuestion
-        )
+        successor.fifoOnly = step.interrupt !== undefined || repeatedQuestion;
+        if (statuses) successor.remainingStatuses = statuses;
+        if (coverageNodeKey(step.next) === targetKey && !successor.fifoOnly)
           continuations.push(successor);
-        else queue.push(successor);
+        else family.paths.push(successor);
       }
       // Replay a discovered target, including its canonical question continuation,
       // before unrelated prefixes in its family; retain candidate order and budgets.
-      queue.unshift(...continuations);
+      family.paths.unshift(...continuations);
     } finally {
       replay.actor.stop();
+      // Admit one more status only after a replay of its representative.
+      // It takes a new turn at the tail of this family under the same budget.
+      if (path.remainingStatuses?.length) {
+        const [result, ...remainingStatuses] = path.remainingStatuses;
+        const steps = path.steps.slice();
+        steps[steps.length - 1] = { ...steps[steps.length - 1], result };
+        family.paths.push({
+          ...path,
+          steps,
+          remainingStatuses,
+          fifoOnly: true,
+        });
+      }
       if (
-        (!covered || needsLiteral()) &&
+        (!transitionCovered || needsLiteral()) &&
         path.alternatives !== undefined &&
         attempts.used < budget.maxAttempts
       ) {
         const next = path.alternatives.next();
         if (!next.done)
-          queue.push({
+          family.paths.push({
             root: path.root,
             drive: next.value,
             steps: [],
@@ -3886,7 +4018,7 @@ async function searchCoverageEntry(
       }
     }
   }
-  if (queue.length > 0)
+  if (frontier.hasWork())
     limitations.add(`exhausted ${budget.maxAttempts}-attempt path budget`);
   return {
     covered: transitionCovered,
@@ -4124,14 +4256,25 @@ function captainPredecessorDrive(
   return interruptDriveForRef(machine, refs, entryRef, entryId, values);
 }
 
-function unavailableCaptainPredecessorDrive(
+/** Select the same bounded searches for dispatch and timeout accounting. */
+function requiresPathReplay(
   machine: MachineLike,
   captain: CaptainRef,
   refs: readonly StateRef[],
   captains: readonly CaptainRef[],
   playbooks: readonly PlaybookRef[],
+  hasInterrupt: boolean,
   values: readonly unknown[] = [],
 ): boolean {
+  if (!hasInterrupt) return true;
+  const direct = interruptDriveForRef(
+    machine,
+    refs,
+    captain.ref,
+    captainInterruptTarget(captain),
+    values,
+  );
+  if (!direct.satisfiable && captain.binding.actor !== 'script') return true;
   const predecessor = captainPredecessorPlan(
     machine,
     captain,
@@ -4139,9 +4282,13 @@ function unavailableCaptainPredecessorDrive(
     refs,
     captains,
   );
+  if (predecessor !== undefined)
+    return !captainPredecessorDrive(machine, predecessor, refs, values)
+      .satisfiable;
+  // Keep the single-hop script driver when a public event enters it directly.
   return (
-    predecessor !== undefined &&
-    !captainPredecessorDrive(machine, predecessor, refs, values).satisfiable
+    !direct.satisfiable &&
+    entryDriveForRef(machine, refs, captain.ref, values) === undefined
   );
 }
 
@@ -5890,21 +6037,14 @@ export function fsmCoverageTestTimeout(
     const errorArms = transitionArms(captain.invocation.onError).length;
     if (
       !controller &&
-      (rootInterruptProbes === 0 ||
-        (captain.binding.actor !== 'script' &&
-          !interruptDriveForRef(
-            machine,
-            refs,
-            captain.ref,
-            captainInterruptTarget(captain),
-          ).satisfiable) ||
-        unavailableCaptainPredecessorDrive(
-          machine,
-          captain,
-          refs,
-          captains,
-          playbooks,
-        ))
+      requiresPathReplay(
+        machine,
+        captain,
+        refs,
+        captains,
+        playbooks,
+        rootInterruptProbes > 0,
+      )
     ) {
       pathSearches +=
         resultKeys.length +
@@ -5974,6 +6114,12 @@ export function fsmCoverageTestTimeout(
       ),
     0,
   );
+  // Dispatching a script in an interrupt-capable workflow also checks whether
+  // a typed public entry can drive it before selecting predecessor replay.
+  if (!controller && rootInterruptProbes > 0)
+    guardProbeCalls +=
+      captains.filter((captain) => captain.binding.actor === 'script').length *
+      entryArmCount;
   const maxNodeCandidates = Math.max(
     0,
     ...nodes.map((node) => {
@@ -6640,23 +6786,15 @@ async function runFsmCoverage(
     await coverageYield();
     if (
       !isController &&
-      (!canJump ||
-        (captain.binding.actor !== 'script' &&
-          !interruptDriveForRef(
-            machine,
-            refs,
-            captain.ref,
-            captainInterruptTarget(captain),
-            sourceCandidates,
-          ).satisfiable) ||
-        unavailableCaptainPredecessorDrive(
-          machine,
-          captain,
-          refs,
-          captains,
-          playbooks,
-          sourceCandidates,
-        ))
+      requiresPathReplay(
+        machine,
+        captain,
+        refs,
+        captains,
+        playbooks,
+        canJump,
+        sourceCandidates,
+      )
     ) {
       findings.push(
         ...(await probeReachedActor(

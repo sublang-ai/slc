@@ -93,7 +93,7 @@ meta.md       The spec of specs
 | [DR-067](decisions/067-empty-labelled-relay-omission.md) | 067-empty-labelled-relay-omission.md | Empty labelled relay omission: in reached-case proof an invocation keeps or omits every empty labelled relay line, one way throughout |
 | [DR-068](decisions/068-standalone-compilation-environment.md) | 068-standalone-compilation-environment.md | Global standalone compilation, selected runtime identity, ESM entries and compiler-owned checks |
 | [DR-069](decisions/069-controller-completion-coverage.md) | 069-controller-completion-coverage.md | A shared producer and linker identifier selects schema-3 controller probes for host settlement, clause-declared attachment lists and witnessed host selections |
-| [DR-070](decisions/070-valid-declared-result-replay.md) | 070-valid-declared-result-replay.md | Replay declared results with bounded strings, complete each equivalent failed search once per check, prefer untried predecessors, resolve whole-template mismatches and untyped absent-field relays on reached child inputs, and preserve LF/CRLF with `>` or `> ` on empty continuations |
+| [DR-070](decisions/070-valid-declared-result-replay.md) | 070-valid-declared-result-replay.md | Replay declared results with bounded strings, complete each equivalent failed search once per check, favor shorter routes when replay stalls and untried predecessors after a failed arrival, resolve whole-template mismatches and untyped absent-field relays on reached child inputs, and preserve LF/CRLF with `>` or `> ` on empty continuations |
 
 ## Packages
 
