@@ -226,8 +226,8 @@ describe('reached string-list child relays', () => {
         await checkGearsFsmArtifact(ownerGears(reached), { machine }),
         await checkGearsFsmConformanceAsync(ownerGears(reached), { machine }),
       ])
-        expect(findings.join('\n')).toContain(
-          'REVIEW-1: FSM playbook text could not prove the complete expanded GEARS child-input composition',
+        expect(findings.join('\n')).toMatch(
+          /REVIEW-1: FSM playbook text remains unverified: .*<owner>/,
         );
       // The composition itself is provable from the present case alone.
       expect(
@@ -354,7 +354,7 @@ describe('reached string-list child relays', () => {
         expect(result.ok, result.output).toBe(fault === '');
         if (name === 'separator')
           expect(result.output).toContain(
-            'canonical compact JSON for structured relays, and comma-joined string lists',
+            'does not preserve the complete expanded GEARS child-input composition at reached entry when matching <commits>',
           );
         // One reached element hides the separator from the baseline alone.
         if (name === 'hardcode' || name === 'one-separator')
