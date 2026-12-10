@@ -655,8 +655,9 @@ function synthOutput(
   }
   const output: Record<string, unknown> = { guard: key };
   for (const field of requiredFields(state.result[key] ?? '')) {
+    if (field === 'guard') continue;
     if (settlementStatus !== undefined) {
-      if (field === 'guard' || field === 'settlement' || field === 'action') {
+      if (field === 'settlement' || field === 'action') {
         continue;
       }
       if (field === 'attachmentIds') {
@@ -666,12 +667,30 @@ function synthOutput(
         continue;
       }
     }
-    output[field] = synthesizedFieldValue(field);
+    Object.defineProperty(output, field, {
+      value: synthesizedFieldValue(field),
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
   }
   if (settlementStatus !== undefined) {
     output.settlement = controllerSettlement(settlementStatus);
   }
   return output;
+}
+
+function needsDeclaredResultReplay(state: CaptainState): boolean {
+  return (
+    state.actor !== 'script' &&
+    Object.values(state.result).some((description) =>
+      requiredFields(description).some(
+        (field) =>
+          field !== 'guard' &&
+          synthesizedFieldValue(field) === `coverage:${field}`,
+      ),
+    )
+  );
 }
 
 const CONTROLLER_ACTING_PAYLOAD = {
@@ -1982,7 +2001,10 @@ function probeGuardAssignment(
   extraValues: readonly unknown[],
   options: ProbeOptions = {},
 ): ProbeAssignment | undefined {
-  const baseContext = { ...(options.initialContext ?? {}) };
+  const baseContext =
+    options.declaredResultFields === undefined
+      ? { ...(options.initialContext ?? {}) }
+      : overlaidObject(options.initialContext ?? {}, {});
   // Guards are predicates over fixed seed objects. Snapshot their descriptors
   // once within this probe, while keeping every candidate independently mutable
   // and retaining accessors, prototypes and non-enumerable Error properties.
@@ -2044,6 +2066,17 @@ function probeGuardAssignment(
   const values = [
     ...new Set([...minedLiterals(guard), ...extraValues, ...GENERIC_VALUES]),
   ];
+  const declaredStrings = options.declaredResultFields?.length
+    ? [
+        ...new Set(
+          extraValues.flatMap((value) =>
+            typeof value === 'string' || Number.isSafeInteger(value)
+              ? [String(value)]
+              : [],
+          ),
+        ),
+      ]
+    : [];
   const reachedContext =
     (options.discoverPayloadShape === true ||
       options.declaredResultFields !== undefined) &&
@@ -2177,6 +2210,7 @@ function probeGuardAssignment(
   const readsUnder = (
     assignment: ProbeAssignment,
     discoverShape = false,
+    collectDeclared = false,
   ): string[] => {
     coverageCheckpoint();
     const reads = new Set<string>();
@@ -2271,8 +2305,10 @@ function probeGuardAssignment(
               tag === 'o:' &&
               options.declaredResultFields?.includes(prop) &&
               !Object.hasOwn(assigned, prop)
-            )
+            ) {
               declaredField = prop;
+              if (collectDeclared) descriptorRead = `o:${prop}`;
+            }
             const payload = payloads.find((item) => item.tag === tag);
             // An assigned field cannot guide another choice, but reading it
             // must not erase an earlier unresolved descriptor-value hint.
@@ -2297,6 +2333,8 @@ function probeGuardAssignment(
               !Object.hasOwn(assigned, prop)
                 ? prop
                 : undefined;
+            if (collectDeclared && declaredField !== undefined)
+              reads.add(`o:${declaredField}`);
           }
           if (prop in target) {
             const payload = payloads.find((item) => item.tag === tag);
@@ -2461,16 +2499,35 @@ function probeGuardAssignment(
     assignment: ProbeAssignment,
     depth: number,
     deferred: boolean,
+    declaredDepth?: number,
   ): Generator<void, ProbeAssignment | undefined> {
     // Resume before evaluation so the other traversal shares every probe charge.
     yield;
     coverageCheckpoint();
-    if (probeBudget.probes > MAX_PROBES) return undefined;
-    if (passes(assignment)) return assignment;
-    if (depth >= 4) return undefined;
-    for (const key of readsUnder(assignment)) {
+    if (probeBudget.probes >= MAX_PROBES) return undefined;
+    if (declaredDepth === undefined || depth === declaredDepth) {
+      if (passes(assignment)) return assignment;
+    }
+    if (depth >= (declaredDepth ?? 4)) return undefined;
+    // Each declared-output trace runs the original predicate for guidance.
+    // It shares the allowance with concrete evaluations across all depths.
+    if (
+      options.declaredResultFields !== undefined &&
+      ++probeBudget.probes > MAX_PROBES
+    )
+      return undefined;
+    for (const key of readsUnder(
+      assignment,
+      false,
+      declaredDepth !== undefined,
+    )) {
       const tag = key.slice(0, 2);
       const field = key.slice(2);
+      if (
+        options.declaredResultFields !== undefined &&
+        (tag !== 'o:' || !options.declaredResultFields.includes(field))
+      )
+        continue;
       if (
         tag === 'c:' &&
         (options.assignContext === false ||
@@ -2500,16 +2557,21 @@ function probeGuardAssignment(
       const baseline = hasBaseline
         ? (base as Record<string, unknown>)[field]
         : undefined;
-      for (const value of candidateValues(
-        key,
-        hasBaseline,
-        baseline,
-        deferred &&
-          payload?.shapeFields?.includes(field) === true &&
-          baseline === null,
-      )) {
+      const candidates =
+        declaredDepth === undefined
+          ? candidateValues(
+              key,
+              hasBaseline,
+              baseline,
+              deferred &&
+                payload?.shapeFields?.includes(field) === true &&
+                baseline === null,
+            )
+          : new Set([...(declaredValues.get(field) ?? []), ...declaredStrings]);
+      for (const value of candidates) {
         coverageCheckpoint();
-        if (probeBudget.probes > MAX_PROBES) return undefined;
+        if (probeBudget.probes >= MAX_PROBES) return undefined;
+        if (declaredDepth !== undefined && value === baseline) continue;
         const nextDepth = depth + (hasBaseline && value === baseline ? 0 : 1);
         const next =
           tag === 'c:'
@@ -2528,9 +2590,24 @@ function probeGuardAssignment(
                   },
                 },
               };
-        const found = yield* search(next, nextDepth, deferred);
+        const found = yield* search(next, nextDepth, deferred, declaredDepth);
         if (found !== undefined) return found;
       }
+    }
+    return undefined;
+  }
+
+  if (options.declaredResultFields !== undefined) {
+    // The complete seed and the existing reached-string guidance go first.
+    // Then deepen one changed placeholder at a time under the same budget.
+    for (const limit of [undefined, 1, 2, 3, 4]) {
+      if (limit !== undefined && limit > options.declaredResultFields.length)
+        break;
+      const traversal = search(initial, 0, false, limit);
+      let step = traversal.next();
+      while (!step.done) step = traversal.next();
+      if (step.value !== undefined) return step.value;
+      if (probeBudget.probes >= MAX_PROBES) break;
     }
     return undefined;
   }
@@ -2990,9 +3067,10 @@ function coverageArmResults(
   const arms = transitionArms(node.value.invocation[outcome]);
   const guard = orderedArmPredicate(machine, arms, armIndex);
   if (guard === undefined) return [];
+  const selectedGuard = resolveGuard(machine, armGuard(arms[armIndex]));
   const shapeGuard =
     node.kind === 'child' && outcome === 'onDone'
-      ? resolveGuard(machine, armGuard(arms[armIndex]))?.run
+      ? selectedGuard?.run
       : undefined;
   const childValues =
     node.kind === 'child' && outcome === 'onDone'
@@ -3075,6 +3153,26 @@ function coverageArmResults(
       }
       continue;
     }
+    const output = base as Record<string, unknown>;
+    const description =
+      node.kind === 'acting' && outcome === 'onDone'
+        ? node.value.binding.result[String(output.guard)]
+        : undefined;
+    // The separate bare question seed audits malformed completions at a
+    // defensive arm. It never drives a declared result or a predecessor.
+    const bareQuestion =
+      includeBare &&
+      output.guard === NEEDS_BOSS_REPLY &&
+      !Object.hasOwn(output, 'question');
+    const fields =
+      !bareQuestion &&
+      description !== undefined &&
+      OUTPUT_CLAUSE.test(description)
+        ? requiredFields(description).filter(
+            (field) =>
+              field !== 'guard' && output[field] === `coverage:${field}`,
+          )
+        : undefined;
     const assignment = probeGuardAssignment(
       guard.run,
       event,
@@ -3086,25 +3184,18 @@ function coverageArmResults(
           ...(outcome === 'onError' ? { varyExisting: true } : {}),
         },
       ],
-      [...guard.probeValues, ...GENERIC_VALUES, ...candidates, ...childValues],
+      [
+        ...(fields?.length ? (selectedGuard?.probeValues ?? []) : []),
+        ...guard.probeValues,
+        ...GENERIC_VALUES,
+        ...candidates,
+        ...childValues,
+      ],
       {
         initialContext: context,
         assignContext: false,
         discoverPayloadShape: node.kind === 'child' && outcome === 'onDone',
-        ...(node.kind === 'acting' && outcome === 'onDone'
-          ? {
-              declaredResultFields: requiredFields(
-                node.value.binding.result[
-                  String((base as Record<string, unknown>).guard)
-                ] ?? '',
-              ).filter(
-                (field) =>
-                  field !== 'guard' &&
-                  (base as Record<string, unknown>)[field] ===
-                    `coverage:${field}`,
-              ),
-            }
-          : {}),
+        declaredResultFields: fields,
         ...(shapeGuard === undefined ? {} : { payloadShapeGuard: shapeGuard }),
       },
     );
@@ -3160,8 +3251,16 @@ async function replayCoveragePath(
       node.kind === 'acting'
         ? captainPublicStateId(node.value)
         : node.value.ref.stableId;
+    // A flat acting binding may use its node id instead of an input stateId.
+    const flatBinding =
+      controllerRoute === undefined &&
+      node.kind === 'acting' &&
+      node.value.binding.actor !== 'script' &&
+      node.value.ref.path.length === 1 &&
+      input.stateId === undefined &&
+      input.sourceItem === node.value.binding.sourceItem;
     if (
-      input.stateId !== stateId ||
+      (input.stateId !== stateId && !flatBinding) ||
       (controllerRoute && input.parsedDecision !== undefined)
     )
       return null;
@@ -5091,19 +5190,55 @@ function reachedBossQuestionFinding(
   return finding;
 }
 
-/** No preemption is needed to audit ordinary acting outcomes and replies. */
-async function probeNonPreemptiveActor(
+/** Audit outcomes and replies by completing the actual pending invocation. */
+async function probeReachedActor(
   machine: MachineLike,
   captain: CaptainRef,
   refs: readonly StateRef[],
   captains: readonly CaptainRef[],
   playbooks: readonly PlaybookRef[],
   candidates: readonly unknown[],
+  outcomes: readonly PlaybookOutcome[] = ['onDone', 'onError'],
 ): Promise<string[]> {
   const node: CoverageInvocation = { kind: 'acting', value: captain };
   const findings: string[] = [];
   const stateId = captainPublicStateId(captain);
   const label = `state ${stateId}`;
+  const sourceId = resolvedStateNode(machine, captain.ref)?.id;
+  function completeAtTarget(
+    actor: DrivenActor,
+    pending: PendingCoverageInvocation,
+    output: Exclude<ScriptResult, null>,
+    outcome: PlaybookOutcome,
+    index: number,
+    target: StateRef,
+  ): Promise<boolean> {
+    const before = actor.coverageTransitions.length;
+    const targetId = resolvedStateNode(machine, target)?.id;
+    const event = invocationEvent(
+      machine,
+      captain,
+      outcome === 'onDone' ? 'done' : 'error',
+    );
+    pending.complete(output);
+    return settle(
+      actor,
+      (snapshot) =>
+        atState(target)(snapshot) &&
+        actor.coverageTransitions
+          .slice(before)
+          .some(
+            (transition) =>
+              transition.sourceId === sourceId &&
+              transition.event?.type === event.type &&
+              transition.armIndex === index &&
+              targetId !== undefined &&
+              transition.targetIds.includes(targetId) &&
+              (!sameStateRef(target, captain.ref) || transition.reenter),
+          ),
+      PARALLEL_SETTLE_MS,
+    );
+  }
   const search = (
     check: (
       actor: DrivenActor,
@@ -5162,26 +5297,14 @@ async function probeNonPreemptiveActor(
                 arm.reenter !== true))
           )
             return false;
-          const before = actor.coverageTransitions.length;
-          pending.complete(outputs[0]);
           if (
-            !(await settle(
+            !(await completeAtTarget(
               actor,
-              (snapshot) =>
-                atState(target)(snapshot) &&
-                (!sameStateRef(target, captain.ref) ||
-                  actor.coverageTransitions
-                    .slice(before)
-                    .some(
-                      (transition) =>
-                        transition.sourceId ===
-                          resolvedStateNode(machine, captain.ref)?.id &&
-                        transition.armIndex === index &&
-                        transition.reenter &&
-                        transition.event?.type ===
-                          invocationEvent(machine, captain, 'done').type,
-                    )),
-              PARALLEL_SETTLE_MS,
+              pending,
+              outputs[0],
+              'onDone',
+              index,
+              target,
             ))
           )
             return false;
@@ -5237,7 +5360,7 @@ async function probeNonPreemptiveActor(
         );
     }
   }
-  for (const outcome of ['onDone', 'onError'] as const) {
+  for (const outcome of outcomes) {
     await coverageYield();
     const arms = transitionArms(captain.invocation[outcome]);
     if (outcome === 'onError' && arms.length === 0)
@@ -5288,29 +5411,13 @@ async function probeNonPreemptiveActor(
           true,
         );
         if (outputs.length === 0) return false;
-        const before = actor.coverageTransitions.length;
-        pending.complete(outputs[0]);
-        return await settle(
+        return completeAtTarget(
           actor,
-          (snapshot) =>
-            atState(target)(snapshot) &&
-            (!sameStateRef(target, captain.ref) ||
-              actor.coverageTransitions
-                .slice(before)
-                .some(
-                  (transition) =>
-                    transition.sourceId ===
-                      resolvedStateNode(machine, captain.ref)?.id &&
-                    transition.armIndex === index &&
-                    transition.reenter &&
-                    transition.event?.type ===
-                      invocationEvent(
-                        machine,
-                        captain,
-                        outcome === 'onDone' ? 'done' : 'error',
-                      ).type,
-                )),
-          PARALLEL_SETTLE_MS,
+          pending,
+          outputs[0],
+          outcome,
+          index,
+          target,
         );
       });
       if (!result.covered)
@@ -5669,6 +5776,15 @@ export function fsmCoverageTestTimeout(
         (resultKeys.includes(NEEDS_BOSS_REPLY) ? 1 : 0) +
         guardedDoneArms +
         errorArms;
+      continue;
+    }
+    if (!controller && needsDeclaredResultReplay(captain.binding)) {
+      pathSearches +=
+        resultCases +
+        (resultKeys.includes(NEEDS_BOSS_REPLY) ? 1 : 0) +
+        guardedDoneArms;
+      captainSettles += SETTLE_MS;
+      guardProbeCalls += errorArms + 1;
       continue;
     }
     if (
@@ -6407,7 +6523,7 @@ async function runFsmCoverage(
         ))
     ) {
       findings.push(
-        ...(await probeNonPreemptiveActor(
+        ...(await probeReachedActor(
           machine,
           captain,
           refs,
@@ -6422,9 +6538,25 @@ async function runFsmCoverage(
     const stateKey = state.stateId;
     const stateId = captainPublicStateId(captain);
     const candidates = [...stateCandidates, ...sourceCandidates];
+    const replayDeclared = !isController && needsDeclaredResultReplay(state);
+    if (replayDeclared) {
+      findings.push(
+        ...(await probeReachedActor(
+          machine,
+          captain,
+          refs,
+          captains,
+          playbooks,
+          candidates,
+          ['onDone'],
+        )),
+      );
+    }
     const doneEvent = invocationEvent(machine, captain, 'done');
     const errorEvent = invocationEvent(machine, captain, 'error');
-    const rawDoneArms = transitionArms(captain.invocation.onDone);
+    const rawDoneArms = replayDeclared
+      ? []
+      : transitionArms(captain.invocation.onDone);
     const onDoneArms = normalizeArms(captain.invocation.onDone);
     const proofs = new Map<string, ControllerResultProof>();
     if (
@@ -6440,7 +6572,7 @@ async function runFsmCoverage(
     // Every declared result needs an ordered arm accepting its valid output.
     // A fallback is reachable exactly when all preceding guards reject it.
     // Result names alone cannot distinguish authored failure from an orphan.
-    for (const key of Object.keys(state.result)) {
+    for (const key of replayDeclared ? [] : Object.keys(state.result)) {
       await coverageYield();
       if (controllerRoute) {
         const proof: ControllerResultProof = { used: 0 };
