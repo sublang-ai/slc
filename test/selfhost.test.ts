@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
 
 import { execFile } from 'node:child_process';
+import { mkdirSync, rmSync } from 'node:fs';
 import {
   access,
   mkdir,
@@ -20,8 +21,14 @@ import { promisify } from 'node:util';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { validateArtifactManifest } from '@sublang/playbook/artifact-environment';
-import { createConfiguredExecutor } from '../src/config.js';
+import {
+  ArtifactEnvironmentError,
+  validateArtifactManifest,
+} from '@sublang/playbook/artifact-environment';
+import {
+  createConfiguredCompiledFactory,
+  createConfiguredExecutor,
+} from '../src/config.js';
 import {
   controllerContractEvidencePath,
   readControllerContractReceipt,
@@ -30,6 +37,7 @@ import {
 } from '../src/controller-contract-evidence.js';
 import * as checker from '../src/isolated-check.js';
 import { emitEntryModule } from '../src/entry-module.js';
+import { CompilerEnvironmentError } from '../src/errors.js';
 import { managedCompilation } from '../src/managed-compilation.js';
 import { createReviewingAgent } from '../src/reviewing-agent.js';
 import {
@@ -44,7 +52,7 @@ import {
   reservedSlcPipelineDir,
   withReservedPipelines,
 } from '../src/resolver.js';
-import { runSlc, type SlcDeps } from '../src/runner.js';
+import { runSlc, type SlcDeps, type SlcResult } from '../src/runner.js';
 
 const execFileAsync = promisify(execFile);
 const { isolatedCheck } = checker;
@@ -736,6 +744,18 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
     cwd: work,
   });
 
+  const onlyAttempt = async () => {
+    const attempts = join(artDir, '.slc', 'attempts');
+    const ids = await readdir(attempts);
+    expect(ids).toHaveLength(1);
+    return join(attempts, ids[0]);
+  };
+
+  const expectRecorded = async (result: SlcResult) => {
+    const path = join(await onlyAttempt(), 'result.json');
+    expect(JSON.parse(await readFile(path, 'utf8'))).toStrictEqual(result);
+  };
+
   it.each([
     'runtime-root',
     'runtime-version',
@@ -968,6 +988,46 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
     expect(await readFile(metadata, 'utf8')).toBe(original);
   });
 
+  it('records unavailable SDK evidence from a managed pinned phase (compiler-10, verification-83)', async () => {
+    const entrySource = join(work, 'code.text.md');
+    await writeFile(entrySource, await readFile(source));
+    const isAvailable = vi.fn(async () => false);
+    const run = vi.fn(() => {
+      throw new Error('SDK preflight must prevent an Agent call');
+    });
+    const compiled = vi.fn(
+      createConfiguredCompiledFactory(
+        { agent: 'codex' },
+        { cwd: work, adapterFactory: (agent) => ({ agent, isAvailable, run }) },
+      ),
+    );
+    const result = await runSlc(['playbook.text2gears', entrySource], {
+      ...deps(),
+      resolver: () => [join(repoRoot, 'pipelines', 'playbook')],
+      compiled,
+    });
+
+    expect(compiled).toHaveBeenCalledTimes(1);
+    expect(compiled).toHaveBeenCalledWith(
+      expect.objectContaining({ phase: 'text2gears' }),
+    );
+    expect(isAvailable).toHaveBeenCalledTimes(1);
+    expect(run).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      ok: false,
+      outputs: [],
+      cause: { category: 'environment', source: 'compiler-diagnostic' },
+    });
+    const diagnostic = result.diagnostics.join('\n');
+    expect(diagnostic).toContain(
+      `phase "text2gears" failed at "${join(artDir, 'code.gears.md')}"`,
+    );
+    expect(diagnostic).toContain('selected codex adapter is unavailable');
+    expect(diagnostic).toContain('@openai/codex-sdk');
+    expect(diagnostic).toContain('restore the SLC installation');
+    await expectRecorded(result);
+  });
+
   it('retains the artifact fallback in a prepared Playbook attempt (compiler-11)', async () => {
     const message = 'executor could not start the transformation';
     const run = vi.fn<SlcDeps['executor']['run']>(async () => ({
@@ -1002,14 +1062,109 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
       ],
     });
     expect(run).toHaveBeenCalledTimes(1);
-    const ids = await readdir(attempts);
-    expect(ids).toHaveLength(1);
-    const recorded = await readFile(
-      join(attempts, ids[0], 'result.json'),
-      'utf8',
-    );
-    expect(JSON.parse(recorded)).toStrictEqual(result);
+    await expectRecorded(result);
   });
+
+  it.each([
+    'agent call stalled: compilation was aborted by the stall watchdog',
+    'interrupted: agent disconnected',
+    'environment: generated label\nunverified: generated label',
+    'checker-failed: generated label',
+    'unexpected status 401 Unauthorized',
+  ])(
+    'uses the managed artifact fallback for executor text: %s',
+    async (message) => {
+      const result = await runSlc(['playbook', source], {
+        ...deps(),
+        executor: {
+          async run() {
+            return { status: 'error', diagnostics: [message] };
+          },
+        },
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        outputs: [],
+        cause: { category: 'artifact', source: 'compiler-diagnostic' },
+      });
+      expect(result.diagnostics.join('\n')).toContain(message);
+      await expectRecorded(result);
+    },
+  );
+
+  it.each([
+    [new Error('canceled: an audit configuration fault'), 'checker-failed'],
+    [new Error('artifact: an audit configuration fault'), 'checker-failed'],
+    [new CompilerEnvironmentError('compiler preflight failed'), 'environment'],
+    [
+      new ArtifactEnvironmentError('selected environment unavailable'),
+      'environment',
+    ],
+    [
+      Object.assign(new Error('disk write failed'), { code: 'EIO' }),
+      'environment',
+    ],
+  ])(
+    'records a thrown managed failure with established evidence: %s',
+    async (error, category) => {
+      const result = await runSlc(['playbook', source], {
+        ...deps(),
+        auditConfiguration: {
+          toJSON() {
+            throw error;
+          },
+        },
+      });
+      expect(result).toStrictEqual({
+        ok: false,
+        outputs: [],
+        cause: { category, source: 'compiler-diagnostic' },
+        diagnostics: [`${category}: ${error.message}`],
+      });
+      await expectRecorded(result);
+    },
+  );
+
+  it.each(['events.jsonl', 'result.json'])(
+    'keeps the public failure and its remaining evidence when %s cannot be written',
+    async (record) => {
+      const message = 'executor failed before the invocation finished';
+      let blockedPath: string | undefined;
+      const result = await runSlc(['playbook', source], {
+        ...deps(),
+        executor: {
+          async run() {
+            blockedPath = join(await onlyAttempt(), record);
+            return { status: 'error', diagnostics: [message] };
+          },
+        },
+        progress(event) {
+          if (event.kind === 'phase-fail' && blockedPath) {
+            rmSync(blockedPath, { force: true });
+            mkdirSync(blockedPath);
+          }
+        },
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        outputs: [],
+        cause: { category: 'artifact', source: 'compiler-diagnostic' },
+      });
+      expect(result.diagnostics.join('\n')).toContain(message);
+      if (record === 'events.jsonl') await expectRecorded(result);
+      else {
+        const events = await readFile(
+          join(await onlyAttempt(), 'events.jsonl'),
+          'utf8',
+        );
+        const finish = events.trimEnd().split('\n').at(-1)!;
+        expect(JSON.parse(finish)).toMatchObject({
+          kind: 'invocation-finish',
+          data: result,
+        });
+      }
+    },
+  );
 
   it.each([
     'workspace routing discovery timed out',
@@ -1022,17 +1177,43 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
     async (message) => {
       const result = await runSlc(['playbook', source], {
         ...deps(),
-        executor: createInterpretedExecutor({
-          agent: {
-            async run() {
-              return { status: 'error', text: message };
-            },
+        executor: createConfiguredExecutor(
+          { agent: 'codex' },
+          {
+            cwd: work,
+            adapterFactory: (agent) => ({
+              agent,
+              async isAvailable() {
+                return true;
+              },
+              async *run() {
+                yield {
+                  type: 'error',
+                  agent,
+                  timestamp: 1,
+                  sessionId: 'provider-refusal',
+                  payload: { message, recoverable: false },
+                };
+                yield {
+                  type: 'done',
+                  agent,
+                  timestamp: 2,
+                  sessionId: 'provider-refusal',
+                  payload: {
+                    status: 'error',
+                    usage: { inputTokens: 0, outputTokens: 0, toolUses: 0 },
+                    durationMs: 1,
+                  },
+                };
+              },
+            }),
           },
-        }),
+        ),
       });
       expect(result.ok).toBe(false);
       expect(result.diagnostics.join('\n')).toContain(message);
       expect(result.cause?.category).toBe('environment');
+      await expectRecorded(result);
     },
   );
 
@@ -1056,7 +1237,47 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
     expect(controller.signal.aborted).toBe(true);
     expect(result.ok).toBe(false);
     expect(result.cause?.category).toBe('canceled');
+    await expectRecorded(result);
   });
+
+  it('records the primary failure and continues rollback when an accepted file cannot be restored', async () => {
+    const argv = ['playbook', source];
+    const accepted = await runSlc(argv, deps());
+    expect(accepted.ok, accepted.diagnostics.join('\n')).toBe(true);
+    const acceptedAttempt = await onlyAttempt();
+    const entry = join(work, 'code.mjs');
+    const metadata = join(artDir, 'package.json');
+    const originalMetadata = await readFile(metadata, 'utf8');
+    const message = 'compiler environment lost during the candidate build';
+
+    const failure = await runSlc([...argv, '--rebuild'], {
+      ...deps(),
+      executor: {
+        async run() {
+          await rm(entry);
+          await mkdir(entry);
+          await writeFile(metadata, originalMetadata + '\n');
+          throw new CompilerEnvironmentError(message);
+        },
+      },
+    });
+    expect(failure).toMatchObject({
+      ok: false,
+      outputs: [],
+      cause: { category: 'environment', source: 'compiler-diagnostic' },
+      diagnostics: [
+        expect.stringContaining(message),
+        expect.stringContaining(`cannot restore accepted file at ${entry}`),
+      ],
+    });
+    expect(await readFile(metadata, 'utf8')).toBe(originalMetadata);
+    const attempts = dirname(acceptedAttempt);
+    const [record] = (await readdir(attempts)).filter(
+      (id) => join(attempts, id) !== acceptedAttempt,
+    );
+    const data = await readFile(join(attempts, record, 'result.json'), 'utf8');
+    expect(JSON.parse(data)).toStrictEqual(failure);
+  }, 30000);
 
   it('restores deterministic verifier and entry outputs after all phases Reuse', async () => {
     const initial = await runSlc(['playbook', source], deps());

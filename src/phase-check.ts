@@ -9,13 +9,42 @@ import {
 import { messageOf } from './errors.js';
 import { watchProtectedPaths, type MechanicalReview } from './execution.js';
 
+interface CheckRefusal {
+  reasons: string[];
+  category: CheckFailureCategory;
+}
+
+/** Apply final protected-input observations to a required check's outcome. */
+export async function auditPhaseCheck(
+  unchanged: (() => Promise<string[]>) | undefined,
+  refusal: CheckRefusal | undefined,
+  signal?: AbortSignal,
+): Promise<CheckRefusal | undefined> {
+  try {
+    const changes = await unchanged?.();
+    if (changes?.length) return { reasons: changes, category: 'artifact' };
+    return refusal;
+  } catch (error) {
+    // This error came from host filesystem observation.
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      reasons: [
+        ...(refusal?.reasons ?? []),
+        `protected-input audit could not finish: ${message}`,
+      ],
+      category:
+        refusal?.category ?? (signal?.aborted ? 'canceled' : 'checker-failed'),
+    };
+  }
+}
+
 /** Preserve the outcome of a required phase check through its final input audit. */
 export async function verifyPhaseCheck(
   check: MechanicalReview,
   protectedPaths: readonly string[] | undefined,
   description: string,
   signal?: AbortSignal,
-): Promise<{ reasons: string[]; category: CheckFailureCategory } | undefined> {
+): Promise<CheckRefusal | undefined> {
   const exception = (error: unknown) => {
     const message = messageOf(error);
     return {
@@ -37,11 +66,7 @@ export async function verifyPhaseCheck(
     } catch (error) {
       refusal = exception(error);
     }
-    // An observed mutation takes precedence even when the checker threw.
-    const changes = await unchanged?.();
-    return changes?.length
-      ? { reasons: changes, category: 'artifact' }
-      : refusal;
+    return auditPhaseCheck(unchanged, refusal, signal);
   } catch (error) {
     return exception(error);
   }

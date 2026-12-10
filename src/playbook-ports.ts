@@ -23,6 +23,7 @@
  * injected transports. See specs/packages/phase-execution.md.
  */
 
+import { CompilerEnvironmentError, messageOf } from './errors.js';
 import type { MechanicalReview } from './execution.js';
 import type { AgentClient, AgentRunResult } from './interpreter.js';
 import type {
@@ -39,6 +40,8 @@ import type {
 export interface PlaybookPortsAdapter extends CompatiblePlaybookPorts {
   /** Returns collected status/operational telemetry and clears the buffer. */
   drainDiagnostics(): string[];
+  /** Matches a terminal runtime error to a still-outstanding environment failure. */
+  isPortEnvironmentError(message: string): boolean;
 }
 
 /**
@@ -102,6 +105,7 @@ export function createPlaybookPorts(opts: {
 }): PlaybookPortsAdapter {
   const diagnostics: string[] = [];
   const players = new Map<string, AgentClient>();
+  const environmentErrors = new Map<string, string>();
   let captainGate: Promise<void> = Promise.resolve();
   const playerFor = (playerId: string): AgentClient => {
     if (typeof opts.player !== 'function') return opts.player;
@@ -121,21 +125,25 @@ export function createPlaybookPorts(opts: {
       options?: PlayerCallOptions,
     ): Promise<PlayerResult> {
       opts.beforeAgentCall?.();
-      const result = await playerFor(playerId).run({
-        prompt: [
-          prompt,
-          opts.definitionContext,
-          opts.updateContext,
-          opts.playerClarification,
-        ]
-          .filter((part): part is string => part !== undefined)
-          .join('\n\n'),
-        model: opts.models?.[playerId] ?? opts.defaultModel,
-        cwd: opts.cwd,
-        ...(options !== undefined ? { resume: options.resume } : {}),
-        signal,
-      });
+      const role = `player:${playerId}`;
+      const result = await runAgent(role, () =>
+        playerFor(playerId).run({
+          prompt: [
+            prompt,
+            opts.definitionContext,
+            opts.updateContext,
+            opts.playerClarification,
+          ]
+            .filter((part): part is string => part !== undefined)
+            .join('\n\n'),
+          model: opts.models?.[playerId] ?? opts.defaultModel,
+          cwd: opts.cwd,
+          ...(options !== undefined ? { resume: options.resume } : {}),
+          signal,
+        }),
+      );
       const performed = toPlayerResult(result, signal);
+      recordEnvironmentResult(role, result, performed.error);
       opts.onPerformingResult?.(performed);
       return performed;
     },
@@ -163,21 +171,26 @@ export function createPlaybookPorts(opts: {
           : prompt;
       return withSerialCaptain(signal, async () => {
         opts.beforeAgentCall?.();
-        const result = await opts.judge.run({
-          prompt: transported,
-          model: opts.defaultModel,
-          cwd: opts.cwd,
-          resume: isolation.resume,
-          ...(isolation.allowedTools === undefined
-            ? // Only the performing call produces the artifact the host's
-              // deterministic gate reviews (DR-029, phase-execution-25).
-              opts.mechanicalReview === undefined
-              ? {}
-              : { mechanicalReview: opts.mechanicalReview }
-            : { allowedTools: isolation.allowedTools }),
-          signal,
-        });
+        const role =
+          isolation.allowedTools === undefined ? 'captain' : 'routing';
+        const result = await runAgent(role, () =>
+          opts.judge.run({
+            prompt: transported,
+            model: opts.defaultModel,
+            cwd: opts.cwd,
+            resume: isolation.resume,
+            ...(isolation.allowedTools === undefined
+              ? // Only the performing call produces the artifact the host's
+                // deterministic gate reviews (DR-029, phase-execution-25).
+                opts.mechanicalReview === undefined
+                ? {}
+                : { mechanicalReview: opts.mechanicalReview }
+              : { allowedTools: isolation.allowedTools }),
+            signal,
+          }),
+        );
         const performed = toCaptainResult(result, signal);
+        recordEnvironmentResult(role, result, performed.error);
         if (isolation.allowedTools === undefined)
           opts.onPerformingResult?.(performed);
         return performed;
@@ -187,21 +200,25 @@ export function createPlaybookPorts(opts: {
     async callJudge(prompt: string, signal: AbortSignal): Promise<string> {
       return withSerialCaptain(signal, async () => {
         opts.beforeAgentCall?.();
-        const result = await opts.judge.run({
-          prompt,
-          model: opts.defaultModel,
-          cwd: opts.cwd,
-          // Host-owned adjudication isolation: a fresh conversation and the
-          // empty allowlist asking for no tools, which the transport forwards
-          // only to an adapter that can enforce one (phase-execution-31).
-          resume: false,
-          allowedTools: [],
-          signal,
-        });
+        const result = await runAgent('judge', () =>
+          opts.judge.run({
+            prompt,
+            model: opts.defaultModel,
+            cwd: opts.cwd,
+            // Host-owned adjudication isolation: a fresh conversation and the
+            // empty allowlist asking for no tools, which the transport forwards
+            // only to an adapter that can enforce one (phase-execution-31).
+            resume: false,
+            allowedTools: [],
+            signal,
+          }),
+        );
         if (result.status !== 'success') {
-          throw new Error(
+          const error = new Error(
             `judge did not complete (${result.status})${result.text ? `: ${result.text}` : ''}`,
           );
+          recordEnvironmentResult('judge', result, error.message);
+          throw error;
         }
         return result.text;
       });
@@ -228,7 +245,40 @@ export function createPlaybookPorts(opts: {
     drainDiagnostics(): string[] {
       return diagnostics.splice(0);
     },
+
+    isPortEnvironmentError(message: string): boolean {
+      return Array.from(environmentErrors.values()).includes(message);
+    },
   };
+
+  async function runAgent(
+    role: string,
+    call: () => Promise<AgentRunResult>,
+  ): Promise<AgentRunResult> {
+    environmentErrors.delete(role);
+    try {
+      return await call();
+    } catch (error) {
+      if (error instanceof CompilerEnvironmentError)
+        environmentErrors.set(role, messageOf(error));
+      throw error;
+    }
+  }
+
+  // Player and Captain error strings are part of the Playbook ABI. Keep
+  // environment evidence host-side and associate it with the exact port error.
+  function recordEnvironmentResult(
+    role: string,
+    result: AgentRunResult,
+    error: string | undefined,
+  ): void {
+    if (
+      result.status === 'error' &&
+      result.failureCategory === 'environment' &&
+      error !== undefined
+    )
+      environmentErrors.set(role, error);
+  }
 
   /**
    * Streams a non-trace line live when the host configured a sink, otherwise

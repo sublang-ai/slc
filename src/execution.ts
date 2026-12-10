@@ -49,10 +49,7 @@ import {
   messageOf,
 } from './errors.js';
 import type { ClarificationQuestion } from './clarification.js';
-import {
-  isTransportRefusal,
-  type CheckFailureCategory,
-} from './check-report.js';
+import { type CheckFailureCategory } from './check-report.js';
 import { PhaseError } from './phase.js';
 import { PipelineError } from './pipeline.js';
 
@@ -184,7 +181,8 @@ export type ExecutorStatus = 'ok' | 'blocked' | 'error' | 'clarification';
 
 /** The outcome an executor returns, with diagnostics drained for every status. */
 export type ExecutorResult =
-  | { status: 'ok' | 'blocked' | 'error'; diagnostics: string[] }
+  | { status: 'ok' | 'blocked'; diagnostics: string[] }
+  | { status: 'error'; diagnostics: string[]; failureCategory?: 'environment' }
   | {
       status: 'clarification';
       diagnostics: string[];
@@ -321,13 +319,8 @@ export async function runPhase(opts: {
     result.status !== 'clarification'
   ) {
     reasons.push(...reasonsFor(result));
-    if (
-      result.status === 'error' &&
-      result.diagnostics.some((diagnostic) =>
-        diagnostic.split('\n').some(isTransportRefusal),
-      )
-    )
-      checkCategory ??= 'environment';
+    if (result.status === 'error' && result.failureCategory === 'environment')
+      checkCategory ??= result.failureCategory;
   }
 
   const checkReasons: string[] = [];

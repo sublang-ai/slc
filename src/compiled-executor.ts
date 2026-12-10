@@ -409,6 +409,7 @@ export function createCompiledExecutor(opts: {
         definition,
         () => latestPerformingText,
         () => sourceQuestion,
+        adapter.isPortEnvironmentError,
       );
       const result = mapVoidContractFailedState(
         driven,
@@ -477,6 +478,7 @@ async function drivePhase(
   definition: string | undefined,
   latestPerformingText: () => string | undefined,
   sourceQuestion: () => ExecutorResult | undefined,
+  isPortEnvironmentError: (message: string) => boolean,
 ): Promise<PhaseResult> {
   let runtime: CompatiblePlaybookRuntime;
   try {
@@ -510,16 +512,20 @@ async function drivePhase(
     ) {
       return question;
     }
+    const reason = signal.aborted ? undefined : messageOf(error);
     return {
       status: 'error',
       diagnostics: [
-        signal.aborted
+        reason === undefined
           ? 'compiled run aborted'
-          : `compiled run failed: ${messageOf(error)}`,
+          : `compiled run failed: ${reason}`,
         ...(disposal === undefined
           ? []
           : [`compiled runtime disposal also failed: ${messageOf(disposal)}`]),
       ],
+      ...(reason !== undefined && isPortEnvironmentError(reason)
+        ? { failureCategory: 'environment' }
+        : {}),
     };
   }
 
@@ -545,6 +551,7 @@ async function drivePhase(
     produced,
     runtimeContract,
     latestPerformingText(),
+    isPortEnvironmentError,
   );
 }
 
@@ -745,6 +752,7 @@ function mapRuntimeOutcome(
   produced: boolean,
   contract: RuntimeContractProfile,
   performingText: string | undefined,
+  isPortEnvironmentError: (message: string) => boolean,
 ): PhaseResult {
   if (contract === 'legacy' || contract === 'session-v1') {
     return result === undefined
@@ -768,7 +776,16 @@ function mapRuntimeOutcome(
       diagnostics: ['compiled runtime returned an invalid run result'],
     };
   }
-  return structuredOutputResult(result, produced, performingText);
+  const mapped = structuredOutputResult(result, produced, performingText);
+  if (
+    mapped.status === 'error' &&
+    result.outcome === 'failed' &&
+    result.error !== undefined &&
+    isPortEnvironmentError(result.error.message)
+  ) {
+    return { ...mapped, failureCategory: 'environment' };
+  }
+  return mapped;
 }
 
 function phaseSessionIdentity(identity: {
