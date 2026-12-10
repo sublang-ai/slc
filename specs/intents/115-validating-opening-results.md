@@ -5,8 +5,8 @@
 
 ## Status
 
-Planned on `fix/coverage-valid-opening-results` against the reviewed design at `6effa7d`.
-Task 1 is next.
+Task 1 is implemented on `fix/coverage-valid-opening-results` against the reviewed design at `6effa7d`.
+Task 2 is next.
 Boss handles publication of the local branch.
 
 ## Intent
@@ -17,7 +17,7 @@ Keep the original guards, real public entry, ordered transitions and finite sear
 
 ## Deliverables
 
-- [ ] Bounded string candidates shared by declared-result checks, ordered-arm checks and predecessor replay.
+- [x] Bounded string candidates shared by declared-result checks, ordered-arm checks and predecessor replay.
 - [ ] Reuse of completed unsuccessful searches with equivalent inputs and actionable findings on exhaustion.
 - [ ] Predecessor and script replay that reaches later transitions and obtains evidence from repeated child calls.
 - [ ] Literal child-input checks that distinguish a demonstrated substitution defect from a pending proof.
