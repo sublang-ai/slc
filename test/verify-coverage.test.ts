@@ -5901,7 +5901,7 @@ describe('checkFsmCoverage (verification-6)', () => {
         machine: parallelMachine({ unreachableJoin: true }),
       }),
     ).toContain(
-      'parallel state parallelRound: onDone join arm 0 could not be exercised under bounded branch-result probing',
+      'parallel state parallelRound: onDone join arm 0 could not be exercised under bounded branch-result probing: exhausted 64-attempt path budget',
     );
   });
 

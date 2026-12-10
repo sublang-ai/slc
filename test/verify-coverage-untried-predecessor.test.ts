@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
 
+import { randomUUID } from 'node:crypto';
+
 import { expect, it } from 'vitest';
 import { assign, fromPromise, setup } from 'xstate';
 
@@ -16,9 +18,11 @@ interface AuditQuestion {
 
 interface AuditContext {
   entryEvent?: string;
+  requestId?: string;
   predecessor?: 'cached' | 'validated';
   pendingBossQuestion?: AuditQuestion;
   answers: string[];
+  acknowledgedAt?: Date;
 }
 
 interface AuditEvidence {
@@ -26,7 +30,11 @@ interface AuditEvidence {
   completions: AuditContext[];
 }
 
-function auditMachine(evidence: AuditEvidence, shadowed: boolean) {
+function auditMachine(
+  evidence: AuditEvidence,
+  shadowed: boolean,
+  opaque: boolean,
+) {
   const acceptsAudit = ({
     context,
     event,
@@ -68,7 +76,11 @@ function auditMachine(evidence: AuditEvidence, shadowed: boolean) {
         on: {
           START: {
             target: 'choose',
-            actions: assign({ entryEvent: ({ event }) => event.type }),
+            actions: assign({
+              entryEvent: ({ event }) => event.type,
+              // Every actual START gets a different id, held across replies.
+              requestId: () => randomUUID(),
+            }),
           },
         },
       },
@@ -211,6 +223,10 @@ function auditMachine(evidence: AuditEvidence, shadowed: boolean) {
                 context.predecessor === 'validated'
                   ? [...context.answers, event.answer]
                   : context.answers,
+              acknowledgedAt: ({ context }) =>
+                opaque && context.predecessor === 'validated'
+                  ? new Date(0)
+                  : context.acknowledgedAt,
             }),
           },
         },
@@ -224,23 +240,52 @@ function auditMachine(evidence: AuditEvidence, shadowed: boolean) {
   });
 }
 
-it.each([false, true])(
-  'reaches the audit via fresh data under a tight path budget (shadowed %s)',
-  async (shadowed) => {
+it.each([
+  { shadowed: false, opaque: false, maxInvocations: 6 },
+  { shadowed: false, opaque: true, maxInvocations: 6 },
+  { shadowed: true, opaque: false, maxInvocations: 6 },
+  { shadowed: false, opaque: false, maxInvocations: 5 },
+])(
+  'rotates past stalled replies with $maxInvocations invocations (shadowed $shadowed, opaque context $opaque)',
+  async ({ shadowed, opaque, maxInvocations }) => {
     const evidence: AuditEvidence = { arrivals: [], completions: [] };
     const findings = await checkFsmCoverage(
-      { machine: auditMachine(evidence, shadowed) },
+      { machine: auditMachine(evidence, shadowed, opaque) },
       {
         artifactSchema: 3,
-        coverage: { maxInvocations: 6, maxAttempts: 16 },
+        coverage: { maxInvocations, maxAttempts: 16 },
       },
     );
 
     expect(evidence.arrivals[0]).toMatchObject({
       entryEvent: 'START',
+      requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
       predecessor: 'cached',
       answers: [],
     });
+    expect(evidence.arrivals).toContainEqual(
+      expect.objectContaining({
+        requestId: expect.any(String),
+        predecessor: 'cached',
+        answers: [],
+        pendingBossQuestion: expect.objectContaining({ questionId: 'audit' }),
+      }),
+    );
+    expect(
+      new Set(evidence.arrivals.map(({ requestId }) => requestId)).size,
+    ).toBeGreaterThan(1);
+    if (maxInvocations === 5) {
+      expect(findings).toEqual([
+        expect.stringMatching(
+          /^state audit: result "audited" remains unproved:.*5-invocation path depth/,
+        ),
+        expect.stringMatching(
+          /^state audit: onDone arm 0 remains unproved:.*5-invocation path depth/,
+        ),
+      ]);
+      expect(evidence.completions).toEqual([]);
+      return;
+    }
     if (shadowed) {
       expect(findings).toEqual([
         expect.stringMatching(/^state audit: onDone arm 1 remains unproved:/),
@@ -251,8 +296,10 @@ it.each([false, true])(
     expect(findings).toEqual([]);
     expect(evidence.completions).toContainEqual({
       entryEvent: 'START',
+      requestId: expect.any(String),
       predecessor: 'validated',
       answers: [expect.stringMatching(/\S/), expect.stringMatching(/\S/)],
+      acknowledgedAt: opaque ? new Date(0) : undefined,
       pendingBossQuestion: {
         questionId: 'audit',
         resumeStateId: 'audit',

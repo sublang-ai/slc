@@ -4497,6 +4497,7 @@ function reachedTemplateMatch(
   fixed: ReadonlyMap<string, string>,
   omitLabels = false,
   evidence?: { exhausted?: boolean; token?: string },
+  provedSpellings?: ReadonlySet<string>,
 ): Map<string, string> | undefined {
   type Part =
     | { literal: string; blank?: boolean }
@@ -4568,6 +4569,13 @@ function reachedTemplateMatch(
     let consumed = false;
     for (const value of new Set(candidates)) {
       if (attempts > 4096) break;
+      if (
+        provedSpellings !== undefined &&
+        value === part.token &&
+        requiredRelays.has(part.token) &&
+        !provedSpellings.has(part.token)
+      )
+        continue;
       const ends =
         part.quoted && value.includes('\n')
           ? literalChildTextEnds(quotedChildPayload(value), text, offset)
@@ -5162,6 +5170,7 @@ export class ReachedLiteralChildChecks {
       text: string,
       candidates: string[],
       fixed: Map<string, string>,
+      provedSpellings?: ReadonlySet<string>,
     ): Map<string, string> | undefined => {
       const evidence: { exhausted?: boolean; token?: string } = {};
       const result = reachedTemplateMatch(
@@ -5172,12 +5181,17 @@ export class ReachedLiteralChildChecks {
         fixed,
         work.emptyLabels !== 'kept',
         evidence,
+        provedSpellings,
       );
       if (result === undefined) {
         if (evidence.exhausted)
           work.unverified = 'exhausted 4,096 reached-template matching steps';
         else if (inspectionFailure !== undefined)
           work.unverified = inspectionFailure;
+        else if (provedSpellings !== undefined)
+          work.failure =
+            'prints a required relay unchanged at reached entry without observable substitution' +
+            (evidence.token ? ` when matching ${evidence.token}` : '');
         else
           work.failure =
             'does not preserve the complete expanded GEARS child-input composition at reached entry' +
@@ -5187,7 +5201,9 @@ export class ReachedLiteralChildChecks {
     };
     // A provisional match can refute text which has no admissible rendering.
     // Acceptance still needs a consistent mapping from real reads and probes.
-    if (!match(actual.text, payloads, new Map())) return;
+    const provisional = match(actual.text, payloads, new Map());
+    if (!provisional) return;
+    const provedSpellings = new Set<string>();
     const tokensFor = (fields: readonly string[]): string => {
       const tokens = [...work.mapping]
         .filter(([, field]) => fields.includes(field))
@@ -5222,6 +5238,8 @@ export class ReachedLiteralChildChecks {
       if (kind === 'json') work.structured.add(field);
       if (kind === 'list') work.lists.add(field);
       influences.add(field);
+      if (work.requiredRelays.has(token) && fieldText(field) === token)
+        provedSpellings.add(token);
       return true;
     };
     const probedStructures = new Set<object>();
@@ -5357,6 +5375,18 @@ export class ReachedLiteralChildChecks {
         if (!acceptMapping(token, field, 'scalar')) return;
       }
     }
+    // A control can have the token's spelling without supplying its value.
+    // Keep other complete parses eligible if the first match was ambiguous.
+    if (
+      [...provisional].some(
+        ([token, value]) =>
+          token === value &&
+          work.requiredRelays.has(token) &&
+          !provedSpellings.has(token),
+      ) &&
+      !match(actual.text, payloads, new Map(), provedSpellings)
+    )
+      return;
     // Do not merge cases by read paths: a later mapping may reveal an unread
     // nonempty payload in an earlier context. Every actual case is validated.
     work.cases.push({

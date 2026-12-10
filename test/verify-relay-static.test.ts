@@ -247,6 +247,50 @@ describe('static literal-child relay classification', () => {
     },
   );
 
+  it.each([false, true])(
+    'checks the substitution when a control has the same spelling as the relay (substitutes payload: %s)',
+    async (substitutes) => {
+      const { machine } = fixture(
+        (context) => {
+          if (context.mode !== '<request>') return 'Waiting for public entry.';
+          return substitutes ? rawRequest(context) : template;
+        },
+        { mode: 'waiting' },
+        { mode: '<request>', request: '<request>' },
+      );
+      expect(await inputAtEntry(machine)).toBe(template);
+      const findings = await checkGearsFsmArtifact(source(template), {
+        machine,
+      });
+      if (substitutes) expect(findings).toEqual([]);
+      else {
+        expect(checkFailureCategory(findings)).toBe('artifact');
+        expect(findings).toContainEqual(
+          expect.stringMatching(/REVIEW-1: .*reached entry.*<request>/),
+        );
+      }
+    },
+  );
+
+  it('reports the missing observable substitution when the payload also selects the token-only branch', async () => {
+    const { machine } = fixture(
+      (context) =>
+        context.request === '<request>'
+          ? rawRequest(context)
+          : 'Waiting for public entry.',
+      { request: 'waiting' },
+      { request: '<request>' },
+    );
+    expect(await inputAtEntry(machine)).toBe(template);
+    const findings = await checkGearsFsmArtifact(source(template), { machine });
+    expect(checkFailureCategory(findings)).toBe('artifact');
+    expect(findings).toContainEqual(
+      expect.stringMatching(
+        /unchanged at reached entry without observable substitution.*<request>/,
+      ),
+    );
+  });
+
   it('reports a reached substitution defect when the entry branch also encodes the string', async () => {
     const render = (context: Context): string => {
       const encoded = context.mode === 'waiting' || context.mode === 'ready';
