@@ -24,14 +24,15 @@ Even after a valid opening, repeated script statuses and question loops can cons
 - Give each predecessor result and arm a representative before exploring alternative script statuses for that pair. Retain later statuses that can establish different downstream context. After an unsuccessful arrival, favor shorter paths through an untried immediate predecessor over another direct arrival through a tried predecessor within the same root family. Graph distance orders work and supplies no reachability evidence [[verification-6](../packages/verification.md#verification-6)].
 - Once a transition is proved, spend its remaining search allowance on paths through the child whose input still needs evidence. Preserve every pending case and the 64-case bound. Identical first-call text can conceal different values for a relay whose mapping becomes known later [[verification-39](../packages/verification.md#verification-39)].
 - In literal child input, preserve each supplied LF or CRLF. An empty continuation may carry either `>` or `> `. A nonempty continuation carries `> ` before its exact content [[2]]. A reached case that contradicts the template is an artifact defect. A missing witness or an exhausted search remains unverified [[verification-73](../packages/verification.md#verification-73)].
-- A string supplied by a static probe for an absent field cannot establish that field's runtime type. Defer a mismatch that depends on that assumption to reached input. If another established defect stops conformance before replay, report that defect and identify the outstanding relay as unverified [[verification-39](../packages/verification.md#verification-39)].
+- For a function-valued child input, defer a whole-template mismatch to bounded replay. A known control type cannot establish which branch the real entry selects, and a probe string cannot establish an absent field's type. Report a slot defect immediately only when the substitution evidence is independent of both assumptions. If another established defect stops conformance before replay, report that defect and identify the outstanding relay as unverified [[verification-39](../packages/verification.md#verification-39)].
 
 ## Consequences
 
 An integer-only guard or a string format outside the admitted pool can still exhaust the search.
 Even when a valid pair is in the pool, reading several already-valid fields before the deciding fields can exhaust the finite probe allowance before the pair is tried.
 Field names, annotation prose and artifact-authored assertions of success give no authority to invent a domain value.
-An overly permissive validator or a failure routed to a reachable success state can pass transition coverage. Detecting either requires an independent expectation for the input and its destination, such as Playbook's public-entry replay assertions.
+An overly permissive validator or a failure routed to a reachable success state can pass transition coverage.
+Detecting either requires an independent expectation for the input and its destination, such as Playbook's public-entry replay assertions.
 
 ## References
 
