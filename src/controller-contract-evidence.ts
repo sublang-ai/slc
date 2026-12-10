@@ -21,7 +21,7 @@ import {
   resolveControllerCompletionContract,
   type ControllerCompletionContract,
 } from './controller-contract-value.js';
-import { errorCode, messageOf } from './errors.js';
+import { CompilerEnvironmentError, errorCode, messageOf } from './errors.js';
 import { hashBytes, isHash } from './hash.js';
 import { VERIFIER_SUPPORT_DIR } from './verify-support.js';
 
@@ -58,7 +58,7 @@ export function serializeControllerContractEvidence(
 }
 
 function unsupported(detail: string): Error {
-  return new Error(
+  return new CompilerEnvironmentError(
     `environment: unsupported controller completion contract: ${detail}. ` +
       'Use a compatible gears2fsm.md and link.md definition pair and checker.',
   );
@@ -206,7 +206,9 @@ export async function resolveDefinitionControllerContract(
       paths,
     );
   } catch (error) {
-    throw new Error(`environment: ${messageOf(error)}`, { cause: error });
+    throw new CompilerEnvironmentError(`environment: ${messageOf(error)}`, {
+      cause: error,
+    });
   }
 }
 

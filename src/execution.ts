@@ -43,9 +43,18 @@ import {
   sep,
 } from 'node:path';
 
-import { errorCode, isAbsentPathError, messageOf } from './errors.js';
+import {
+  CompilerEnvironmentError,
+  isAbsentPathError,
+  messageOf,
+} from './errors.js';
 import type { ClarificationQuestion } from './clarification.js';
-import type { CheckFailureCategory } from './check-report.js';
+import {
+  isTransportRefusal,
+  type CheckFailureCategory,
+} from './check-report.js';
+import { PhaseError } from './phase.js';
+import { PipelineError } from './pipeline.js';
 
 /** An opaque link option pair (pipeline-14), structurally compatible with the CLI's LinkOption. */
 export interface LinkOptionPair {
@@ -269,13 +278,13 @@ export async function runPhase(opts: {
   ];
 
   let targetBefore: TargetObservation;
+  let checkProtectedPaths: () => Promise<string[]>;
   try {
     targetBefore = await inspectTarget(target, targetProtectedPaths);
+    checkProtectedPaths = await watchProtectedPaths(protectedPaths);
   } catch (error) {
     return failure(phase, target, [messageOf(error)]);
   }
-
-  const checkProtectedPaths = await watchProtectedPaths(protectedPaths);
 
   if (opts.beforeExecute) {
     try {
@@ -302,6 +311,8 @@ export async function runPhase(opts: {
     result = await executor.run(executionRequest, signal);
   } catch (error) {
     reasons.push(`executor threw: ${messageOf(error)}`);
+    if (error instanceof CompilerEnvironmentError)
+      checkCategory ??= 'environment';
   }
 
   if (
@@ -310,6 +321,13 @@ export async function runPhase(opts: {
     result.status !== 'clarification'
   ) {
     reasons.push(...reasonsFor(result));
+    if (
+      result.status === 'error' &&
+      result.diagnostics.some((diagnostic) =>
+        diagnostic.split('\n').some(isTransportRefusal),
+      )
+    )
+      checkCategory ??= 'environment';
   }
 
   const checkReasons: string[] = [];
@@ -329,7 +347,9 @@ export async function runPhase(opts: {
           );
         }
       } catch (error) {
-        checkReasons.push(messageOf(error));
+        (error instanceof TargetContractError ? checkReasons : reasons).push(
+          messageOf(error),
+        );
       }
     }
   }
@@ -337,13 +357,21 @@ export async function runPhase(opts: {
   // Protected inputs and chain definitions are re-checked after any outcome, so
   // a mutation is caught even when the executor blocks, errors, or throws
   // (phase-execution-5, phase-execution-6).
-  checkReasons.push(...(await checkProtectedPaths()));
+  try {
+    checkReasons.push(...(await checkProtectedPaths()));
+  } catch (error) {
+    reasons.push(messageOf(error));
+  }
 
   if (opts.revalidate) {
     try {
       await opts.revalidate();
     } catch (error) {
-      checkReasons.push(
+      const diagnostics =
+        error instanceof PhaseError || error instanceof PipelineError
+          ? checkReasons
+          : reasons;
+      diagnostics.push(
         `pipeline chain is no longer valid: ${messageOf(error)}`,
       );
     }
@@ -358,7 +386,9 @@ export async function runPhase(opts: {
         );
       }
     } catch (error) {
-      checkReasons.push(messageOf(error));
+      (error instanceof TargetContractError ? checkReasons : reasons).push(
+        messageOf(error),
+      );
     }
   }
 
@@ -407,12 +437,20 @@ export function phaseProtectedPaths(
 export async function watchProtectedPaths(
   paths: readonly string[],
 ): Promise<() => Promise<string[]>> {
-  const before = await snapshot(paths);
+  const before = await Promise.all(paths.map(pathIdentity));
   return async () => {
-    const after = await snapshot(paths);
-    return paths
-      .filter((path) => before.get(path) !== after.get(path))
-      .map((path) => `protected path "${path}" changed during the run`);
+    const after = await Promise.allSettled(paths.map(pathIdentity));
+    const changes = paths.flatMap((path, index) => {
+      const result = after[index];
+      return result.status === 'fulfilled' && before[index] !== result.value
+        ? [`protected path "${path}" changed during the run`]
+        : [];
+    });
+    // Insufficient filesystem access cannot establish a write-scope violation.
+    // Preserve any mutation independently observed on another protected path.
+    const unreadable = after.find((result) => result.status === 'rejected');
+    if (!changes.length && unreadable) throw unreadable.reason;
+    return changes;
   };
 }
 
@@ -445,15 +483,6 @@ function failure(
   };
 }
 
-async function snapshot(
-  paths: readonly string[],
-): Promise<Map<string, string>> {
-  const entries = await Promise.all(
-    paths.map(async (path) => [path, await pathIdentity(path)] as const),
-  );
-  return new Map(entries);
-}
-
 /**
  * Returns a deterministic identity for one protected path. The kind prefix
  * keeps a missing path, a file, and a directory distinct; directory identities
@@ -470,7 +499,7 @@ async function pathIdentity(path: string): Promise<string> {
     return identityForInfo(path, rootInfo);
   } catch (error) {
     if (isAbsentPathError(error)) return 'missing';
-    return `unreadable:${errorCode(error)}`;
+    throw error;
   }
 }
 
@@ -479,7 +508,7 @@ async function followedPathIdentity(path: string): Promise<string> {
     return await identityForInfo(path, await stat(path));
   } catch (error) {
     if (isAbsentPathError(error)) return 'missing';
-    return `unreadable:${errorCode(error)}`;
+    throw error;
   }
 }
 
@@ -564,13 +593,15 @@ async function inspectTarget(
   try {
     targetInfo = await lstat(lexical);
     if (targetInfo.isSymbolicLink()) {
-      throw new Error(`target "${target}" is a symbolic link`);
+      throw new TargetContractError(`target "${target}" is a symbolic link`);
     }
     if (!targetInfo.isFile()) {
-      throw new Error(`target "${target}" is not a regular file`);
+      throw new TargetContractError(`target "${target}" is not a regular file`);
     }
     if (targetInfo.nlink !== 1) {
-      throw new Error(`target "${target}" has multiple hard links`);
+      throw new TargetContractError(
+        `target "${target}" has multiple hard links`,
+      );
     }
     exists = true;
   } catch (error) {
@@ -586,7 +617,9 @@ async function inspectTarget(
       resolve(input),
     );
     if (conflict) {
-      throw new Error(`target "${target}" aliases protected input "${input}"`);
+      throw new TargetContractError(
+        `target "${target}" aliases protected input "${input}"`,
+      );
     }
   }
   return { path: physical, exists };
@@ -632,7 +665,9 @@ async function aliasesProtectedPath(
   );
 }
 
-class ImpossiblePathError extends Error {
+class TargetContractError extends Error {}
+
+class ImpossiblePathError extends TargetContractError {
   constructor(
     message: string,
     readonly blocker?: { path: string; info: Stats },
@@ -695,7 +730,9 @@ function rejectReservedTarget(
     parts.includes('.slc') ||
     (!opts.allowVerifierOutput && parts.includes('.slc-verify'))
   ) {
-    throw new Error(`target "${display}" enters a host-owned slc directory`);
+    throw new TargetContractError(
+      `target "${display}" enters a host-owned slc directory`,
+    );
   }
 }
 

@@ -43,11 +43,11 @@ import {
   serializeControllerContractEvidence,
   writeControllerContractReceipt,
 } from './controller-contract-evidence.js';
+import { verifyPhaseCheck } from './phase-check.js';
 import { managedCompilation } from './managed-compilation.js';
 import {
   checkExceptionCategory,
   checkFailureCategory,
-  diagnosticFailureCategory,
   type CheckFailureCategory,
 } from './check-report.js';
 import {
@@ -55,7 +55,7 @@ import {
   reconcileLinkObjectImportSpecifiers,
   unresolvableRelativeImports,
 } from './emitted-imports.js';
-import { messageOf } from './errors.js';
+import { CompilerEnvironmentError, messageOf } from './errors.js';
 import {
   assertSafeTarget,
   type ExecuteRequest,
@@ -272,7 +272,10 @@ async function runSlcCore(
     }
   } catch (error) {
     const message = messageOf(error);
-    return failure(message, diagnosticFailureCategory([message], deps.signal));
+    return failure(
+      message,
+      error instanceof CompilerEnvironmentError ? 'environment' : undefined,
+    );
   }
 }
 
@@ -729,7 +732,7 @@ async function runCompletion(
       protectedInputs,
     })),
     complete: async (_result, guardTarget) => {
-      const unchanged = await watchProtectedPaths(protectedInputs);
+      let unchanged: (() => Promise<string[]>) | undefined;
       const pending = new Map<string, string>();
       const prepare: ArtifactWriter = async (path, content) => {
         if (pending.has(path))
@@ -740,6 +743,7 @@ async function runCompletion(
       let category: CheckFailureCategory | undefined;
       let prepared: SlcResult | undefined;
       try {
+        unchanged = await watchProtectedPaths(protectedInputs);
         deps.signal?.throwIfAborted();
         // The emitted entry must load the very FSM bytes checked below: refuse
         // a JavaScript edge, and require a value import of the TypeScript FSM.
@@ -845,10 +849,15 @@ async function runCompletion(
             : `completion checks could not finish: ${message}`,
         ];
       }
-      const changes = await unchanged();
-      if (changes.length > 0) {
-        findings = changes;
-        category = 'artifact';
+      try {
+        const changes = await unchanged?.();
+        if (changes?.length) {
+          findings = changes;
+          category = 'artifact';
+        }
+      } catch (error) {
+        findings = [messageOf(error)];
+        category = checkExceptionCategory(findings[0], deps.signal);
       }
       if (findings.length > 0)
         return failure(
@@ -2037,25 +2046,35 @@ async function executeSteps(
           step.compileFidelity?.bind(undefined, false),
           step.linkFidelity,
         ].filter((check): check is MechanicalReview => check !== undefined);
-        const checkProtected = await watchProtectedPaths(protectedInputs);
-        let findings: readonly string[] = [];
-        for (const check of checks) {
-          findings = await check();
-          if (findings.length) break;
-        }
-        findings = [...findings, ...(await checkProtected())];
-        if (findings.length) {
+        const refusal = await verifyPhaseCheck(
+          async () => {
+            for (const check of checks) {
+              const findings = await check();
+              if (findings.length) return findings;
+            }
+            return [];
+          },
+          [
+            ...new Set([
+              ...protectedInputs,
+              ...phaseProtectedPaths(step.request),
+            ]),
+          ],
+          'retained artifact revalidation',
+          deps.signal,
+        );
+        if (refusal) {
           diagnostics.push(
             formatFailureReport({
               phase: step.phase,
               target,
               reasons: [
                 'retained artifact revalidation failed; review findings or run --rebuild to regenerate',
-                ...findings,
+                ...refusal.reasons,
               ],
             }),
           );
-          return stopped(index, checkFailureCategory(findings));
+          return stopped(index, refusal.category);
         }
       }
       deps.progress?.({
@@ -2133,51 +2152,34 @@ async function executeSteps(
       }
     }
 
+    const checkInputs = phaseProtectedPaths(request, {
+      definitions,
+      protectedInputs: [...immutableInputs, ...stepDeclared.paths, ...receipts],
+    });
     for (const [check, name] of [
       [step.fsmSourceTypecheck, 'TypeScript'],
       [step.fsmSourceContinuation, 'continuation'],
     ] as const) {
       if (check === undefined) continue;
-      let reasons: string[] = [];
-      let category: CheckFailureCategory | undefined;
-      let checkProtectedPaths: (() => Promise<string[]>) | undefined;
-      try {
-        if (name === 'continuation') {
-          checkProtectedPaths = await watchProtectedPaths(
-            phaseProtectedPaths(request, {
-              definitions,
-              protectedInputs: [
-                ...immutableInputs,
-                ...stepDeclared.paths,
-                ...receipts,
-              ],
-            }),
-          );
-        }
-        const findings = await check();
-        if (findings.length > 0) reasons = ['invalid FSM source', ...findings];
-      } catch (error) {
-        const message = messageOf(error);
-        category = checkExceptionCategory(message, deps.signal);
-        reasons = [`FSM ${name} check could not run: ${message}`];
-      }
-      // Module imports can execute code even when the later probe fails or
-      // throws. Their mutations outrank every checker outcome, before selection.
-      const changes = await checkProtectedPaths?.();
-      if (changes !== undefined && changes.length > 0) {
-        reasons = changes;
-        category = 'artifact';
-      }
-      if (reasons.length > 0) {
+      const refusal = await verifyPhaseCheck(
+        async () => {
+          const findings = await check();
+          return findings.length ? ['invalid FSM source', ...findings] : [];
+        },
+        name === 'continuation' ? checkInputs : undefined,
+        `FSM ${name} check`,
+        deps.signal,
+      );
+      if (refusal) {
         fail();
         diagnostics.push(
           formatFailureReport({
             phase: step.phase,
             target,
-            reasons,
+            reasons: refusal.reasons,
           }),
         );
-        return stopped(index, category ?? checkFailureCategory(reasons));
+        return stopped(index, refusal.category);
       }
     }
 
@@ -2192,7 +2194,12 @@ async function executeSteps(
     try {
       selection = await selectExecutor(step, pipeline.dir, pinFile, deps);
     } catch (error) {
-      selection = { kind: 'fail', reasons: [messageOf(error)] };
+      selection = {
+        kind: 'fail',
+        reasons: [messageOf(error)],
+        category:
+          error instanceof CompilerEnvironmentError ? 'environment' : undefined,
+      };
     }
     if (selection.kind === 'fail') {
       fail();
@@ -2203,10 +2210,7 @@ async function executeSteps(
           reasons: selection.reasons,
         }),
       );
-      return stopped(
-        index,
-        diagnosticFailureCategory(selection.reasons, deps.signal),
-      );
+      return stopped(index, selection.category);
     }
 
     if (mode.mode === 'update') {
@@ -2254,53 +2258,28 @@ async function executeSteps(
         };
       }
       diagnostics.push(formatFailureReport(result.report));
-      return stopped(
-        index,
-        result.category ??
-          diagnosticFailureCategory(result.report.reasons, deps.signal),
-      );
+      return stopped(index, result.category);
     }
     diagnostics.push(...result.diagnostics);
     // Recheck even custom executors that do not consume mechanicalReview.
     // runPhase has already enforced the unchanged generic protection checks.
     if (step.compileFidelity !== undefined) {
-      let findings: readonly string[];
-      let category: CheckFailureCategory | undefined;
-      let checkProtectedPaths: (() => Promise<string[]>) | undefined;
-      try {
-        checkProtectedPaths = await watchProtectedPaths(
-          phaseProtectedPaths(request, {
-            definitions,
-            protectedInputs: [
-              ...immutableInputs,
-              ...stepDeclared.paths,
-              ...receipts,
-            ],
-          }),
-        );
-        findings = await step.compileFidelity();
-      } catch (error) {
-        const message = messageOf(error);
-        category = checkExceptionCategory(message, deps.signal);
-        findings = [`mechanical review could not run: ${message}`];
-      }
-      // Coverage executes artifact guards/actions after generic acceptance.
-      // Their protected-input mutations outrank success, findings and errors.
-      const changes = await checkProtectedPaths?.();
-      if (changes !== undefined && changes.length > 0) {
-        findings = changes;
-        category = 'artifact';
-      }
-      if (findings.length > 0) {
+      const refusal = await verifyPhaseCheck(
+        step.compileFidelity,
+        checkInputs,
+        'mechanical review',
+        deps.signal,
+      );
+      if (refusal) {
         fail();
         diagnostics.push(
           formatFailureReport({
             phase: step.phase,
             target,
-            reasons: [...findings],
+            reasons: refusal.reasons,
           }),
         );
-        return stopped(index, category ?? checkFailureCategory(findings));
+        return stopped(index, refusal.category);
       }
     }
     const evidence = step.controllerEvidence?.();
@@ -2363,17 +2342,22 @@ async function executeSteps(
     // here is an unreviewed — or unrepaired — link-fidelity break and fails the
     // phase closed (phase-execution-53).
     if (step.linkFidelity !== undefined) {
-      const findings = await step.linkFidelity();
-      if (findings.length > 0) {
+      const refusal = await verifyPhaseCheck(
+        step.linkFidelity,
+        checkInputs,
+        'link fidelity check',
+        deps.signal,
+      );
+      if (refusal) {
         fail();
         diagnostics.push(
           formatFailureReport({
             phase: step.phase,
             target,
-            reasons: [...findings],
+            reasons: refusal.reasons,
           }),
         );
-        return stopped(index, checkFailureCategory(findings));
+        return stopped(index, refusal.category);
       }
     }
 
@@ -2926,7 +2910,7 @@ function historyDiagnostic(result: SlcResult, reason: string): SlcResult {
 /** An executor to run, or a fail-closed verdict that stops the run (phase-execution-27). */
 type Strategy =
   | { kind: 'run'; executor: PhaseExecutor }
-  | { kind: 'fail'; reasons: string[] };
+  | { kind: 'fail'; reasons: string[]; category?: CheckFailureCategory };
 
 /**
  * Selects a phase's execution strategy from the pin index (phase-execution-27; DR-005,
@@ -3083,7 +3067,7 @@ export async function runSlc(
     const diagnostic = messageOf(error);
     return failure(
       diagnostic,
-      diagnostic.startsWith('environment:') ? 'environment' : undefined,
+      error instanceof CompilerEnvironmentError ? 'environment' : undefined,
     );
   }
   return managedCompilation(argv, deps, async (_, managedDeps) => {
