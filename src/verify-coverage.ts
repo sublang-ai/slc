@@ -118,6 +118,7 @@ interface CoverageRun {
   controllerCase?: string;
   artifactSchema?: 1 | 3;
   questionFindings: Set<string>;
+  declaredMisses: WeakMap<InvokeLike, Map<number, DeclaredMiss[]>>;
   machineInputs: WeakMap<MachineConfigLike, CoverageMachineInput>;
   signal?: AbortSignal;
   deadline: number;
@@ -318,6 +319,8 @@ interface ResolvedGuard {
   run(args: GuardArgs): unknown;
   /** Values hidden in an implementation or parameter descriptor seed probing. */
   probeValues: unknown[];
+  /** The actual functions and bound parameters behind the ordered predicate. */
+  predicates: { implementation: GuardImplementation; params?: unknown }[];
 }
 
 /** Scalar values carried by a parameterized XState guard descriptor. */
@@ -344,6 +347,7 @@ function resolveGuard(
     return {
       run: (args) => invokeGuard(implementation, args),
       probeValues: minedLiterals(implementation),
+      predicates: [{ implementation }],
     };
   }
 
@@ -372,6 +376,7 @@ function resolveGuard(
       ...(typeof params === 'function' ? minedLiterals(params) : []),
       ...descriptorValues(params),
     ],
+    predicates: [{ implementation, params }],
   };
 }
 
@@ -1575,11 +1580,12 @@ function orderedArmPredicate(
     const rawGuard = armGuard(arms[index]);
     if (rawGuard === undefined) {
       if (index < selected) {
-        return { run: () => false, probeValues: [] };
+        return { run: () => false, probeValues: [], predicates: [] };
       }
       return {
         run: (args) => prior.every((guard) => !guard.run(args)),
         probeValues: prior.flatMap((guard) => guard.probeValues),
+        predicates: prior.flatMap((guard) => guard.predicates),
       };
     }
     const guard = resolveGuard(machine, rawGuard);
@@ -1592,6 +1598,7 @@ function orderedArmPredicate(
           ...prior.flatMap((candidate) => candidate.probeValues),
           ...guard.probeValues,
         ],
+        predicates: [...prior, guard].flatMap((guard) => guard.predicates),
       };
     }
     prior.push(guard);
@@ -1990,8 +1997,96 @@ interface ProbeOptions {
   payloadShapeGuard?: (arg: GuardArgs) => unknown;
   /** Only generic placeholders in a complete declared acting result vary. */
   declaredResultFields?: readonly string[];
+  declaredArm?: { invocation: InvokeLike; index: number; guard: ResolvedGuard };
   /** Host-owned context is not a mutable guard-probe input. */
   fixedContextFields?: readonly string[];
+}
+
+interface DeclaredMiss {
+  predicates: ResolvedGuard['predicates'];
+  event: Readonly<Record<string, unknown>>;
+  seed: [string, unknown][];
+  fields: readonly string[];
+  values: readonly string[];
+  allowance: number;
+  context: [PropertyKey, PropertyDescriptor | undefined][];
+  nullPrototype: boolean;
+}
+
+/**
+ * Bound which slots of the concrete context can reach a guard. A closed arrow
+ * binding can omit context completely or only read named slots. Scan every
+ * mention independently, including comments: an ambiguous mention widens the
+ * dependency to the whole record. This is only a cache eligibility test. The
+ * guard still receives the original arguments during search and real replay.
+ */
+function declaredContextSlots(fn: GuardImplementation): string[] | undefined {
+  const source = Function.prototype.toString.call(fn);
+  const binding =
+    /^\s*\(\s*\{\s*((?:event|context)(?:\s*,\s*(?:event|context))?)\s*,?\s*\}\s*\)\s*=>/.exec(
+      source,
+    );
+  if (!binding) return undefined;
+  if (!binding[1].includes('context')) return [];
+  if (source.length > 65_536) return undefined;
+  const body = source.slice(binding[0].length);
+  if (/[^\p{ASCII}]|\\|\beval\b|\bdelete\b/u.test(body)) return undefined;
+  const keys = new Set<string>();
+  for (const use of body.matchAll(/\bcontext\b/g)) {
+    const field = /^(?:\?\.|\.)([A-Za-z_$][\w$]*)/.exec(
+      body.slice(use.index + use[0].length),
+    );
+    if (!field) return undefined;
+    keys.add(field[1]);
+    if (keys.size > 128) return undefined;
+  }
+  return [...keys];
+}
+
+/** Capture fresh descriptors, preserving absence, flags, scalar types and order. */
+function declaredMissContext(
+  predicates: DeclaredMiss['predicates'],
+  context: Record<string, unknown>,
+): Pick<DeclaredMiss, 'context' | 'nullPrototype'> | undefined {
+  if (utilTypes.isProxy(context)) return undefined;
+  const prototype = Object.getPrototypeOf(context);
+  if (prototype !== null && prototype !== Object.prototype) return undefined;
+  const namedKeys = new Set<PropertyKey>();
+  let wholeRecord = false;
+  for (const { implementation, params } of predicates) {
+    // The ordinary XState guard is a pure predicate of its inputs. A proxy
+    // implementation, computed parameters or an object parameter can carry
+    // dependencies this snapshot does not track.
+    if (
+      utilTypes.isProxy(implementation) ||
+      (params !== null &&
+        (typeof params === 'object' || typeof params === 'function'))
+    )
+      return undefined;
+    const fields = declaredContextSlots(implementation);
+    if (fields === undefined) wholeRecord = true;
+    else for (const field of fields) namedKeys.add(field);
+  }
+  // Whole-record observations include enumeration order even if another
+  // predicate in the same ordered arm also names one of the keys directly.
+  const keys = wholeRecord
+    ? new Set([...Reflect.ownKeys(context), ...namedKeys])
+    : namedKeys;
+  if (keys.size > 128) return undefined;
+  const slots: DeclaredMiss['context'] = [];
+  for (const key of keys) {
+    const descriptor = Object.getOwnPropertyDescriptor(context, key);
+    if (descriptor === undefined) {
+      if (prototype !== null && key in prototype) return undefined;
+    } else if (
+      !('value' in descriptor) ||
+      (descriptor.value !== null && typeof descriptor.value === 'object') ||
+      typeof descriptor.value === 'function'
+    )
+      return undefined;
+    slots.push([key, descriptor]);
+  }
+  return { context: slots, nullPrototype: prototype === null };
 }
 
 function probeGuardAssignment(
@@ -2598,6 +2693,35 @@ function probeGuardAssignment(
   }
 
   if (options.declaredResultFields !== undefined) {
+    const arm = options.declaredArm;
+    const cache = coverageRuns.getStore()?.declaredMisses;
+    const predicates = arm?.guard.predicates;
+    const context =
+      cache && predicates && options.declaredResultFields.length > 0
+        ? declaredMissContext(predicates, options.initialContext ?? {})
+        : undefined;
+    // coverageArmResults constructs the fixed event and complete data seed.
+    // An object-valued field would share mutable data with the predicate.
+    const seed = Object.entries(payloads[0].base);
+    const evidence: DeclaredMiss | undefined =
+      context &&
+      predicates &&
+      seed.every(([, value]) => typeof value === 'string')
+        ? {
+            predicates,
+            event: fixedEvent,
+            seed,
+            fields: options.declaredResultFields,
+            values: declaredStrings,
+            allowance: MAX_PROBES - probeBudget.probes,
+            ...context,
+          }
+        : undefined;
+    const byArm = arm && cache?.get(arm.invocation);
+    const misses = arm && byArm?.get(arm.index);
+    coverageCheckpoint();
+    if (evidence && misses?.some((entry) => isDeepStrictEqual(entry, evidence)))
+      return undefined;
     // The complete seed and the existing reached-string guidance go first.
     // Then deepen one changed placeholder at a time under the same budget.
     for (const limit of [undefined, 1, 2, 3, 4]) {
@@ -2608,6 +2732,12 @@ function probeGuardAssignment(
       while (!step.done) step = traversal.next();
       if (step.value !== undefined) return step.value;
       if (probeBudget.probes >= MAX_PROBES) break;
+    }
+    coverageCheckpoint();
+    if (evidence && cache && arm) {
+      if (misses) misses.push(evidence);
+      else if (byArm) byArm.set(arm.index, [evidence]);
+      else cache.set(arm.invocation, new Map([[arm.index, [evidence]]]));
     }
     return undefined;
   }
@@ -3196,6 +3326,11 @@ function coverageArmResults(
         assignContext: false,
         discoverPayloadShape: node.kind === 'child' && outcome === 'onDone',
         declaredResultFields: fields,
+        declaredArm: {
+          invocation: node.value.invocation,
+          index: armIndex,
+          guard,
+        },
         ...(shapeGuard === undefined ? {} : { payloadShapeGuard: shapeGuard }),
       },
     );
@@ -6059,6 +6194,7 @@ async function fsmCoverage(
     lastYield: started,
     actors: new Set(),
     questionFindings: new Set(),
+    declaredMisses: new WeakMap(),
     machineInputs: new WeakMap(),
   };
   return coverageRuns.run(run, async () => {
