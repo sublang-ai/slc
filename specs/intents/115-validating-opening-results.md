@@ -5,8 +5,8 @@
 
 ## Status
 
-Tasks 1 through 4 are implemented on `fix/coverage-valid-opening-results` against the reviewed design at `6effa7d`.
-Task 5 is next.
+All five tasks are implemented on `fix/coverage-valid-opening-results` against the reviewed design at `6effa7d`.
+Independent review is pending.
 Boss handles publication of the local branch.
 
 ## Intent
@@ -21,7 +21,7 @@ Keep the original guards, real public entry, ordered transitions and finite sear
 - [x] Reuse of completed unsuccessful searches with equivalent inputs and actionable findings on exhaustion.
 - [x] Predecessor and script replay that reaches later transitions and obtains evidence from repeated child calls.
 - [x] Literal child-input checks that distinguish a demonstrated substitution defect from a pending proof.
-- [ ] Portable incident regressions, a full seven-script compilation result and a verified Playbook handoff.
+- [x] Portable incident regressions, a full seven-script compilation result and a verified Playbook handoff.
 
 ## Tasks
 
