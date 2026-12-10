@@ -5,7 +5,7 @@
 
 ## Status
 
-Planned in one implementation commit.
+Task 1 is implemented.
 One independent review follows implementation and covers findings 15a, 15b and 17 from the review at `67ee5ca`.
 Fix findings within that scope and list any unrelated findings as follow-up work in the final report.
 
@@ -16,8 +16,8 @@ The locked Playbook runtime can include a plain-JSON `cause` on its normalized e
 
 ## Deliverables
 
-- [ ] Fixes for 15a and 15b with regressions through the checked-in phase pin and the adapter event stream.
-- [ ] A complete cause mapping and a distinct managed-attempt requirement, with corresponding verification assertions, for finding 17.
+- [x] Fixes for 15a and 15b with regressions through the checked-in phase pin and the adapter event stream.
+- [x] A complete cause mapping and a distinct managed-attempt requirement, with corresponding verification assertions, for finding 17.
 
 ## Tasks
 
