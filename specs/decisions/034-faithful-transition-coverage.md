@@ -6,7 +6,7 @@
 ## Status
 
 Accepted.
-Amended by [DR-049](049-early-transition-coverage.md), [DR-053](053-recovery-controller-discrimination.md).
+Amended by [DR-049](049-early-transition-coverage.md), [DR-053](053-recovery-controller-discrimination.md), [DR-069](069-controller-completion-coverage.md).
 
 ## Context
 
@@ -19,7 +19,7 @@ An invalid synthetic success could therefore leave the working state through fai
 - Evaluate declared outcomes against ordered XState arms, including a fallback only when every preceding guard rejects that valid output.
 - Preserve controller action distinctness and rejection of missing, shadowed, unresolved, or unsatisfiable transitions; a defensive final unguarded fallback into the parked leaf reports invalid output rather than selecting a second action ([DR-053](053-recovery-controller-discrimination.md)).
 - Give script probes the actual two-field runtime output: the first declared guard with exit status zero, and the second with representative nonzero exit statuses drawn from the bounded candidate set.
-- Use the same bounded valid-output candidates for declared-result acceptance and arm auditing, and drive a directly accepting candidate; outcome reachability requires one satisfying representative rather than proving every possible exit status safe.
+- Use the same bounded valid-output candidates for declared-result acceptance and arm auditing, and drive a directly accepting candidate. One satisfying representative establishes ordinary result reachability, including a representative nonzero script exit status. Under the adopted controller contract, each prescribed settlement and witnessed selection case requires its own observed drive ([DR-069](069-controller-completion-coverage.md)).
 - Apply the candidate cap per arm, prioritizing that arm's constants over general artifact candidates, so unrelated arms cannot exhaust its search; combine only accepted candidates for runtime driving.
 - Never invent additional script output fields or use a malformed bare script output to satisfy a guarded arm.
 - Preserve the supplied top-level event payload in both candidate evaluation and read tracing, including its own-property descriptors; an authored guard may read known fields through descriptors without requiring new reflective-field inference.

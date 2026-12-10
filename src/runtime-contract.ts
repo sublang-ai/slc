@@ -85,7 +85,7 @@ export async function readPlaybookRuntimeDeclaration(
   };
 }
 
-async function owningPlaybookPackage(
+export async function owningPlaybookPackage(
   path: string,
 ): Promise<{ root: string; version: string } | undefined> {
   const absolute = resolve(path);

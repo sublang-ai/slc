@@ -173,6 +173,40 @@ const event = (
     payload,
   }) as unknown as AgentEvent;
 
+describe('createCligentAgent transport refusals (compiler-11)', () => {
+  it('preserves a refusal when a later error and terminal summary are generic', async () => {
+    const refusal = 'unexpected status 401 Unauthorized';
+    const genericError = 'Agent process exited with code 1';
+    const adapter: AgentAdapter = {
+      agent: 'fixture',
+      async isAvailable() {
+        return true;
+      },
+      async *run() {
+        yield event('error', { message: refusal, recoverable: true });
+        yield event('error', { message: genericError, recoverable: false });
+        yield event('done', {
+          status: 'error',
+          result: genericError,
+          usage: { inputTokens: 0, outputTokens: 0, toolUses: 0 },
+          durationMs: 1,
+        });
+      },
+    };
+
+    const result = await createCligentAgent({ adapter }).run({
+      prompt: 'run',
+      signal: new AbortController().signal,
+    });
+
+    expect(result).toMatchObject({
+      status: 'error',
+      failureCategory: 'environment',
+      text: `${genericError}\n${refusal}`,
+    });
+  });
+});
+
 describe('createCligentAgent stall watchdog (phase-execution-36, phase-execution-38)', () => {
   it('aborts a call that goes silent and reports the inactivity duration', async () => {
     let runs = 0;

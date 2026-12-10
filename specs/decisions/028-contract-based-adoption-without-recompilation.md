@@ -7,7 +7,7 @@
 
 Accepted.
 Amends [DR-010](010-playbook-runtime-contract-evolution.md), [DR-018](018-playbook-3-1-adoption.md), [DR-024](024-playbook-10-schema-3-adoption.md), [DR-027](027-complete-playbook-10-activation.md).
-Amended by [DR-061](061-consumer-supplied-playbook.md).
+Amended by [DR-061](061-consumer-supplied-playbook.md), [DR-069](069-controller-completion-coverage.md).
 
 ## Context
 
@@ -37,7 +37,9 @@ The compiled-execution fidelity check compares the definition's acting prompt li
 
 ### Routine adoption
 
-Adopting a Playbook release consists of raising the dependency, re-synchronizing the vendored definitions byte-identically, regenerating the pins, and running the verification chain; no decision record is needed unless the engine's declared contract or a definition's compiled-execution section changes.
+Adopting a Playbook release consists of raising the dependency, re-synchronizing the vendored definitions byte-identically, regenerating the pins, and running the verification chain.
+Routine adoption preserves the engine's declared contract, each definition's compiled-execution section, and both the identifier and meaning of the producer and linker's schema-3 controller completion contract ([DR-069](069-controller-completion-coverage.md)).
+Changing any of these contracts requires a decision record.
 The first adoption under this rule is the last rebuild: the bundles are rebuilt once from the definitions that carry the compiled-execution contract, and SLC's host-capability implementations — the demo host module and the compiled executor's inline fail-closed copy — are replaced by the published facade.
 
 ### Supersession

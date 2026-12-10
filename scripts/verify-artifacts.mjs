@@ -12,12 +12,16 @@
 // findings. The review half of the build-and-review flow (DR-005, DR-007); run
 // `npm run build` first.
 //
-//   node scripts/verify-artifacts.mjs <artifactDir> <basename> [--source <path>]
+//   node scripts/verify-artifacts.mjs <artifactDir> <basename> [--source <path>] [--definitions <dir>]
 
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+
+const usage =
+  'usage: node scripts/verify-artifacts.mjs <artifactDir> <basename> [--source <path>] [--definitions <dir>]';
 
 /**
  * Review one compiled artifact through the supplied verification module.
@@ -31,6 +35,8 @@ export const reviewArtifact = async ({
   definition,
   /** Source to check the GEARS against; defaults to `<artifactDir>/<basename>.text.md` (DR-029). */
   source,
+  /** Explicit producer/linker definition directory to reconcile with recorded controller evidence (DR-069). */
+  controllerDefinitionsDir,
   verification,
   pinning,
   /** Reads the link target's installed engine declaration (DR-028). */
@@ -48,6 +54,7 @@ export const reviewArtifact = async ({
     checkPromptComposition,
     enumerateCaptainStates,
     findMachineConfig,
+    isControllerMachine,
     loadFsmModule,
     loadLinkedModuleForVerification,
     pinIntrospection,
@@ -57,11 +64,45 @@ export const reviewArtifact = async ({
   const pipelineDir = resolve(artifactDir, '..');
   const findings = [];
   const section = (title) => log(`\n== ${title}`);
+  const verdict = () => {
+    section('verdict');
+    const passed = findings.length === 0;
+    log(passed ? 'PASS: no findings' : `FAIL: ${findings.length} finding(s)`);
+    return { findings, passed };
+  };
 
   const gears = readFileSync(join(artifactDir, `${basename}.gears.md`), 'utf8');
   const fsmPath = join(artifactDir, `${basename}.fsm.ts`);
   const fsm = await loadFsmModule(fsmPath);
   const config = findMachineConfig(fsm);
+  const fsmBytes = readFileSync(fsmPath);
+  let controllerCompletionContract;
+  if (isControllerMachine(config)) {
+    section('controller completion contract');
+    try {
+      // The pin's runtime location does not identify the compiler definitions.
+      const { resolveArtifactControllerContract } =
+        await import('../dist/controller-contract-evidence.js');
+      controllerCompletionContract = await resolveArtifactControllerContract(
+        fsmPath,
+        fsmBytes,
+        controllerDefinitionsDir === undefined
+          ? undefined
+          : resolve(controllerDefinitionsDir),
+      );
+      log(
+        `controller completion contract: ${controllerCompletionContract ?? 'unmarked'}`,
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const finding = message.startsWith('environment: ')
+        ? message
+        : `environment: controller completion checker unavailable: ${message}`;
+      findings.push(finding);
+      log(finding);
+      return verdict();
+    }
+  }
   let provenance;
   let callerMachineInput;
   let runtimeDeclaration;
@@ -214,12 +255,15 @@ export const reviewArtifact = async ({
 
   section('gears↔fsm conformance and transition coverage');
   const conformance = await checkGearsFsmArtifact(gears, fsm, {
-    sourceText: readFileSync(fsmPath, 'utf8'),
+    sourceText: fsmBytes.toString('utf8'),
     ...(callerMachineInput === undefined || findings.length
       ? {}
       : { machineInput: callerMachineInput }),
     ...(artifactSchema === undefined ? {} : { artifactSchema }),
     ...(coverage === undefined ? {} : { coverage }),
+    ...(controllerCompletionContract === undefined
+      ? {}
+      : { controllerCompletionContract }),
   });
   findings.push(...conformance.map((f) => `conformance: ${f}`));
   log(conformance.length === 0 ? 'ok' : conformance.join('\n'));
@@ -297,34 +341,35 @@ export const reviewArtifact = async ({
     log(message);
   }
 
-  section('verdict');
-  if (findings.length === 0) {
-    log('PASS: no findings');
-  } else {
-    log(`FAIL: ${findings.length} finding(s)`);
-  }
-  return { findings, passed: findings.length === 0 };
+  return verdict();
 };
 
 if (
   process.argv[1] !== undefined &&
   realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
 ) {
-  const argv = process.argv.slice(2);
-  const positional = [];
-  let source;
-  for (let index = 0; index < argv.length; index++) {
-    if (argv[index] === '--source') {
-      source = argv[++index];
-      continue;
-    }
-    positional.push(argv[index]);
+  let args;
+  try {
+    args = parseArgs({
+      options: {
+        source: { type: 'string' },
+        definitions: { type: 'string' },
+      },
+      allowPositionals: true,
+    });
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
   }
-  const [dir, basename] = positional;
-  if (!dir || !basename || (argv.includes('--source') && !source)) {
-    console.error(
-      'usage: node scripts/verify-artifacts.mjs <artifactDir> <basename> [--source <path>]',
-    );
+  const [dir, basename] = args?.positionals ?? [];
+  const { source, definitions } = args?.values ?? {};
+  if (
+    !dir ||
+    !basename ||
+    args.positionals.length !== 2 ||
+    source === '' ||
+    definitions === ''
+  ) {
+    console.error(usage);
     process.exitCode = 2;
   } else {
     const [
@@ -354,6 +399,9 @@ if (
       dir,
       basename,
       ...(source === undefined ? {} : { source }),
+      ...(definitions === undefined
+        ? {}
+        : { controllerDefinitionsDir: definitions }),
       verification,
       pinning: {
         evaluatePinFile: pinCurrency.evaluatePinFile,

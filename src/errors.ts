@@ -9,6 +9,9 @@
  * artifact, keep their own private copies instead of importing these.
  */
 
+/** The compiler established that a required part of its environment is unavailable. */
+export class CompilerEnvironmentError extends Error {}
+
 /** Renders any thrown value as a diagnostic string. */
 export function messageOf(error: unknown): string {
   if (

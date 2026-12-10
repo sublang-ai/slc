@@ -13,6 +13,7 @@ export async function isolatedCheck(
   job: string,
   args: unknown[],
   signal?: AbortSignal,
+  recordControllerEvidence?: (evidence: string) => void,
 ): Promise<string[]> {
   signal?.throwIfAborted();
   if (!process.allowedNodeEnvironmentFlags.has('--allow-net'))
@@ -103,11 +104,11 @@ export async function isolatedCheck(
             foreignMessages,
             error: error instanceof Error ? error.message : error,
           });
-          if (error) reject(error);
-          else resolve(findings ?? []);
+          if (findings === undefined) reject(error);
+          else resolve(findings);
         })().catch(reject);
       };
-      const abort = () => end(signal?.reason ?? new Error('canceled'));
+      const abort = () => end(signal?.reason);
       const coverage = args.find(
         (value): value is { maxDurationMs: number } =>
           !!value &&
@@ -173,6 +174,11 @@ export async function isolatedCheck(
         })
           .then(() => {
             settled = false;
+            if (
+              !findings.length &&
+              typeof value.controllerEvidence === 'string'
+            )
+              recordControllerEvidence?.(value.controllerEvidence);
             end(undefined, findings);
           })
           .catch((error) => {

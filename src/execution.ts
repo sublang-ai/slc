@@ -43,8 +43,15 @@ import {
   sep,
 } from 'node:path';
 
-import { errorCode, isAbsentPathError, messageOf } from './errors.js';
+import {
+  CompilerEnvironmentError,
+  isAbsentPathError,
+  messageOf,
+} from './errors.js';
 import type { ClarificationQuestion } from './clarification.js';
+import { type CheckFailureCategory } from './check-report.js';
+import { PhaseError } from './phase.js';
+import { PipelineError } from './pipeline.js';
 
 /** An opaque link option pair (pipeline-14), structurally compatible with the CLI's LinkOption. */
 export interface LinkOptionPair {
@@ -120,7 +127,11 @@ export function updateContextLines(
  * input (phase-execution-51). The host reads the live artifact itself, so the
  * hook is re-run before each Reviewer call rather than snapshotted.
  */
-export type MechanicalReview = () => Promise<readonly string[]>;
+export interface MechanicalReview {
+  (): Promise<readonly string[]>;
+  /** Records a terminal check refusal across the performing transport. */
+  onRefusal?: (category: CheckFailureCategory) => void;
+}
 
 /** What a phase execution is asked to produce: a compile target or a linked artifact. */
 export type ExecuteRequest =
@@ -170,7 +181,8 @@ export type ExecutorStatus = 'ok' | 'blocked' | 'error' | 'clarification';
 
 /** The outcome an executor returns, with diagnostics drained for every status. */
 export type ExecutorResult =
-  | { status: 'ok' | 'blocked' | 'error'; diagnostics: string[] }
+  | { status: 'ok' | 'blocked'; diagnostics: string[] }
+  | { status: 'error'; diagnostics: string[]; failureCategory?: 'environment' }
   | {
       status: 'clarification';
       diagnostics: string[];
@@ -195,6 +207,7 @@ export type PhaseResult =
   | {
       ok: false;
       report: FailureReport;
+      category?: CheckFailureCategory;
       clarification?: ClarificationQuestion[];
     };
 
@@ -263,13 +276,13 @@ export async function runPhase(opts: {
   ];
 
   let targetBefore: TargetObservation;
+  let checkProtectedPaths: () => Promise<string[]>;
   try {
     targetBefore = await inspectTarget(target, targetProtectedPaths);
+    checkProtectedPaths = await watchProtectedPaths(protectedPaths);
   } catch (error) {
     return failure(phase, target, [messageOf(error)]);
   }
-
-  const checkProtectedPaths = await watchProtectedPaths(protectedPaths);
 
   if (opts.beforeExecute) {
     try {
@@ -281,10 +294,23 @@ export async function runPhase(opts: {
 
   const reasons: string[] = [];
   let result: ExecutorResult | null = null;
+  let checkCategory: CheckFailureCategory | undefined;
+  let executionRequest = request;
+  const review = request.mechanicalReview;
+  if (review) {
+    const mechanicalReview: MechanicalReview = () => review();
+    mechanicalReview.onRefusal = (category) => {
+      checkCategory = category;
+      review.onRefusal?.(category);
+    };
+    executionRequest = { ...request, mechanicalReview };
+  }
   try {
-    result = await executor.run(request, signal);
+    result = await executor.run(executionRequest, signal);
   } catch (error) {
     reasons.push(`executor threw: ${messageOf(error)}`);
+    if (error instanceof CompilerEnvironmentError)
+      checkCategory ??= 'environment';
   }
 
   if (
@@ -293,25 +319,30 @@ export async function runPhase(opts: {
     result.status !== 'clarification'
   ) {
     reasons.push(...reasonsFor(result));
+    if (result.status === 'error' && result.failureCategory === 'environment')
+      checkCategory ??= result.failureCategory;
   }
 
+  const checkReasons: string[] = [];
   if (result?.status === 'ok') {
     if (extname(target) !== targetExt) {
-      reasons.push(
+      checkReasons.push(
         `target "${target}" extension does not match the declared "${targetExt}"`,
       );
     } else {
       try {
         const targetAfter = await inspectTarget(target, targetProtectedPaths);
         if (!targetAfter.exists) {
-          reasons.push(`expected target "${target}" was not written`);
+          checkReasons.push(`expected target "${target}" was not written`);
         } else if (targetBefore.path !== targetAfter.path) {
-          reasons.push(
+          checkReasons.push(
             `target "${target}" changed physical location during the run`,
           );
         }
       } catch (error) {
-        reasons.push(messageOf(error));
+        (error instanceof TargetContractError ? checkReasons : reasons).push(
+          messageOf(error),
+        );
       }
     }
   }
@@ -319,13 +350,23 @@ export async function runPhase(opts: {
   // Protected inputs and chain definitions are re-checked after any outcome, so
   // a mutation is caught even when the executor blocks, errors, or throws
   // (phase-execution-5, phase-execution-6).
-  reasons.push(...(await checkProtectedPaths()));
+  try {
+    checkReasons.push(...(await checkProtectedPaths()));
+  } catch (error) {
+    reasons.push(messageOf(error));
+  }
 
   if (opts.revalidate) {
     try {
       await opts.revalidate();
     } catch (error) {
-      reasons.push(`pipeline chain is no longer valid: ${messageOf(error)}`);
+      const diagnostics =
+        error instanceof PhaseError || error instanceof PipelineError
+          ? checkReasons
+          : reasons;
+      diagnostics.push(
+        `pipeline chain is no longer valid: ${messageOf(error)}`,
+      );
     }
   }
 
@@ -333,18 +374,26 @@ export async function runPhase(opts: {
     try {
       const targetAfter = await inspectTarget(target, targetProtectedPaths);
       if (targetBefore.path !== targetAfter.path) {
-        reasons.push(
+        checkReasons.push(
           `target "${target}" changed physical location during the run`,
         );
       }
     } catch (error) {
-      reasons.push(messageOf(error));
+      (error instanceof TargetContractError ? checkReasons : reasons).push(
+        messageOf(error),
+      );
     }
   }
 
-  if (reasons.length > 0) {
-    return failure(phase, target, reasons);
-  }
+  if (checkReasons.length > 0)
+    return failure(phase, target, [...reasons, ...checkReasons], 'artifact');
+  if (reasons.length > 0)
+    return failure(
+      phase,
+      target,
+      reasons,
+      signal.aborted ? 'canceled' : checkCategory,
+    );
   if (result?.status === 'clarification') {
     return {
       ok: false,
@@ -381,12 +430,20 @@ export function phaseProtectedPaths(
 export async function watchProtectedPaths(
   paths: readonly string[],
 ): Promise<() => Promise<string[]>> {
-  const before = await snapshot(paths);
+  const before = await Promise.all(paths.map(pathIdentity));
   return async () => {
-    const after = await snapshot(paths);
-    return paths
-      .filter((path) => before.get(path) !== after.get(path))
-      .map((path) => `protected path "${path}" changed during the run`);
+    const after = await Promise.allSettled(paths.map(pathIdentity));
+    const changes = paths.flatMap((path, index) => {
+      const result = after[index];
+      return result.status === 'fulfilled' && before[index] !== result.value
+        ? [`protected path "${path}" changed during the run`]
+        : [];
+    });
+    // Insufficient filesystem access cannot establish a write-scope violation.
+    // Preserve any mutation independently observed on another protected path.
+    const unreadable = after.find((result) => result.status === 'rejected');
+    if (!changes.length && unreadable) throw unreadable.reason;
+    return changes;
   };
 }
 
@@ -410,17 +467,13 @@ function failure(
   phase: string,
   target: string,
   reasons: string[],
+  category?: CheckFailureCategory,
 ): PhaseResult {
-  return { ok: false, report: { phase, target, reasons } };
-}
-
-async function snapshot(
-  paths: readonly string[],
-): Promise<Map<string, string>> {
-  const entries = await Promise.all(
-    paths.map(async (path) => [path, await pathIdentity(path)] as const),
-  );
-  return new Map(entries);
+  return {
+    ok: false,
+    report: { phase, target, reasons },
+    ...(category && { category }),
+  };
 }
 
 /**
@@ -439,7 +492,7 @@ async function pathIdentity(path: string): Promise<string> {
     return identityForInfo(path, rootInfo);
   } catch (error) {
     if (isAbsentPathError(error)) return 'missing';
-    return `unreadable:${errorCode(error)}`;
+    throw error;
   }
 }
 
@@ -448,7 +501,7 @@ async function followedPathIdentity(path: string): Promise<string> {
     return await identityForInfo(path, await stat(path));
   } catch (error) {
     if (isAbsentPathError(error)) return 'missing';
-    return `unreadable:${errorCode(error)}`;
+    throw error;
   }
 }
 
@@ -533,13 +586,15 @@ async function inspectTarget(
   try {
     targetInfo = await lstat(lexical);
     if (targetInfo.isSymbolicLink()) {
-      throw new Error(`target "${target}" is a symbolic link`);
+      throw new TargetContractError(`target "${target}" is a symbolic link`);
     }
     if (!targetInfo.isFile()) {
-      throw new Error(`target "${target}" is not a regular file`);
+      throw new TargetContractError(`target "${target}" is not a regular file`);
     }
     if (targetInfo.nlink !== 1) {
-      throw new Error(`target "${target}" has multiple hard links`);
+      throw new TargetContractError(
+        `target "${target}" has multiple hard links`,
+      );
     }
     exists = true;
   } catch (error) {
@@ -555,7 +610,9 @@ async function inspectTarget(
       resolve(input),
     );
     if (conflict) {
-      throw new Error(`target "${target}" aliases protected input "${input}"`);
+      throw new TargetContractError(
+        `target "${target}" aliases protected input "${input}"`,
+      );
     }
   }
   return { path: physical, exists };
@@ -601,7 +658,9 @@ async function aliasesProtectedPath(
   );
 }
 
-class ImpossiblePathError extends Error {
+class TargetContractError extends Error {}
+
+class ImpossiblePathError extends TargetContractError {
   constructor(
     message: string,
     readonly blocker?: { path: string; info: Stats },
@@ -664,7 +723,9 @@ function rejectReservedTarget(
     parts.includes('.slc') ||
     (!opts.allowVerifierOutput && parts.includes('.slc-verify'))
   ) {
-    throw new Error(`target "${display}" enters a host-owned slc directory`);
+    throw new TargetContractError(
+      `target "${display}" enters a host-owned slc directory`,
+    );
   }
 }
 

@@ -257,6 +257,22 @@ describe('text-to-GEARS Source-fidelity gate (phase-execution-51, phase-executio
     },
   });
 
+  it('preserves the artifact cause when a mechanical finding exhausts repair', async () => {
+    const calls: AgentRunRequest[] = [];
+    const executor = createInterpretedExecutor({
+      agent: createReviewingAgent({
+        coder: queuedCoder([INVENTED, INVENTED, INVENTED], calls, target),
+      }),
+    });
+    const result = await runSlc(['flow', source], deps(executor));
+    expect(result).toMatchObject({
+      ok: false,
+      cause: { category: 'artifact', source: 'compiler-diagnostic' },
+    });
+    expect(result.diagnostics.join('\n')).toContain(INVENTED_FINDING);
+    expect(calls).toHaveLength(3);
+  });
+
   it('relays a finding to the Coder in place of the Reviewer call, then reviews the repair', async () => {
     const coderCalls: AgentRunRequest[] = [];
     const reviewerCalls: AgentRunRequest[] = [];

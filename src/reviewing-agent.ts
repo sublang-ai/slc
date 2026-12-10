@@ -20,7 +20,11 @@
  * mechanical checks return immediately and findings use the same bounded loop.
  */
 
-import { messageOf } from './errors.js';
+import {
+  checkExceptionCategory,
+  checkFailureCategory,
+} from './check-report.js';
+import { CompilerEnvironmentError, messageOf } from './errors.js';
 import { hasClarificationMarker } from './clarification.js';
 import type {
   AgentClient,
@@ -87,9 +91,13 @@ export function createReviewingAgent(
               ? []
               : await request.mechanicalReview();
         } catch (error) {
+          const message = messageOf(error);
+          request.mechanicalReview?.onRefusal?.(
+            checkExceptionCategory(message, request.signal),
+          );
           return failClosed(
             coderResult,
-            `mechanical review could not run: ${messageOf(error)}`,
+            `mechanical review could not run: ${message}`,
           );
         }
 
@@ -100,7 +108,18 @@ export function createReviewingAgent(
         let findingCount: number;
         let findingOrigin: 'mechanical' | 'Reviewer';
         if (mechanical.length > 0) {
+          const category = checkFailureCategory(mechanical);
+          if (category === 'environment') {
+            request.mechanicalReview?.onRefusal?.(category);
+            return {
+              ...coderResult,
+              status: 'error',
+              text: mechanical.join('\n'),
+            };
+          }
           checkingRounds++;
+          if (checkingRounds === MAX_CHECKING_ROUNDS)
+            request.mechanicalReview?.onRefusal?.(category);
           findings = formatMechanicalFindings(mechanical);
           findingCount = mechanical.length;
           findingOrigin = 'mechanical';
@@ -113,6 +132,9 @@ export function createReviewingAgent(
               return failClosed(
                 coderResult,
                 `Reviewer could not start: ${messageOf(error)}`,
+                error instanceof CompilerEnvironmentError
+                  ? 'environment'
+                  : undefined,
               );
             }
           }
@@ -150,12 +172,16 @@ export function createReviewingAgent(
             return failClosed(
               coderResult,
               `Reviewer call threw: ${messageOf(error)}`,
+              error instanceof CompilerEnvironmentError
+                ? 'environment'
+                : undefined,
             );
           }
           if (review.status !== 'success') {
             return failClosed(
               coderResult,
               `Reviewer returned ${review.status}${review.text ? `: ${review.text}` : ''}`,
+              review.failureCategory,
             );
           }
           reviewerResume = review.resumeToken;
@@ -256,10 +282,15 @@ function isReviewable(result: AgentRunResult): boolean {
   );
 }
 
-function failClosed(result: AgentRunResult, reason: string): AgentRunResult {
+function failClosed(
+  result: AgentRunResult,
+  reason: string,
+  failureCategory?: AgentRunResult['failureCategory'],
+): AgentRunResult {
   return {
     ...result,
     status: 'error',
+    ...(failureCategory ? { failureCategory } : {}),
     text: `review failed closed: ${reason}; latest Coder output: ${result.text}`,
   };
 }
