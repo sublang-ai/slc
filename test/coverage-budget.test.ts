@@ -576,7 +576,9 @@ describe('finite coverage policy through public integration boundaries', () => {
       expect(text).toContain(
         '"maxInvocations":12,"maxAttempts":1024,"maxDurationMs":900000',
       );
-      expect(text).toContain('fsmCoverageTestTimeout(fsm, coverage)');
+      expect(text).toContain(
+        'fsmCoverageTestTimeout(fsm, coverage, controllerCompletionContract)',
+      );
       expect(text).not.toContain('process.env');
     }
     expect(resolveCoverageBudget()).toEqual({

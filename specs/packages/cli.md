@@ -144,7 +144,13 @@ When showing `playbook` compilation help, the executable shall describe automati
 
 ### cli-54
 
-When invoked as `slc check types <target>`, `slc check fsm <gears> <fsm> [runtime-contract]`, `slc check link <linked> <fsm>`, or `slc check entry <entry> <fsm>`, the CLI shall run its corresponding compiler-owned isolated check without selecting an Agent, emit a JSON finding report, and exit successfully only when the check is verified.
+When invoked as `slc check types <target>`, `slc check fsm <gears> <fsm> [runtime-contract]`, `slc check link <linked> <fsm>`, or `slc check entry <entry> <fsm>`, the CLI shall run the corresponding isolated check without selecting an Agent, emit a JSON finding report, and exit successfully only for a verified result, applying these definition-selection rules [[verification-88](verification.md#verification-88)]:
+
+| Option | Behavior |
+| --- | --- |
+| `--definitions <directory>` | After the FSM paths, check an existing FSM against the specified producer and linker definitions and any recorded receipt. |
+| `--producer-definitions <directory>` | After the FSM paths, check a freshly produced FSM against those definitions alone, leaving the receipt untouched. |
+| Either option on another check, a missing directory argument, or both options | Exit unsuccessfully with usage on standard error naming both FSM definition options and their directory arguments, without a JSON report. |
 
 ## Verification
 
@@ -256,6 +262,16 @@ When a fresh starter and a hand-authored config drive the configured executors, 
 ### cli-53
 
 When subprocess integration invokes help and compiles fixtures from an empty directory and from beneath projects with absent, compatible and incompatible runtime dependencies, the suite shall verify that help describes the single automatic workflow environment and `.mjs` entry, with no environment-mode selection [[cli-52](#cli-52)].
+
+### cli-55
+
+When the integration suite runs the built `slc check` with varied definition options using a recorded Captain with an unmarked receipt for its exact bytes and marked target definitions, it shall verify the applicable outcome:
+
+| Invocation | Required outcome |
+| --- | --- |
+| `fsm` with `--producer-definitions <directory>` | Succeed and leave the receipt intact [[cli-54](#cli-54)]. |
+| `fsm` with `--definitions <directory>` | Report an environment conflict and leave the receipt intact [[cli-54](#cli-54)]. |
+| `fsm` with both options, `fsm` with either option missing its directory, or `link` with either option and its directory | Exit unsuccessfully with FSM definition-option usage on standard error and no JSON report [[cli-54](#cli-54)]. |
 
 ## References
 

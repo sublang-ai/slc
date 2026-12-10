@@ -11,7 +11,7 @@
  * tests supply fakes. See specs/packages/pipeline.md and specs/packages/phase-execution.md.
  */
 
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -34,14 +34,28 @@ import {
   type BuildHistory,
   type StepToRecord,
 } from './build-history.js';
+import { controllerCompletionDeclaration } from './controller-completion-contract.js';
 import { emitEntryModule } from './entry-module.js';
+import {
+  controllerContractEvidencePath,
+  resolveArtifactControllerContract,
+  resolveDefinitionControllerContract,
+  serializeControllerContractEvidence,
+  writeControllerContractReceipt,
+} from './controller-contract-evidence.js';
+import { auditPhaseCheck, verifyPhaseCheck } from './phase-check.js';
 import { managedCompilation } from './managed-compilation.js';
+import {
+  checkExceptionCategory,
+  checkFailureCategory,
+  type CheckFailureCategory,
+} from './check-report.js';
 import {
   linkObjectEdges,
   reconcileLinkObjectImportSpecifiers,
   unresolvableRelativeImports,
 } from './emitted-imports.js';
-import { messageOf } from './errors.js';
+import { CompilerEnvironmentError, messageOf } from './errors.js';
 import {
   assertSafeTarget,
   type ExecuteRequest,
@@ -86,6 +100,7 @@ import {
   resolvePipeline,
 } from './pipeline.js';
 import {
+  RESERVED_PLAYBOOK_PIPELINE,
   RESERVED_SLC_PIPELINE,
   defaultPlaybookLinkTarget,
   isReservedPipeline,
@@ -93,6 +108,7 @@ import {
 import {
   type PlaybookRuntimeDeclaration,
   readPlaybookRuntimeDeclaration,
+  owningPlaybookPackage,
 } from './runtime-contract.js';
 import {
   resolveCoverageBudget,
@@ -112,6 +128,7 @@ import {
   emitPromptContractTest,
   inspectGearsRoleContract,
   findMachineConfig,
+  isControllerMachine,
   loadFsmModule,
   loadLinkedModuleForVerification,
   playbookProvenanceForLinkTarget,
@@ -182,7 +199,7 @@ export interface SlcDeps {
 export interface SlcResult {
   ok: boolean;
   cause?: {
-    category: import('./check-report.js').CheckFailureCategory;
+    category: CheckFailureCategory;
     source: 'compiler-diagnostic';
   };
   /** Artifact paths written, in order. */
@@ -195,23 +212,15 @@ export interface SlcResult {
 }
 
 /**
- * Parses argv and runs the requested pipeline, phase, or link end-to-end.
+ * Runs the requested pipeline, phase, or link end-to-end.
  * Never rejects: malformed invocations, refusals, and phase failures all return
  * `{ ok: false }` with diagnostics.
  */
 async function runSlcCore(
-  argv: readonly string[],
+  invocation: Invocation,
   deps: SlcDeps,
+  coverage: Readonly<Required<CoverageBudget>>,
 ): Promise<SlcResult> {
-  let invocation: Invocation;
-  let coverage: Readonly<Required<CoverageBudget>>;
-  try {
-    coverage = resolveCoverageBudget(deps.coverage);
-    invocation = parseInvocation(argv);
-  } catch (error) {
-    return failure(messageOf(error));
-  }
-
   const finish = (result: SlcResult): SlcResult => {
     if (result.clarification === undefined) return result;
     const clarification: ClarificationReport = {
@@ -262,7 +271,11 @@ async function runSlcCore(
         return finish(await runFullLink(invocation, deps, coverage));
     }
   } catch (error) {
-    return failure(messageOf(error));
+    const message = messageOf(error);
+    return failure(
+      message,
+      error instanceof CompilerEnvironmentError ? 'environment' : undefined,
+    );
   }
 }
 
@@ -308,6 +321,7 @@ async function runFull(
   const verification = {
     coverage,
     pipeline: invocation.pipeline,
+    definitionsDir: pipeline.dir,
     plan,
     artDir,
     basename,
@@ -533,6 +547,7 @@ async function runFullLink(
   const verification = {
     coverage,
     pipeline: invocation.pipeline,
+    definitionsDir: pipeline.dir,
     plan,
     artDir,
     basename,
@@ -686,11 +701,13 @@ async function runCompletion(
   const verification = {
     coverage,
     pipeline: invocation.pipeline,
+    definitionsDir: pipeline.dir,
     plan,
     artDir,
     basename,
     linkTarget,
   };
+  const receiptPath = controllerContractEvidencePath(fsm.path);
   const targets = [
     ...verificationHostTargets(verification),
     { path: entryPath },
@@ -711,11 +728,11 @@ async function runCompletion(
   return executeSteps([], pipeline, deps, {
     hostTargets: targets.map((target) => ({
       ...target,
-      required: true,
+      required: target.path !== receiptPath,
       protectedInputs,
     })),
     complete: async (_result, guardTarget) => {
-      const unchanged = await watchProtectedPaths(protectedInputs);
+      let unchanged: (() => Promise<string[]>) | undefined;
       const pending = new Map<string, string>();
       const prepare: ArtifactWriter = async (path, content) => {
         if (pending.has(path))
@@ -723,8 +740,10 @@ async function runCompletion(
         pending.set(path, content);
       };
       let findings: readonly string[];
+      let category: CheckFailureCategory | undefined;
       let prepared: SlcResult | undefined;
       try {
+        unchanged = await watchProtectedPaths(protectedInputs);
         deps.signal?.throwIfAborted();
         // The emitted entry must load the very FSM bytes checked below: refuse
         // a JavaScript edge, and require a value import of the TypeScript FSM.
@@ -748,7 +767,7 @@ async function runCompletion(
         if (findings.length === 0)
           findings = await isolatedCheck(
             'fsm',
-            [gears.path, fsm.path, linkTarget, coverage],
+            [gears.path, fsm.path, linkTarget, coverage, pipeline.dir],
             deps.signal,
           );
         if (findings.length === 0) {
@@ -807,7 +826,10 @@ async function runCompletion(
             artifactDir: artDir,
             write: prepare,
           });
-          const missing = targets.filter((target) => !pending.has(target.path));
+          const missing = targets.filter(
+            (target) =>
+              target.path !== receiptPath && !pending.has(target.path),
+          );
           findings = [
             ...prepared.diagnostics.filter(
               (diagnostic) => !advisories.has(diagnostic),
@@ -819,21 +841,36 @@ async function runCompletion(
           ];
         }
       } catch (error) {
-        findings = [`completion checks could not finish: ${messageOf(error)}`];
+        const message = messageOf(error);
+        category = checkExceptionCategory(message, deps.signal);
+        findings = [
+          message.startsWith('environment:')
+            ? message
+            : `completion checks could not finish: ${message}`,
+        ];
       }
-      const changes = await unchanged();
-      if (changes.length > 0) findings = changes;
-      if (findings.length > 0)
+      const refusal = await auditPhaseCheck(
+        unchanged,
+        findings.length
+          ? {
+              reasons: [...findings],
+              category: category ?? checkFailureCategory(findings),
+            }
+          : undefined,
+        deps.signal,
+      );
+      if (refusal)
         return failure(
           formatFailureReport({
             phase: 'complete',
             target: entryPath,
-            reasons: [...findings],
+            reasons: refusal.reasons,
           }),
+          refusal.category,
         );
       if (prepared === undefined)
         throw new Error('completion preparation missing');
-      for (const target of targets) await guardTarget(target.path);
+      for (const path of pending.keys()) await guardTarget(path);
       deps.signal?.throwIfAborted();
       const outputs: string[] = [];
       try {
@@ -841,7 +878,9 @@ async function runCompletion(
           deps.signal?.throwIfAborted();
           await guardTarget(path);
           await mkdir(dirname(path), { recursive: true });
-          await writeFile(path, pending.get(path) as string);
+          const writer =
+            path === receiptPath ? writeControllerContractReceipt : writeFile;
+          await writer(path, pending.get(path) as string);
           outputs.push(path);
         }
       } catch (error) {
@@ -912,6 +951,17 @@ async function emitVerification(
   };
   const schemaResolution = await resolveVerificationSchema(ctx, evidence);
   const artifactSchema = schemaResolution.artifactSchema;
+  const fsmBytes = schemaResolution.controller
+    ? await readFile(fsm.path)
+    : undefined;
+  const controllerCompletionContract =
+    fsmBytes === undefined
+      ? undefined
+      : await resolveArtifactControllerContract(
+          fsm.path,
+          fsmBytes,
+          ctx.definitionsDir,
+        );
   const outputs = [...result.outputs];
   const diagnostics = [...result.diagnostics];
   if (guardTarget !== undefined) {
@@ -920,12 +970,27 @@ async function emitVerification(
     }
   }
   outputs.push(...(await emitVerifierSupport(ctx.artDir, write)));
+  if (fsmBytes !== undefined && controllerCompletionContract !== undefined) {
+    const path = controllerContractEvidencePath(fsm.path);
+    await guardTarget?.(path);
+    if (!outputs.includes(path)) {
+      await (write ?? writeControllerContractReceipt)(
+        path,
+        serializeControllerContractEvidence(
+          fsmBytes,
+          controllerCompletionContract,
+        ),
+      );
+      outputs.push(path);
+    }
+  }
   if (guardTarget !== undefined) {
     await guardTarget(join(ctx.artDir, `${ctx.basename}.gears-fsm.test.ts`));
   }
   outputs.push(
     await emitGearsFsmConformanceTest({
       coverage: ctx.coverage,
+      controllerCompletionContract,
       artifactDir: ctx.artDir,
       basename: ctx.basename,
       verifyModule: VERIFIER_SUPPORT_MODULE,
@@ -988,6 +1053,7 @@ async function emitVerification(
     }
     const coverage = await emitFsmCoverageTest({
       coverage: ctx.coverage,
+      controllerCompletionContract,
       artifactDir: ctx.artDir,
       basename: ctx.basename,
       verifyModule: VERIFIER_SUPPORT_MODULE,
@@ -1026,7 +1092,11 @@ async function resolveVerificationSchema(
     provenance?: string;
     runtimeDeclaration?: PlaybookRuntimeDeclaration;
   },
-): Promise<{ artifactSchema?: 1 | 3; findings: string[] }> {
+): Promise<{
+  artifactSchema?: 1 | 3;
+  findings: string[];
+  controller: boolean;
+}> {
   const fsmPath = join(ctx.artDir, `${ctx.basename}.fsm.ts`);
   let config: ReturnType<typeof findMachineConfig> | undefined;
   try {
@@ -1047,16 +1117,20 @@ async function resolveVerificationSchema(
     // unloadable module through its existing diagnostic.
   }
 
-  return resolveArtifactSchemaForVerification({
-    ...evidence,
-    ...(config === undefined ? {} : { config }),
-    ...(linked === undefined ? {} : { linked }),
-  });
+  return {
+    controller: config !== undefined && isControllerMachine(config),
+    ...resolveArtifactSchemaForVerification({
+      ...evidence,
+      ...(config === undefined ? {} : { config }),
+      ...(linked === undefined ? {} : { linked }),
+    }),
+  };
 }
 
 interface VerificationContext {
   coverage?: CoverageBudget;
   pipeline: string;
+  definitionsDir: string;
   plan: readonly {
     path: string;
     phase: { name: string; target: { format: string; ext: string } };
@@ -1084,6 +1158,11 @@ function verificationHostTargets(ctx: VerificationContext): HostTarget[] {
   if (fsm.path !== canonicalFsm) return [];
 
   return [
+    {
+      path: controllerContractEvidencePath(fsm.path),
+      allowVerifierOutput: true,
+      required: false,
+    },
     ...verifierSupportFiles(ctx.artDir).map(({ source, target }) => ({
       path: target,
       protectedInputs: [source],
@@ -1114,8 +1193,10 @@ interface PhaseStep {
   targetExt: string;
   /** Host-owned contract for a newly executed entry-bearing link. */
   outputContract?: () => Promise<string | undefined>;
-  /** Composed existing checks over a compile phase's live target. */
-  compileFidelity?: MechanicalReview;
+  /** Existing target checks, using retained evidence only on exact reuse. */
+  compileFidelity?: (fresh?: boolean) => Promise<readonly string[]>;
+  /** Receipt returned by the isolated producer gate for the exact checked FSM. */
+  controllerEvidence?: () => string | undefined;
   /** Existing GEARS source findings must precede consumer construction. */
   gearsSourceContract?: MechanicalReview;
   /** A text-to-GEARS Source's role names must be valid before any agent runs. */
@@ -1356,12 +1437,22 @@ function compileStep(
     sourceFidelity &&
     phase.source.format === 'text' &&
     phase.target.format === 'gears';
+  let controllerEvidence: string | undefined;
   const fsmConformance =
     phase.source.format === 'gears' && phase.target.format === 'fsm'
-      ? () =>
-          isolatedCheck('fsm', [source, target, linkTarget, coverage], signal)
+      ? async (fresh = true) => {
+          controllerEvidence = undefined;
+          return isolatedCheck(
+            'fsm',
+            [source, target, linkTarget, coverage, pipeline.dir, fresh],
+            signal,
+            (evidence) => {
+              controllerEvidence = evidence;
+            },
+          );
+        }
       : undefined;
-  const checks: MechanicalReview[] = [
+  const checks: NonNullable<PhaseStep['compileFidelity']>[] = [
     ...(gated ? [() => sourceFidelityFindings(source, target)] : []),
     ...(phase.target.format === 'gears'
       ? [() => gearsContractFindings(target)]
@@ -1371,7 +1462,8 @@ function compileStep(
   const mechanicalReview =
     checks.length === 0
       ? undefined
-      : async () => (await Promise.all(checks.map((check) => check()))).flat();
+      : async (fresh = true) =>
+          (await Promise.all(checks.map((check) => check(fresh)))).flat();
   return {
     request: {
       kind: 'compile',
@@ -1387,9 +1479,14 @@ function compileStep(
               source,
               target,
               ...(linkTarget ? [linkTarget] : []),
+              '--producer-definitions',
+              pipeline.dir,
             ]),
         }
       : {}),
+    ...(fsmConformance === undefined
+      ? {}
+      : { controllerEvidence: () => controllerEvidence }),
     phase: phase.name,
     pinKey: phase.name,
     targetExt: phase.target.ext,
@@ -1408,7 +1505,7 @@ function compileStep(
           fsmSourceContinuation: () =>
             isolatedCheck(
               'continuation',
-              [source, linkTarget, coverage],
+              [source, linkTarget, coverage, pipeline.dir],
               signal,
             ),
         }
@@ -1489,6 +1586,34 @@ async function sourceFidelityFindings(
   }
 }
 
+/** Only a grounded controller needs the target's definition pair. */
+async function controllerContractForFsm(
+  config: MachineConfigLike,
+  path: string,
+  fsmBytes: Uint8Array,
+  definitionsDir?: string,
+  linkTarget?: string,
+  fresh = false,
+) {
+  if (!isControllerMachine(config)) return undefined;
+  if (definitionsDir === undefined && linkTarget !== undefined) {
+    const owner = await owningPlaybookPackage(linkTarget);
+    if (!owner)
+      throw new Error(
+        `environment: cannot locate gears2fsm.md and link.md for ${linkTarget}. Supply --definitions with a compatible definition pair and checker.`,
+      );
+    definitionsDir = join(owner.root, 'slc');
+  }
+  if (fresh) {
+    if (definitionsDir === undefined)
+      throw new Error(
+        'environment: cannot locate gears2fsm.md and link.md for this producer. Supply a compatible definition pair and checker.',
+      );
+    return resolveDefinitionControllerContract(definitionsDir);
+  }
+  return resolveArtifactControllerContract(path, fsmBytes, definitionsDir);
+}
+
 /** Reuses the emitted GEARS-to-FSM suite before accepting its input (DR-033). */
 export async function fsmConformanceFindings(
   source: string,
@@ -1496,6 +1621,11 @@ export async function fsmConformanceFindings(
   linkTarget?: string,
   signal?: AbortSignal,
   coverage?: CoverageBudget,
+  contract: {
+    definitionsDir?: string;
+    fresh?: boolean;
+    record?: (evidence: string) => void;
+  } = {},
 ): Promise<readonly string[]> {
   signal?.throwIfAborted();
   try {
@@ -1507,11 +1637,20 @@ export async function fsmConformanceFindings(
     return [`FSM conformance could not be checked: ${messageOf(error)}`];
   }
   try {
-    const [gears, fsm] = await Promise.all([
+    const [gears, fsm, fsmBytes] = await Promise.all([
       readFile(source, 'utf8'),
       loadFsmModule(target),
+      readFile(target),
     ]);
     const config = findMachineConfig(fsm);
+    const controllerCompletionContract = await controllerContractForFsm(
+      config,
+      target,
+      fsmBytes,
+      contract.definitionsDir,
+      linkTarget,
+      contract.fresh,
+    );
     const schema = await fsmSchema(config, linkTarget);
     const findings = [
       ...schema.findings,
@@ -1520,19 +1659,30 @@ export async function fsmConformanceFindings(
         : checkFsmContinuationInputs(config, schema.artifactSchema)),
     ];
     signal?.throwIfAborted();
-    return findings.length > 0
-      ? findings
-      : await checkGearsFsmArtifact(gears, fsm, {
-          coverage,
-          sourceText: await readFile(target, 'utf8'),
-          ...(schema.artifactSchema === undefined
-            ? {}
-            : { artifactSchema: schema.artifactSchema }),
-          signal,
-        });
+    const result =
+      findings.length > 0
+        ? findings
+        : await checkGearsFsmArtifact(gears, fsm, {
+            coverage,
+            sourceText: fsmBytes.toString('utf8'),
+            controllerCompletionContract,
+            ...(schema.artifactSchema === undefined
+              ? {}
+              : { artifactSchema: schema.artifactSchema }),
+            signal,
+          });
+    if (!result.length && controllerCompletionContract !== undefined)
+      contract.record?.(
+        serializeControllerContractEvidence(
+          fsmBytes,
+          controllerCompletionContract,
+        ),
+      );
+    return result;
   } catch (error) {
     signal?.throwIfAborted();
     if (error instanceof FsmCoverageDeadlineError) throw error;
+    if (messageOf(error).startsWith('environment:')) return [messageOf(error)];
     return [`FSM conformance could not be checked: ${messageOf(error)}`];
   }
 }
@@ -1560,10 +1710,19 @@ export async function fsmContinuationFindings(
   linkTarget?: string,
   signal?: AbortSignal,
   coverage?: CoverageBudget,
+  definitionsDir?: string,
 ): Promise<readonly string[]> {
   signal?.throwIfAborted();
   const fsm = await loadFsmModule(source);
   const config = findMachineConfig(fsm);
+  const fsmBytes = await readFile(source);
+  const controllerCompletionContract = await controllerContractForFsm(
+    config,
+    source,
+    fsmBytes,
+    definitionsDir,
+    linkTarget,
+  );
   const schema = await fsmSchema(config, linkTarget);
   signal?.throwIfAborted();
   const findings = [
@@ -1577,7 +1736,8 @@ export async function fsmContinuationFindings(
     ? findings
     : await checkFsmCoverage(fsm, {
         coverage,
-        sourceText: await readFile(source, 'utf8'),
+        sourceText: fsmBytes.toString('utf8'),
+        controllerCompletionContract,
         ...(schema.artifactSchema === undefined
           ? {}
           : { artifactSchema: schema.artifactSchema }),
@@ -1655,7 +1815,12 @@ function linkStep(opts: {
           fsmSourceContinuation: () =>
             isolatedCheck(
               'continuation',
-              [fsmObjects[0], opts.linkTarget, opts.coverage],
+              [
+                fsmObjects[0],
+                opts.linkTarget,
+                opts.coverage,
+                dirname(opts.definitionPath),
+              ],
               opts.signal,
             ),
         }
@@ -1751,7 +1916,16 @@ async function executeSteps(
       ...pinInputs,
     ]),
   ];
-  const plannedTargets = opts.hostTargets ?? [];
+  const receipts = steps.flatMap((step, index) =>
+    step.controllerEvidence
+      ? [controllerContractEvidencePath(targets[index])]
+      : [],
+  );
+  const plannedTargets: HostTarget[] = [...(opts.hostTargets ?? [])];
+  for (const path of receipts) {
+    if (!plannedTargets.some((target) => target.path === path))
+      plannedTargets.push({ path, required: false, allowVerifierOutput: true });
+  }
   for (let index = 0; index < plannedTargets.length; index++) {
     const planned = plannedTargets[index];
     try {
@@ -1773,7 +1947,7 @@ async function executeSteps(
   }
 
   const hostTargets = new Map(
-    (opts.hostTargets ?? []).map((target) => [resolve(target.path), target]),
+    plannedTargets.map((target) => [resolve(target.path), target]),
   );
   const guardCompletionTarget: CompletionTargetGuard = async (path) => {
     const planned = hostTargets.get(resolve(path));
@@ -1793,8 +1967,12 @@ async function executeSteps(
    * diagnostics name them and the single-phase invocation that continues from
    * the last one (DR-021, incremental-compilation-6).
    */
-  const stopped = (failedIndex: number): SlcResult => ({
+  const stopped = (
+    failedIndex: number,
+    category?: CheckFailureCategory,
+  ): SlcResult => ({
     ok: false,
+    ...(category && { cause: { category, source: 'compiler-diagnostic' } }),
     outputs,
     diagnostics:
       state === undefined || state.accepted.length === 0
@@ -1865,28 +2043,38 @@ async function executeSteps(
           step.gearsSourceContract,
           step.fsmSourceTypecheck,
           step.fsmSourceContinuation,
-          step.compileFidelity,
+          step.compileFidelity?.bind(undefined, false),
           step.linkFidelity,
         ].filter((check): check is MechanicalReview => check !== undefined);
-        const checkProtected = await watchProtectedPaths(protectedInputs);
-        let findings: readonly string[] = [];
-        for (const check of checks) {
-          findings = await check();
-          if (findings.length) break;
-        }
-        findings = [...findings, ...(await checkProtected())];
-        if (findings.length) {
+        const refusal = await verifyPhaseCheck(
+          async () => {
+            for (const check of checks) {
+              const findings = await check();
+              if (findings.length) return findings;
+            }
+            return [];
+          },
+          [
+            ...new Set([
+              ...protectedInputs,
+              ...phaseProtectedPaths(step.request),
+            ]),
+          ],
+          'retained artifact revalidation',
+          deps.signal,
+        );
+        if (refusal) {
           diagnostics.push(
             formatFailureReport({
               phase: step.phase,
               target,
               reasons: [
                 'retained artifact revalidation failed; review findings or run --rebuild to regenerate',
-                ...findings,
+                ...refusal.reasons,
               ],
             }),
           );
-          return stopped(index);
+          return stopped(index, refusal.category);
         }
       }
       deps.progress?.({
@@ -1940,7 +2128,7 @@ async function executeSteps(
             reasons: [`invalid Source: ${step.request.source}`, ...findings],
           }),
         );
-        return stopped(index);
+        return stopped(index, checkFailureCategory(findings));
       }
     }
 
@@ -1960,45 +2148,38 @@ async function executeSteps(
             ],
           }),
         );
-        return stopped(index);
+        return stopped(index, checkFailureCategory(findings));
       }
     }
 
+    const checkInputs = phaseProtectedPaths(request, {
+      definitions,
+      protectedInputs: [...immutableInputs, ...stepDeclared.paths, ...receipts],
+    });
     for (const [check, name] of [
       [step.fsmSourceTypecheck, 'TypeScript'],
       [step.fsmSourceContinuation, 'continuation'],
     ] as const) {
       if (check === undefined) continue;
-      let reasons: string[] = [];
-      let checkProtectedPaths: (() => Promise<string[]>) | undefined;
-      try {
-        if (name === 'continuation') {
-          checkProtectedPaths = await watchProtectedPaths(
-            phaseProtectedPaths(request, {
-              definitions,
-              protectedInputs: [...immutableInputs, ...stepDeclared.paths],
-            }),
-          );
-        }
-        const findings = await check();
-        if (findings.length > 0) reasons = ['invalid FSM source', ...findings];
-      } catch (error) {
-        reasons = [`FSM ${name} check could not run: ${messageOf(error)}`];
-      }
-      // Module imports can execute code even when the later probe fails or
-      // throws. Their mutations outrank every checker outcome, before selection.
-      const changes = await checkProtectedPaths?.();
-      if (changes !== undefined && changes.length > 0) reasons = changes;
-      if (reasons.length > 0) {
+      const refusal = await verifyPhaseCheck(
+        async () => {
+          const findings = await check();
+          return findings.length ? ['invalid FSM source', ...findings] : [];
+        },
+        name === 'continuation' ? checkInputs : undefined,
+        `FSM ${name} check`,
+        deps.signal,
+      );
+      if (refusal) {
         fail();
         diagnostics.push(
           formatFailureReport({
             phase: step.phase,
             target,
-            reasons,
+            reasons: refusal.reasons,
           }),
         );
-        return stopped(index);
+        return stopped(index, refusal.category);
       }
     }
 
@@ -2013,7 +2194,12 @@ async function executeSteps(
     try {
       selection = await selectExecutor(step, pipeline.dir, pinFile, deps);
     } catch (error) {
-      selection = { kind: 'fail', reasons: [messageOf(error)] };
+      selection = {
+        kind: 'fail',
+        reasons: [messageOf(error)],
+        category:
+          error instanceof CompilerEnvironmentError ? 'environment' : undefined,
+      };
     }
     if (selection.kind === 'fail') {
       fail();
@@ -2024,7 +2210,7 @@ async function executeSteps(
           reasons: selection.reasons,
         }),
       );
-      return stopped(index);
+      return stopped(index, selection.category);
     }
 
     if (mode.mode === 'update') {
@@ -2041,7 +2227,7 @@ async function executeSteps(
       definitions,
       // Original invocation inputs remain immutable even when a later phase
       // reads an intermediate and asks the author to clarify that original.
-      protectedInputs: [...immutableInputs, ...stepDeclared.paths],
+      protectedInputs: [...immutableInputs, ...stepDeclared.paths, ...receipts],
       aliasInputs: [
         ...immutableInputs,
         ...declaredInputs,
@@ -2072,40 +2258,36 @@ async function executeSteps(
         };
       }
       diagnostics.push(formatFailureReport(result.report));
-      return stopped(index);
+      return stopped(index, result.category);
     }
     diagnostics.push(...result.diagnostics);
     // Recheck even custom executors that do not consume mechanicalReview.
     // runPhase has already enforced the unchanged generic protection checks.
     if (step.compileFidelity !== undefined) {
-      let findings: readonly string[];
-      let checkProtectedPaths: (() => Promise<string[]>) | undefined;
-      try {
-        checkProtectedPaths = await watchProtectedPaths(
-          phaseProtectedPaths(request, {
-            definitions,
-            protectedInputs: [...immutableInputs, ...stepDeclared.paths],
-          }),
-        );
-        findings = await step.compileFidelity();
-      } catch (error) {
-        findings = [`mechanical review could not run: ${messageOf(error)}`];
-      }
-      // Coverage executes artifact guards/actions after generic acceptance.
-      // Their protected-input mutations outrank success, findings and errors.
-      const changes = await checkProtectedPaths?.();
-      if (changes !== undefined && changes.length > 0) findings = changes;
-      if (findings.length > 0) {
+      const refusal = await verifyPhaseCheck(
+        step.compileFidelity,
+        checkInputs,
+        'mechanical review',
+        deps.signal,
+      );
+      if (refusal) {
         fail();
         diagnostics.push(
           formatFailureReport({
             phase: step.phase,
             target,
-            reasons: [...findings],
+            reasons: refusal.reasons,
           }),
         );
-        return stopped(index);
+        return stopped(index, refusal.category);
       }
+    }
+    const evidence = step.controllerEvidence?.();
+    if (evidence !== undefined) {
+      const path = controllerContractEvidencePath(target);
+      await guardCompletionTarget(path);
+      await writeControllerContractReceipt(path, evidence);
+      outputs.push(path);
     }
     // Settle an agent-chosen `.js`/`.ts` link-object edge from the sibling that
     // currently exists (pipeline-40), then keep rejecting every genuinely
@@ -2150,7 +2332,7 @@ async function executeSteps(
             `${missing.join(', ')} — an emitted module that cannot load ` +
             'fails the link (verification-18)',
         );
-        return stopped(index);
+        return stopped(index, 'artifact');
       }
     }
 
@@ -2160,17 +2342,22 @@ async function executeSteps(
     // here is an unreviewed — or unrepaired — link-fidelity break and fails the
     // phase closed (phase-execution-53).
     if (step.linkFidelity !== undefined) {
-      const findings = await step.linkFidelity();
-      if (findings.length > 0) {
+      const refusal = await verifyPhaseCheck(
+        step.linkFidelity,
+        checkInputs,
+        'link fidelity check',
+        deps.signal,
+      );
+      if (refusal) {
         fail();
         diagnostics.push(
           formatFailureReport({
             phase: step.phase,
             target,
-            reasons: [...findings],
+            reasons: refusal.reasons,
           }),
         );
-        return stopped(index);
+        return stopped(index, refusal.category);
       }
     }
 
@@ -2723,7 +2910,7 @@ function historyDiagnostic(result: SlcResult, reason: string): SlcResult {
 /** An executor to run, or a fail-closed verdict that stops the run (phase-execution-27). */
 type Strategy =
   | { kind: 'run'; executor: PhaseExecutor }
-  | { kind: 'fail'; reasons: string[] };
+  | { kind: 'fail'; reasons: string[]; category?: CheckFailureCategory };
 
 /**
  * Selects a phase's execution strategy from the pin index (phase-execution-27; DR-005,
@@ -2822,8 +3009,30 @@ async function revalidateChain(dir: string): Promise<void> {
   await loadPipeline(dir);
 }
 
-function failure(message: string): SlcResult {
-  return { ok: false, outputs: [], diagnostics: [message] };
+function failure(message: string, category?: CheckFailureCategory): SlcResult {
+  return {
+    ok: false,
+    outputs: [],
+    diagnostics: [message],
+    ...(category && { cause: { category, source: 'compiler-diagnostic' } }),
+  };
+}
+
+/** A custom, unlinked meta-pipeline opts in only by declaring a controller contract. */
+async function usesControllerDefinitions(dir: string): Promise<boolean> {
+  const files = (await readdir(dir)).filter(
+    (name) => name === 'gears2fsm.md' || name === 'link.md',
+  );
+  if (files.length !== 1) return files.length === 2;
+  try {
+    const declaration = controllerCompletionDeclaration(
+      await readFile(join(dir, files[0]), 'utf8'),
+    );
+    return 'problem' in declaration || declaration.identifier !== null;
+  } catch {
+    // Let pair resolution report both paths and the unreadable file.
+    return true;
+  }
 }
 
 /** Public compiler boundary with workflow-owned environment and invocation evidence. */
@@ -2831,7 +3040,47 @@ export async function runSlc(
   argv: readonly string[],
   deps: SlcDeps,
 ): Promise<SlcResult> {
-  return managedCompilation(argv, deps, runSlcCore);
+  let invocation: Invocation;
+  let coverage: Readonly<Required<CoverageBudget>>;
+  try {
+    coverage = resolveCoverageBudget(deps.coverage);
+    invocation = parseInvocation(argv);
+    if (
+      isReservedPipeline(invocation.pipeline) &&
+      (invocation.kind === 'full' ||
+        invocation.kind === 'full-link' ||
+        (invocation.kind === 'phase' && invocation.phase === 'gears2fsm'))
+    ) {
+      const dir = await resolvePipeline(invocation.pipeline, deps.resolver);
+      if (
+        invocation.pipeline === RESERVED_PLAYBOOK_PIPELINE ||
+        invocation.kind !== 'full' ||
+        (await usesControllerDefinitions(dir))
+      ) {
+        await resolveDefinitionControllerContract(dir);
+      }
+      // Managed preparation and phase execution must use the selection just
+      // checked, including when the host supplies a changing resolver.
+      deps = { ...deps, resolver: () => [dir] };
+    }
+  } catch (error) {
+    const diagnostic = messageOf(error);
+    return failure(
+      diagnostic,
+      error instanceof CompilerEnvironmentError ? 'environment' : undefined,
+    );
+  }
+  return managedCompilation(argv, deps, async (_, managedDeps) => {
+    const result = await runSlcCore(invocation, managedDeps, coverage);
+    if (
+      !result.ok &&
+      !result.clarification &&
+      !result.cause &&
+      managedDeps.signal?.aborted
+    )
+      result.cause = { category: 'canceled', source: 'compiler-diagnostic' };
+    return result;
+  });
 }
 
 function compilerCheckInstruction(kind: string, paths: string[]): string {

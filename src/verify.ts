@@ -28,6 +28,10 @@ import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { types as nodeTypes } from 'node:util';
 
+import {
+  resolveControllerCompletionContract,
+  type ControllerCompletionContract,
+} from './controller-contract-value.js';
 import { hashFile } from './hash.js';
 import {
   resolveCoverageBudget,
@@ -5247,10 +5251,14 @@ export function generateGearsFsmConformanceTest(opts: {
   /** Reviewed schema baked into roleless artifact checks when available. */
   artifactSchema?: 1 | 3;
   coverage?: CoverageBudget;
+  controllerCompletionContract?: ControllerCompletionContract;
   /** Emission-time schema evidence that must remain empty for a valid artifact. */
   schemaFindings?: readonly string[];
 }): string {
   const coverage = resolveCoverageBudget(opts.coverage);
+  const controllerCompletionContract = resolveControllerCompletionContract(
+    opts.controllerCompletionContract,
+  );
   return `// SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
 
@@ -5264,6 +5272,7 @@ import { checkGearsFsmConformanceAsync, fsmCoverageTestTimeout } from ${sourceSt
 import * as fsm from ${sourceString(opts.fsmModule)};
 
 const coverage = ${JSON.stringify(coverage)};
+const controllerCompletionContract = ${JSON.stringify(controllerCompletionContract)};
 
 const SCHEMA_FINDINGS: readonly string[] = ${JSON.stringify(opts.schemaFindings ?? [], null, 2)};
 
@@ -5280,6 +5289,7 @@ describe(${sourceString(`${opts.basename}: GEARS↔FSM conformance`)}, () => {
     expect(
       await checkGearsFsmConformanceAsync(gears, fsm, {
         coverage,
+        controllerCompletionContract,
         sourceText: readFileSync(fileURLToPath(new URL(${sourceString(opts.fsmSourceFile ?? opts.fsmModule.replace(/\.js$/, '.ts'))}, import.meta.url)), 'utf8'),
         ${
           opts.artifactSchema === undefined
@@ -5288,7 +5298,7 @@ describe(${sourceString(`${opts.basename}: GEARS↔FSM conformance`)}, () => {
         }
       }),
     ).toEqual([]);
-  }, fsmCoverageTestTimeout(fsm, coverage));
+  }, fsmCoverageTestTimeout(fsm, coverage, controllerCompletionContract));
 });
 `;
 }
@@ -5310,12 +5320,14 @@ export async function emitGearsFsmConformanceTest(opts: {
   /** Reviewed schema baked into roleless artifact checks when available. */
   artifactSchema?: 1 | 3;
   coverage?: CoverageBudget;
+  controllerCompletionContract?: ControllerCompletionContract;
   /** Emission-time schema evidence that must remain empty for a valid artifact. */
   schemaFindings?: readonly string[];
   write?: (path: string, content: string) => Promise<void>;
 }): Promise<string> {
   const content = generateGearsFsmConformanceTest({
     coverage: opts.coverage,
+    controllerCompletionContract: opts.controllerCompletionContract,
     basename: opts.basename,
     // NodeNext source imports the TypeScript artifact through its runtime
     // `.js` specifier; Vitest resolves that edge to the sibling source.

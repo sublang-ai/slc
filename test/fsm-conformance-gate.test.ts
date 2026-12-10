@@ -555,6 +555,50 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
     expect(await readFile(source, 'utf8')).toBe(GEARS);
   });
 
+  it.each([
+    ['canceled', false],
+    ['artifact', true],
+  ] as const)(
+    'reports %s when a successful custom producer aborts (source changed=%s)',
+    async (category, changeSource) => {
+      const controller = new AbortController();
+      const reason = new Error('requested stop');
+      const result = await runSlc(['flow.gears2fsm', source], {
+        ...deps({
+          async run(request) {
+            if (request.kind !== 'compile') throw new Error('unexpected link');
+            calls.push(request.definitionPath);
+            await writeFile(request.target, fsm(false));
+            controller.abort(reason);
+            if (changeSource) await writeFile(source, `${GEARS}\nchanged\n`);
+            return { status: 'ok' };
+          },
+        }),
+        signal: controller.signal,
+      });
+      expect(controller.signal.aborted).toBe(true);
+      expect(controller.signal.reason).toBe(reason);
+      expect(calls).toEqual([join(pipeline, 'gears2fsm.md')]);
+      const diagnostic = result.diagnostics.join('\n');
+      expect(result, diagnostic).toMatchObject({
+        ok: false,
+        cause: { category, source: 'compiler-diagnostic' },
+        outputs: [],
+      });
+      expect(result.clarification).toBeUndefined();
+      expect(diagnostic).toContain(`phase "gears2fsm" failed at "${target}"`);
+      if (changeSource) {
+        expect(diagnostic).toContain(
+          `protected path "${source}" changed during the run`,
+        );
+        expect(diagnostic).not.toContain(reason.message);
+      } else {
+        expect(diagnostic).toContain(reason.message);
+        expect(diagnostic).not.toContain('protected path');
+      }
+    },
+  );
+
   it.each([false, true])(
     'repairs coverage through the existing budget (persistent=%s)',
     async (persistent) => {
@@ -668,6 +712,7 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
         signal: controller.signal,
       });
       expect(result.ok).toBe(false);
+      expect(result.cause?.category).toBe('artifact');
       expect(calls).toHaveLength(1);
       expect(result.diagnostics.join('\n')).toContain(
         'forbidden verification side effect',

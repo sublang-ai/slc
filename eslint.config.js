@@ -15,6 +15,8 @@ export default tseslint.config(
       // Immutable published asset, checked byte-for-byte by verify:definitions.
       'pipelines/playbook/materialize-link.mjs',
       'pipelines/playbook/prefix-prompts.mjs',
+      // Archived controller fixtures are replayed byte for byte.
+      'test/fixtures/captain-controller/*.fsm.ts',
     ],
   },
   js.configs.recommended,

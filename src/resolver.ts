@@ -16,6 +16,7 @@
 import { stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { delimiter, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import type { PipelineResolver } from './pipeline.js';
 
@@ -104,7 +105,11 @@ export function createPipelineResolver(
  * @throws when `@sublang/playbook` does not provide the `slc/` definitions.
  */
 export function reservedSlcPipelineDir(): string {
-  return dirname(requireFrom.resolve('@sublang/playbook/slc/link.md'));
+  // Resolve the declared path even if the installed linker is unreadable.
+  // Producer preflight can then name both members of that selected pair.
+  return dirname(
+    fileURLToPath(import.meta.resolve('@sublang/playbook/slc/link.md')),
+  );
 }
 
 /**

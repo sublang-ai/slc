@@ -64,6 +64,8 @@ export interface AgentRunResult {
    * diagnostic text.
    */
   readonly stalled?: true;
+  /** Environment evidence from this call's failed transport or SDK preflight. */
+  readonly failureCategory?: 'environment';
 }
 
 /** The transport to a coding agent, backed by Cligent in production. */
@@ -185,6 +187,9 @@ export function createInterpretedExecutor(opts: {
         return {
           status: 'error',
           diagnostics: textLines(response.text, fallback),
+          ...(response.failureCategory
+            ? { failureCategory: response.failureCategory }
+            : {}),
         };
       }
 
