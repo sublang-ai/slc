@@ -79,6 +79,7 @@ export interface NormalizedError {
   name: string;
   message: string;
   stack?: string;
+  cause?: JsonValue;
 }
 
 export type PlaybookStateValue =
@@ -396,10 +397,11 @@ function isNormalizedError(value: unknown): value is NormalizedError {
   const fields = dataRecord(value);
   return (
     fields !== null &&
-    hasExactKeys(fields, ['name', 'message', 'stack']) &&
+    hasExactKeys(fields, ['name', 'message', 'stack', 'cause']) &&
     typeof fields.name === 'string' &&
     typeof fields.message === 'string' &&
-    (fields.stack === undefined || typeof fields.stack === 'string')
+    (fields.stack === undefined || typeof fields.stack === 'string') &&
+    (!Object.hasOwn(fields, 'cause') || isJsonValue(fields.cause))
   );
 }
 

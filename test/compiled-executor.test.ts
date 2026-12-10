@@ -99,6 +99,22 @@ const accessorJson = Object.defineProperty({}, 'secret', {
 const symbolJson = { [Symbol('secret')]: 'hidden' };
 
 describe('structured PlaybookRunResult validation', () => {
+  it.each([accessorJson, 1n, undefined])(
+    'rejects a normalized error with a non-JSON cause',
+    (cause) => {
+      expect(
+        isPlaybookRunResult(
+          {
+            outcome: 'failed',
+            state: structuredState,
+            error: { name: 'Error', message: 'failed', cause },
+          },
+          'composed-v3',
+        ),
+      ).toBe(false);
+    },
+  );
+
   it('rejects fields owned by another outcome variant', () => {
     const pendingCall = {
       callId: 'call-1',

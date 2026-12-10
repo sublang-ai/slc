@@ -246,9 +246,12 @@ export function createCligentAgent(opts: {
           } else if (event.type === 'error') {
             status = 'error';
             const message = event.payload.message;
-            refusal = message.split('\n').some(isTransportRefusal)
-              ? message
-              : undefined;
+            if (
+              refusal === undefined &&
+              message.split('\n').some(isTransportRefusal)
+            ) {
+              refusal = message;
+            }
             texts.push(message);
           } else if (event.type === 'done') {
             status =
