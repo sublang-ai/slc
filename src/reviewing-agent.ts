@@ -24,7 +24,7 @@ import {
   checkExceptionCategory,
   checkFailureCategory,
 } from './check-report.js';
-import { messageOf } from './errors.js';
+import { CompilerEnvironmentError, messageOf } from './errors.js';
 import { hasClarificationMarker } from './clarification.js';
 import type {
   AgentClient,
@@ -132,6 +132,9 @@ export function createReviewingAgent(
               return failClosed(
                 coderResult,
                 `Reviewer could not start: ${messageOf(error)}`,
+                error instanceof CompilerEnvironmentError
+                  ? 'environment'
+                  : undefined,
               );
             }
           }
@@ -169,12 +172,16 @@ export function createReviewingAgent(
             return failClosed(
               coderResult,
               `Reviewer call threw: ${messageOf(error)}`,
+              error instanceof CompilerEnvironmentError
+                ? 'environment'
+                : undefined,
             );
           }
           if (review.status !== 'success') {
             return failClosed(
               coderResult,
               `Reviewer returned ${review.status}${review.text ? `: ${review.text}` : ''}`,
+              review.failureCategory,
             );
           }
           reviewerResume = review.resumeToken;
@@ -275,10 +282,15 @@ function isReviewable(result: AgentRunResult): boolean {
   );
 }
 
-function failClosed(result: AgentRunResult, reason: string): AgentRunResult {
+function failClosed(
+  result: AgentRunResult,
+  reason: string,
+  failureCategory?: AgentRunResult['failureCategory'],
+): AgentRunResult {
   return {
     ...result,
     status: 'error',
+    ...(failureCategory ? { failureCategory } : {}),
     text: `review failed closed: ${reason}; latest Coder output: ${result.text}`,
   };
 }

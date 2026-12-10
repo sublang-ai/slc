@@ -21,11 +21,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PlaybookPorts } from '@sublang/playbook/runtime';
 
 import { createCompiledExecutor } from '../src/compiled-executor.js';
+import { CompilerEnvironmentError } from '../src/errors.js';
 import type { ExecuteRequest } from '../src/execution.js';
 import type { AgentClient } from '../src/interpreter.js';
 import {
+  type ComposedPlaybookPorts,
   type CompatiblePlaybookRuntime,
   type CompatiblePlaybookRuntimeFactory,
+  type PlaybookSession,
   isPlaybookRunResult,
 } from '../src/playbook-contract.js';
 
@@ -1799,6 +1802,136 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
       'compiled runtime failed: captain reply unavailable',
     );
   });
+
+  it.each([
+    ['player', 'refused', true],
+    ['captain', 'refused', true],
+    ['judge', 'refused', true],
+    ['captain', 'ordinary', false],
+    ['captain', 'prose', false],
+    ['captain', 'recovered', false],
+    ['captain', 'success', false],
+    ['captain', 'SDK rethrown', true],
+    ['captain', 'SDK reported', true],
+    ['captain', 'SDK recovered', false],
+  ] as const)(
+    'preserves %s environment evidence for a %s turn (compiler-10)',
+    async (port, scenario, environmentFailure) => {
+      const sdkFailure = scenario.startsWith('SDK');
+      const retry =
+        scenario === 'recovered' ||
+        scenario === 'success' ||
+        scenario === 'SDK recovered';
+      const transportError = sdkFailure
+        ? 'environment: selected codex adapter is unavailable; restore the SLC installation with its included SDK/native packages'
+        : 'unexpected status 401 Unauthorized';
+      const target = join(root, 'out.ts');
+      let calls = 0;
+      let ports: ComposedPlaybookPorts;
+      const transport: AgentClient = {
+        async run() {
+          calls++;
+          if (calls > 1) return { status: 'success', text: 'recovered' };
+          if (sdkFailure) throw new CompilerEnvironmentError(transportError);
+          return {
+            status: 'error',
+            text: transportError,
+            ...(scenario === 'ordinary'
+              ? {}
+              : { failureCategory: 'environment' }),
+          };
+        },
+      };
+      const executor = createCompiledExecutor({
+        artifactPath: 'ignored',
+        runRoot: root,
+        runtimeContract: 'composed-v2',
+        player: transport,
+        judge: transport,
+        loadFactory: async () => () => ({
+          async init(session: PlaybookSession) {
+            ports = session.ports;
+          },
+          async handleBossInput({ signal }: { signal: AbortSignal }) {
+            if (port === 'judge') await ports.callJudge('judge', signal);
+            const call = () =>
+              port === 'player'
+                ? ports.callPlayer('coder', 'perform', signal, {
+                    resume: false,
+                  })
+                : ports.callCaptain('perform', signal, {
+                    visibility: 'visible',
+                    resume: false,
+                  });
+            const firstError = await call().then(
+              (first) => {
+                expect(first.status).toBe('error');
+                return first.error;
+              },
+              (error: unknown) => {
+                if (scenario === 'SDK rethrown') throw error;
+                expect(error).toBeInstanceOf(CompilerEnvironmentError);
+                return (error as CompilerEnvironmentError).message;
+              },
+            );
+            if (retry) {
+              expect((await call()).status).toBe('ok');
+            }
+            if (scenario === 'success') {
+              await writeFile(target, 'fresh');
+              return { outcome: 'terminal', state: structuredState };
+            }
+            await ports.emitTelemetry({
+              topic: 'fixture',
+              payload: transportError,
+            });
+            return {
+              outcome: 'failed',
+              state: structuredState,
+              error: {
+                name: 'Error',
+                message:
+                  scenario === 'prose'
+                    ? `runtime paraphrase: ${firstError}`
+                    : firstError,
+              },
+            };
+          },
+          async resumePlaybookCall() {
+            return { outcome: 'no-action', state: structuredState };
+          },
+          async dispose() {},
+        }),
+      });
+      const result = await executor.run(
+        {
+          kind: 'compile',
+          definitionPath: join(root, 'phase.md'),
+          source: join(root, 'src.md'),
+          target,
+        },
+        new AbortController().signal,
+      );
+
+      expect(calls).toBe(retry ? 2 : 1);
+      if (scenario === 'success') {
+        expect(result.status).toBe('ok');
+        expect(await readFile(target, 'utf8')).toBe('fresh');
+      } else {
+        expect(result.status).toBe('error');
+        const diagnostic =
+          port === 'judge'
+            ? `compiled run failed: judge did not complete (error): ${transportError}`
+            : scenario === 'SDK rethrown'
+              ? `compiled run failed: ${transportError}`
+              : `compiled runtime failed: ${scenario === 'prose' ? 'runtime paraphrase: ' : ''}${transportError}`;
+        expect(result.diagnostics[0]).toBe(diagnostic);
+      }
+      if (environmentFailure)
+        expect(result).toHaveProperty('failureCategory', 'environment');
+      else expect(result).not.toHaveProperty('failureCategory');
+    },
+  );
 
   it('reports disposal failure instead of returning success', async () => {
     const target = join(root, 'out.ts');

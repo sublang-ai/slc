@@ -66,7 +66,7 @@ export function checkFailureCategory(
   return 'artifact';
 }
 
-/** Recognized provider error lines from a failed executor call (DR-068). */
+/** Recognized provider error lines from the adapter (DR-068). */
 export function isTransportRefusal(line: string): boolean {
   const message = line.trim();
   return (
