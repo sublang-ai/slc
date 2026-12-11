@@ -22,7 +22,7 @@ The installed Playbook peer and a development checkout can supply different revi
 - This DR covers the first adoption of that identifier. Playbook must give changed compiler-visible semantics a new identifier, and SLC must review support for it in a DR even if the engine ABI and compiled-execution sections stay the same.
 - For a structurally recognized controller ([DR-053](053-recovery-controller-discrimination.md)), the selected contract supplies these local facts [[verification-86](../packages/verification.md#verification-86)]. Completion carries the selected `guard`, its declared payload, and host-owned `settlement` containing `status`, `facts` and `unresolvedEffects`. `respond` uses `ok`. The acting selections use `ok`, `rejected` and `failed`.
 - A [DR-051](051-output-field-guidance-boundary.md) output clause declaring `attachmentIds` for `start`, `switch` or `deliver` requires a list of attachment identifiers. Optional guidance outside the output clause permits omission.
-- Independent runtime acceptance may exercise host-selected decisions with Playbook's actual adapter, including supplied attachment IDs or the injected `close-delivered` action. Coverage does not execute those cases or make them compile-time obligations ([DR-071](071-fsm-coverage-scope.md)).
+- The local completion check uses these declared facts without driving host-selected decisions or treating injected actions as coverage obligations ([DR-071](071-fsm-coverage-scope.md)).
 
 ## Consequences
 

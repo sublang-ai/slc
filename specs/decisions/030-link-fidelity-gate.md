@@ -13,6 +13,7 @@ Amended by [DR-033](033-early-conformance-and-mechanical-repair.md).
 A full-link run emits a prompt-contract suite and loads the linked module only after the link phase has been accepted ([DR-021](021-incremental-compilation.md)), so the deterministic checks that suite performs — the module imports, its artifact schema reconciles, and every player-invoking state's prompt composer runs on an ordinary turn and yields the authored prompt with its placeholders substituted per the link contract — arrive too late to correct the Coder.
 A reviewed compile of a maintained playbook accepted a linked module after three hours whose Coder synthesis state composed its prompt under the wrong role identity; the Reviewer missed it, and the emitted suite reported it immediately afterwards.
 [DR-029](029-source-fidelity-gate.md) already relays mechanical findings to the Coder in place of a Reviewer call through a hook the reviewed loop carries for text2gears; the same hook serves the link phase.
+At the time, the FSM coverage verifier remained outside the link-fidelity gate because it reported probing limits on valid artifacts.
 
 ## Decision
 

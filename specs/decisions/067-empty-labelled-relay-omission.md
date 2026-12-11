@@ -26,7 +26,7 @@ Considered and declined:
 - An invocation renders every complete labelled relay line, `> Label: <token>`, whose mapped value is empty or absent with either its label and an empty value or with the line and its separator omitted.
 - One invocation uses the same rendering for every such line in all cases. Where an omitted line follows the last line with content, the composed text ends at that content. Preserve all other text and its separators.
 - A labelled line whose mapped value is nonempty must remain. An omitted line supplies no evidence of mapping.
-- A locally established mixture of renderings or omission of a nonempty mapped value is a finding. Unresolved mapping remains informational under [DR-071](071-fsm-coverage-scope.md).
+- A closed interpolation of the same token elsewhere in the template can establish the value of an omitted line under [DR-041](041-composed-child-input-fidelity.md). A mixture of renderings for known empty values or omission of a known nonempty value is a finding. Unresolved mapping remains informational under [DR-071](071-fsm-coverage-scope.md).
 
 ## Consequences
 
