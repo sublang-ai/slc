@@ -6,7 +6,7 @@
 ## Status
 
 Accepted.
-Amended by [DR-011](011-playbook-1-0-captain-contract-adoption.md), [DR-012](012-playbook-routing-control-separation.md), [DR-014](014-cwd-output-invocation-defaults-entry-emission.md), [DR-065](065-compiled-gears-as-a-spec-package.md), [DR-068](068-standalone-compilation-environment.md).
+Amended by [DR-011](011-playbook-1-0-captain-contract-adoption.md), [DR-012](012-playbook-routing-control-separation.md), [DR-014](014-cwd-output-invocation-defaults-entry-emission.md), [DR-065](065-compiled-gears-as-a-spec-package.md), [DR-068](068-standalone-compilation-environment.md), [DR-071](071-fsm-coverage-scope.md).
 
 ## Context
 
@@ -61,7 +61,7 @@ The invariants, modeled on the reference, are:
 - GEARS↔FSM conformance: each action item ([DR-065](065-compiled-gears-as-a-spec-package.md)) maps to one executable working leaf carrying the item's actor kind and verbatim prompt or child-input body; delegated player leaves also carry the player binding, while direct Captain leaves carry none ([DR-011](011-playbook-1-0-captain-contract-adoption.md)), and `needsBossReply` results are present where the definition requires them.
 - FSM introspection: every action item maps to exactly one executable leaf; every node in a structured machine carries a non-empty explicit state id and matching `meta.playbook.stateId`; and the hierarchy, both config path and public id, state types, tags, parallel joins, actor kinds, and per-node transition surfaces are pinned so unintended topology or runtime-visible identity changes are caught.
 - Prompt contract: each Captain state wires the declared context fields, substitutes the declared placeholders, and orders labelled blocks as the link definition requires.
-- FSM coverage: Captain results, `onDone` and `onError` arms, parallel joins, root or keyed branch-local Boss replies, and interrupt targets are driven through public state identities; nested-playbook invocations are driven through `onDone` and `onError` with scripted children ([DR-011](011-playbook-1-0-captain-contract-adoption.md)), and any transition the bounded driver cannot exercise is reported explicitly rather than silently counted as covered.
+- FSM coverage: check declared results and ordered transitions for conclusive local defects; report unresolved coverage as information under [DR-071](071-fsm-coverage-scope.md).
 
 Verification shall traverse nested and parallel state nodes through their public stable metadata rather than assume every state is a root child or that every snapshot value is scalar.
 Flat machines shall retain their existing deterministic verification representation so adding structured support does not churn reviewed artifacts that did not change.

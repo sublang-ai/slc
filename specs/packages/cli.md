@@ -19,11 +19,11 @@ When the user runs `slc` with `--version` or `-v`, the slc executable shall prin
 
 ### cli-2
 
-When the user runs `slc` with `--help` or `-h`, the slc executable shall print usage that names the documented invocation forms, `--complete` for retained-bundle emission without agents or history [[completion-1](completion.md#completion-1)], [[completion-2](completion.md#completion-2)], [[completion-5](completion.md#completion-5)], `--rebuild`, the `--config` option, and the configuration it reads — including the Coder, optional Reviewer and coverage-budget config keys and environment variables, with each supported child-model and Ultracode environment variable printed by its exact name [[cli-46](#cli-46)], [[cli-50](#cli-50)] — to standard output and exit zero, without resolving a pipeline or executing any phase ([DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md), [DR-002](../decisions/002-slc-link-phases.md), [DR-006](../decisions/006-slc-configuration-sources.md), [DR-021](../decisions/021-incremental-compilation.md), [[cli-6](#cli-6)], [[cli-7](#cli-7)], [[cli-40](#cli-40)]).
+When the user runs `slc` with `--help` or `-h`, the slc executable shall print usage that names the documented invocation forms, `--complete` for retained-bundle emission without agents or history [[completion-1](completion.md#completion-1)], [[completion-2](completion.md#completion-2)], [[completion-5](completion.md#completion-5)], `--rebuild`, the `--config` option, and its active configuration including the Coder and optional Reviewer keys and environment variables, with each supported child-model and Ultracode environment variable printed by its exact name [[cli-46](#cli-46)], [[cli-50](#cli-50)], to standard output and exit zero, without resolving a pipeline, advertising the legacy coverage-budget settings as controls [[cli-44](#cli-44)], or executing any phase ([DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md), [DR-002](../decisions/002-slc-link-phases.md), [DR-006](../decisions/006-slc-configuration-sources.md), [DR-021](../decisions/021-incremental-compilation.md), [[cli-6](#cli-6)], [[cli-7](#cli-7)], [[cli-40](#cli-40)]).
 
 ### cli-3
 
-When a run completes successfully, the slc executable shall print to standard output either the paths of the artifacts it wrote — including the `-o` output path when one was given — or `up to date` when incremental selection invoked no phase executor, print every diagnostic returned with the successful run to standard error, and exit zero ([DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md), [DR-021](../decisions/021-incremental-compilation.md), [DR-023](../decisions/023-host-settled-link-object-imports.md), [[compiler-1](compiler.md#compiler-1)], [[compiler-3](compiler.md#compiler-3)]).
+When a run completes successfully, the slc executable shall print to standard output either the paths of the artifacts it wrote — including the `-o` output path when one was given — or `up to date` when incremental selection invoked no phase executor, print every diagnostic returned with the successful run to standard error, including any informational FSM coverage summary [[compiler-13](compiler.md#compiler-13)], and exit zero ([DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md), [DR-021](../decisions/021-incremental-compilation.md), [DR-023](../decisions/023-host-settled-link-object-imports.md), [[compiler-1](compiler.md#compiler-1)], [[compiler-3](compiler.md#compiler-3)]).
 
 ### cli-4
 
@@ -109,7 +109,7 @@ Where the result is not a source-clarification outcome [[clarification-8](clarif
 
 ### cli-44
 
-When the executable resolves verification configuration for compilation or agentless retained completion, it shall map flat YAML `coverageMaxInvocations`, `coverageMaxAttempts` and `coverageMaxDurationMs` to API `coverage.maxInvocations`, `coverage.maxAttempts` and `coverage.maxDurationMs`, using each non-blank `SLC_COVERAGE_MAX_INVOCATIONS`, `SLC_COVERAGE_MAX_ATTEMPTS` or `SLC_COVERAGE_MAX_DURATION_MS` environment value over its corresponding YAML value, otherwise defaults 8, 64 and 300,000, and reject non-safe-integers, zero, negative or non-finite values and values above 64, 1024 or 1,800,000 respectively before executing a phase, applying the duration as a ceiling on the derived verification deadline [[verification-62](verification.md#verification-62)], while retaining file discovery and strict schema validation [[cli-20](#cli-20)], [[cli-21](#cli-21)].
+When the executable resolves verification configuration for compilation, agentless retained completion, or `slc check fsm`, it shall accept legacy flat YAML `coverageMaxInvocations`, `coverageMaxAttempts` and `coverageMaxDurationMs` and corresponding `SLC_COVERAGE_MAX_INVOCATIONS`, `SLC_COVERAGE_MAX_ATTEMPTS` and `SLC_COVERAGE_MAX_DURATION_MS` solely for compatibility [[verification-62](verification.md#verification-62)], applying existing file discovery and strict schema validation [[cli-20](#cli-20)], [[cli-21](#cli-21)] and per-key non-blank environment precedence, and refusing resolved values outside the positive safe integer ranges 1–64, 1–1024 and 1–1,800,000 respectively before verification or phase execution.
 
 ### cli-46
 
@@ -144,7 +144,7 @@ When showing `playbook` compilation help, the executable shall describe automati
 
 ### cli-54
 
-When invoked as `slc check types <target>`, `slc check fsm <gears> <fsm> [runtime-contract]`, `slc check link <linked> <fsm>`, or `slc check entry <entry> <fsm>`, the CLI shall run the corresponding isolated check without selecting an Agent, emit a JSON finding report, and exit successfully only for a verified result, applying these definition-selection rules [[verification-88](verification.md#verification-88)]:
+When invoked as `slc check types <target>`, `slc check fsm <gears> <fsm> [runtime-contract]`, `slc check link <linked> <fsm>`, or `slc check entry <entry> <fsm>`, the CLI shall run the corresponding isolated check without selecting an Agent, emit a JSON finding report on standard output, and exit zero on acceptance and nonzero on refusal, treating an otherwise successful FSM check with only informational coverage obligations as accepted and reporting those obligations individually [[verification-73](verification.md#verification-73)], applying these definition-selection rules [[verification-88](verification.md#verification-88)]:
 
 | Option | Behavior |
 | --- | --- |
@@ -160,7 +160,7 @@ Where no agent is configured, when the slc executable is run with `--version` or
 
 ### cli-14
 
-Where no agent is configured, when the slc executable is run with `--help` or `-h`, the slc executable shall print usage naming the documented invocation forms, `--rebuild`, the `--config` option, and the Coder, optional Reviewer and coverage-budget config keys and environment variables it reads to standard output and exit zero without resolving a pipeline or selecting an agent [[cli-2](#cli-2)], [[cli-9](#cli-9)].
+Where no agent is configured, when the slc executable is run with `--help` or `-h`, the slc executable shall print usage naming the documented invocation forms, `--rebuild`, the `--config` option, and the Coder and optional Reviewer config keys and environment variables to standard output and exit zero without advertising legacy coverage settings as controls, resolving a pipeline or selecting an agent [[cli-2](#cli-2)], [[cli-9](#cli-9)].
 
 ### cli-15
 
@@ -176,7 +176,7 @@ Where `runSlc` reports an incremental `up to date` outcome, when the slc executa
 
 ### cli-42
 
-Where `runSlc` returns a successful result carrying diagnostics, when the slc executable completes the run, the slc executable shall write every returned diagnostic to standard error, keep standard output limited to artifact paths or `up to date`, and exit zero [[cli-3](#cli-3)], [[cli-11](#cli-11)].
+Where `runSlc` returns a successful result carrying diagnostics including an informational FSM coverage summary, when the slc executable completes the run, the slc executable shall write every returned diagnostic to standard error, keep standard output limited to artifact paths or `up to date`, and exit zero [[cli-3](#cli-3)], [[cli-11](#cli-11)].
 
 ### cli-36
 
@@ -249,7 +249,7 @@ Where a pipeline directory pins a phase to a current compiled `playbook` artifac
 
 ### cli-45
 
-Where configuration files and environment values specify coverage limits, when the integration suite runs the CLI dependency and completion boundaries, it shall verify per-key precedence, blank-variable fallback, default limits, help disclosure, agentless completion propagation, and refusal of invalid values before phase execution [[cli-44](#cli-44)].
+Where configuration files and environment values provide legacy coverage settings, when the integration suite runs compilation, retained completion and `slc check fsm`, it shall verify per-key precedence, blank-variable fallback, identical coverage outcomes for valid settings and omitted settings, and refusal of invalid effective values before verification or phase execution [[cli-44](#cli-44)].
 
 ### cli-48
 
@@ -271,6 +271,7 @@ When the integration suite runs the built `slc check` with varied definition opt
 | --- | --- |
 | `fsm` with `--producer-definitions <directory>` | Succeed and leave the receipt intact [[cli-54](#cli-54)]. |
 | `fsm` with `--definitions <directory>` | Report an environment conflict and leave the receipt intact [[cli-54](#cli-54)]. |
+| `fsm` with an unsupported later-path obligation, then with that obligation and a contradictory local guard | Report the obligation as informational in JSON and exit zero on the first check, then report the obligation and the concrete defect and exit nonzero on the second [[cli-54](#cli-54)]. |
 | `fsm` with both options, `fsm` with either option missing its directory, or `link` with either option and its directory | Exit unsuccessfully with FSM definition-option usage on standard error and no JSON report [[cli-54](#cli-54)]. |
 
 ## References

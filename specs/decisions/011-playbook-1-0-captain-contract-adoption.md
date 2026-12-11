@@ -7,7 +7,7 @@
 
 Accepted.
 Amends [DR-005](005-slc-self-hosting-meta-pipeline.md), [DR-009](009-slc-playbook-pipeline-compilation.md), [DR-010](010-playbook-runtime-contract-evolution.md).
-Amended by [DR-012](012-playbook-routing-control-separation.md).
+Amended by [DR-012](012-playbook-routing-control-separation.md), [DR-071](071-fsm-coverage-scope.md).
 
 ## Context
 
@@ -16,7 +16,6 @@ Its `composed-v2` seam had five ports and could represent nested calls, but it c
 
 Playbook 1.0 adopts the default Captain workflow of Playbook DR-012 [[1]].
 It finalizes `composed-v2` with a sixth `callCaptain` port, distinct `captain`, `player`, and `playbook` FSM actors, and dynamic nested targets whose runtime values come from typed context [[1]].
-It also requires a compiler to verify real nested-call completion and failure paths rather than report every child transition as unsupported [[1]].
 
 SLC's committed definitions, reviewed meta-phase artifact bundles, dependency lock, and pin index still form one Playbook 0.9.0 provenance set.
 Refreshing only part of that set would mix incompatible compiler and runtime contracts and could make a stale judgment-produced artifact appear current.
@@ -34,7 +33,7 @@ Exact `@sublang/playbook@1.0.0` provenance shall select the final six-port `comp
 Every other unmapped provenance shall fail closed, without shape inference or initialization retry; [DR-024](024-playbook-10-schema-3-adoption.md) and [DR-028](028-contract-based-adoption-without-recompilation.md) map later generations.
 The `session-v1` profile shall remain an explicit compatibility and test seam, not a configured production selection.
 
-This decision supersedes [DR-005](005-slc-self-hosting-meta-pipeline.md)'s five-port composed adapter listing, [DR-009](009-slc-playbook-pipeline-compilation.md)'s Captain-as-player and unsupported nested-coverage assumptions, and [DR-010](010-playbook-runtime-contract-evolution.md)'s provisional five-port `composed-v2` boundary and release deferral.
+This decision supersedes [DR-005](005-slc-self-hosting-meta-pipeline.md)'s five-port composed adapter listing, [DR-009](009-slc-playbook-pipeline-compilation.md)'s Captain-as-player assumption, and [DR-010](010-playbook-runtime-contract-evolution.md)'s provisional five-port `composed-v2` boundary and release deferral.
 [DR-010](010-playbook-runtime-contract-evolution.md)'s structured-result validation, trace privacy, unsupported nested phase-host policy, and exact-profile probing remain in force.
 
 ### Direct Captain phase execution
@@ -57,9 +56,7 @@ A dynamic nested call shall carry literal `playbookIdContext` and `textContext` 
 Verification shall compare those names with the GEARS target-field name and sole child-input placeholder, evaluate the invocation with independent sentinel values in the named context fields, and require the resulting `playbookId` and `text` to equal the corresponding sentinels.
 It shall not inspect function source or mistake a metadata field name for a runtime target or input.
 
-Generated transition coverage shall provide distinct scripted Captain, player, and playbook actors.
-For every nested invocation it shall drive successful child output through declared `onDone` routing and child rejection through `onError`, including dynamic targets after their context has been populated.
-An uncovered nested transition shall be a finding rather than an accepted unsupported notice.
+Local verification shall apply the distinct Captain, player, and playbook contracts under [DR-071](071-fsm-coverage-scope.md).
 
 Generated verification shall not make Playbook depend on SLC.
 SLC shall emit its compiled checker closure under each new artifact directory and generate relative imports to that support, preserving the destination's own `xstate` resolution and Node floor.
@@ -77,7 +74,7 @@ CI shall repeat independent artifact review and byte-identical pin regeneration 
 
 - Compiled transformation definitions can assign work directly to Captain without inventing a player named `Captain`.
 - Dynamic child selection remains inspectable and bounded while its target and input stay runtime values.
-- Nested-call `onDone` and `onError` regressions become deterministic verification failures.
+- Conclusive nested-call routing defects can fail deterministic verification.
 - SLC can execute Playbook 1.0 phase artifacts without acquiring a child registry or live playbook stack.
 - The reviewed bundles and pin index change together, while published 0.9.0 artifacts remain executable through the explicit legacy profile.
 
