@@ -4855,7 +4855,7 @@ describe('checkFsmCoverage (verification-6)', () => {
       expect(findings).toEqual(
         shape === 'parallel' && entry === 'interrupt'
           ? [
-              'parallel state reviewGroup: onDone join coverage is unsupported without one Captain leaf per branch',
+              'parallel state reviewGroup: onDone join remains unproved: coverage is unsupported without one Captain leaf per branch',
             ]
           : [],
       );
@@ -5901,7 +5901,7 @@ describe('checkFsmCoverage (verification-6)', () => {
         machine: parallelMachine({ unreachableJoin: true }),
       }),
     ).toContain(
-      'parallel state parallelRound: onDone join arm 0 could not be exercised under bounded branch-result probing: exhausted 64-attempt path budget',
+      'parallel state parallelRound: onDone join arm 0 remains unproved under bounded branch-result probing: exhausted 64-attempt path budget',
     );
   });
 

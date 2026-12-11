@@ -301,7 +301,7 @@ it('leaves a shadowed join arm unproved even when the earlier arm reaches the sa
     await checkFsmCoverage({ machine }, { sourceText: "'new-design'" }),
   ).toEqual([
     expect.stringContaining(
-      'parallel state proposals: onDone join arm 1 could not be exercised under bounded branch-result probing',
+      'parallel state proposals: onDone join arm 1 remains unproved under bounded branch-result probing',
     ),
   ]);
   expect(new Set(joined)).toEqual(new Set(['left']));
@@ -327,7 +327,7 @@ it('audits the join reached only after a public entry child completes', async ()
     ),
   ).toContainEqual(
     expect.stringContaining(
-      'parallel state proposals: onDone join arm 0 could not be exercised under bounded branch-result probing',
+      'parallel state proposals: onDone join arm 0 remains unproved under bounded branch-result probing',
     ),
   );
 });
@@ -560,7 +560,7 @@ it.each(joinPaths)('audits the reached join with $name', async (options) => {
     });
     expect(findings).toContainEqual(
       expect.stringContaining(
-        'parallel state working: onDone join arm 0 could not be exercised under bounded branch-result probing',
+        'parallel state working: onDone join arm 0 remains unproved under bounded branch-result probing',
       ),
     );
     if (options.cascaded) expect(findings).toHaveLength(1);
@@ -643,7 +643,7 @@ it('charges sibling completions against the reachable child depth', async () => 
       ),
     ).toContainEqual(
       expect.stringContaining(
-        `parallel state proposals: onDone join arm 0 could not be exercised under bounded branch-result probing: ${limitation}`,
+        `parallel state proposals: onDone join arm 0 remains unproved under bounded branch-result probing: ${limitation}`,
       ),
     );
   }
