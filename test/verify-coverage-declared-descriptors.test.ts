@@ -32,7 +32,8 @@ function decode(value: unknown) {
   const productRevision = ownDataField(value, 'productRevision');
   const verifiedRevision = ownDataField(value, 'verifiedRevision');
   const latestCommit = ownDataField(value, 'latestCommit');
-  return nonblank(report) &&
+  return (value as Record<string, unknown>).guard === guard &&
+    nonblank(report) &&
     nonblank(productRevision) &&
     nonblank(verifiedRevision) &&
     nonblank(latestCommit)
@@ -219,5 +220,82 @@ describe('declared own-data descriptor guidance through public entry', () => {
     );
     expect(observed.predecessorRevisions.length).toBeGreaterThan(0);
     expect(observed.accepted).toEqual([]);
+  });
+});
+
+it('retains a declared descriptor hint through an ordinary field and discriminator read', async () => {
+  const accepted: unknown[] = [];
+  const reachedRoute = ['verified', 'route', 'from', 'entry'].join(':');
+  const machine = setup({
+    actors: {
+      player: fromPromise(async (): Promise<Record<string, unknown>> => {
+        throw new Error('Expected a scripted player completion.');
+      }),
+    },
+  }).createMachine({
+    id: 'mixedDeclaredReads',
+    initial: 'ready',
+    context: { route: undefined as string | undefined },
+    states: {
+      ready: {
+        on: {
+          START: {
+            target: 'validate',
+            actions: assign({ route: () => reachedRoute }),
+          },
+        },
+      },
+      validate: {
+        id: 'validate',
+        invoke: {
+          src: 'player',
+          input: () => ({
+            stateId: 'validate',
+            role: 'writer',
+            sourceItem: 'FLOW-1',
+            prompt: 'Validate the revision.',
+            result: {
+              verified:
+                'Output shall include `revision`, `route`, and `report`.',
+            },
+          }),
+          onDone: {
+            guard: ({ event, context }) => {
+              const route = ownDataField(event.output, 'route');
+              const revision = event.output.revision;
+              return (
+                event.output.guard === 'verified' &&
+                revision === '8719' &&
+                route === context.route
+              );
+            },
+            target: 'accepted',
+          },
+          onError: 'failed',
+        },
+      },
+      awaitBossReply: { id: 'awaitBossReply', tags: 'playbook.parked' },
+      failed: { id: 'failed', tags: 'playbook.parked' },
+      accepted: {
+        type: 'final',
+        entry: ({ event }) => accepted.push(event.output),
+      },
+    },
+  });
+  expect(
+    await checkFsmCoverage(
+      { machine },
+      {
+        artifactSchema: 3,
+        sourceText: 'const REVISION = 8719;',
+        coverage: { maxInvocations: 2, maxAttempts: 16 },
+      },
+    ),
+  ).toEqual([]);
+  expect(accepted).toContainEqual({
+    guard: 'verified',
+    route: reachedRoute,
+    revision: '8719',
+    report: 'coverage:report',
   });
 });

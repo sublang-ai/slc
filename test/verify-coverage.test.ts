@@ -4499,51 +4499,74 @@ describe('checkFsmCoverage (verification-6)', () => {
     ).toBe(true);
   });
 
-  it('reaches PR through the alternate public route while retaining code budget exhaustion', async () => {
-    const observed: Array<{
-      id: string;
-      variant: unknown;
-      entryType: unknown;
-    }> = [];
-    const observedPr: ChildChainPrEvidence[] = [];
-    const findings = await checkFsmCoverage(
-      {
-        machine: childChainMachine({
-          entryVariants: { preemptive: true, observed, observedPr },
-        }),
-      },
-      { sourceText: "'primary'\n'alternate'" },
-    );
-    expect(findings).toEqual([
-      'state code: nested playbook onDone arm 0: exhausted 64-attempt path budget',
-    ]);
-    expect(observedPr.length).toBeGreaterThan(0);
-    for (const result of observedPr) {
-      expect(result.variant).toBe('alternate');
-      expect(result.entryType).toBe('START');
-      expect(['branch', 'both']).toContain(result.mode);
-      expect(result.branches).toBeGreaterThanOrEqual(1);
-      expect(result.codeRevision).toEqual(expect.stringMatching(/\S/));
-      if (result.mode === 'both')
-        expect(result.decisionRevision).toEqual(expect.stringMatching(/\S/));
-    }
-    expect(
-      observed.some(
-        (entry) =>
-          entry.id === 'code' &&
-          entry.variant === 'primary' &&
-          entry.entryType === 'BOSS_INTERRUPT',
-      ),
-    ).toBe(true);
-    expect(
-      observed.some(
-        (entry) =>
-          entry.id === 'branch' &&
-          entry.variant === 'alternate' &&
-          entry.entryType === 'START',
-      ),
-    ).toBe(true);
-  });
+  it.each([
+    {
+      budget: '46 attempts',
+      maxAttempts: 46,
+      expectedFindings: [
+        'state code: nested playbook onDone arm 0: exhausted 46-attempt path budget',
+      ],
+    },
+    { budget: '64 attempts', maxAttempts: 64, expectedFindings: [] },
+    {
+      budget: 'default limits with a required branch revisit',
+      repeatBranch: true,
+      expectedFindings: [
+        'state code: nested playbook onDone arm 0: exhausted 64-attempt path budget',
+      ],
+    },
+  ])(
+    'reaches PR through the alternate public route under $budget',
+    async ({ maxAttempts, repeatBranch = false, expectedFindings }) => {
+      const observed: Array<{
+        id: string;
+        variant: unknown;
+        entryType: unknown;
+      }> = [];
+      const observedPr: ChildChainPrEvidence[] = [];
+      const findings = await checkFsmCoverage(
+        {
+          machine: childChainMachine({
+            repeatBranch,
+            entryVariants: { preemptive: true, observed, observedPr },
+          }),
+        },
+        {
+          sourceText: "'primary'\n'alternate'",
+          ...(maxAttempts === undefined
+            ? {}
+            : { coverage: { maxInvocations: 8, maxAttempts } }),
+        },
+      );
+      expect(findings).toEqual(expectedFindings);
+      expect(observedPr.length).toBeGreaterThan(0);
+      for (const result of observedPr) {
+        expect(result.variant).toBe('alternate');
+        expect(result.entryType).toBe('START');
+        expect(['branch', 'both']).toContain(result.mode);
+        expect(result.branches).toBeGreaterThanOrEqual(repeatBranch ? 2 : 1);
+        expect(result.codeRevision).toEqual(expect.stringMatching(/\S/));
+        if (result.mode === 'both')
+          expect(result.decisionRevision).toEqual(expect.stringMatching(/\S/));
+      }
+      expect(
+        observed.some(
+          (entry) =>
+            entry.id === 'code' &&
+            entry.variant === 'primary' &&
+            entry.entryType === 'BOSS_INTERRUPT',
+        ),
+      ).toBe(true);
+      expect(
+        observed.some(
+          (entry) =>
+            entry.id === 'branch' &&
+            entry.variant === 'alternate' &&
+            entry.entryType === 'START',
+        ),
+      ).toBe(true);
+    },
+  );
 
   it.each([
     { rejectAlternate: true },
@@ -4832,7 +4855,7 @@ describe('checkFsmCoverage (verification-6)', () => {
       expect(findings).toEqual(
         shape === 'parallel' && entry === 'interrupt'
           ? [
-              'parallel state reviewGroup: onDone join coverage is unsupported without one Captain leaf per branch',
+              'parallel state reviewGroup: onDone join remains unproved: coverage is unsupported without one Captain leaf per branch',
             ]
           : [],
       );
@@ -5878,7 +5901,7 @@ describe('checkFsmCoverage (verification-6)', () => {
         machine: parallelMachine({ unreachableJoin: true }),
       }),
     ).toContain(
-      'parallel state parallelRound: onDone join arm 0 could not be exercised under bounded branch-result probing',
+      'parallel state parallelRound: onDone join arm 0 remains unproved under bounded branch-result probing: exhausted 64-attempt path budget',
     );
   });
 

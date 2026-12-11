@@ -1,0 +1,508 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
+
+'use strict'
+
+const fs = require('node:fs')
+const path = require('node:path')
+const { homedir } = require('node:os')
+const { randomUUID } = require('node:crypto')
+const { execFileSync } = require('node:child_process')
+const history = require('./pr-request-history.cjs')
+const fullOid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
+const githubRepository = /^[a-z0-9.-]+\/[\w.-]+\/[\w.-]+$/i
+const requestKey = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
+const mergePolicies = ['repository', 'merge', 'squash', 'rebase']
+
+const reconcile = `query ReconcileCheckWait($owner:String!, $name:String!, $number:Int!) {
+  repository(owner:$owner, name:$name) { url pullRequest(number:$number) {
+    number url state baseRefName headRefName headRefOid headRepository { url }
+    commits(last:1) { nodes { commit { oid statusCheckRollup { state } } } }
+    ${history.fields}
+  } }
+}`
+const publication = `query RequestAtPublication($owner:String!, $name:String!, $number:Int!, $rulesAfter:String) {
+  viewer { login }
+  repository(owner:$owner, name:$name) {
+    url defaultBranchRef { name } autoMergeAllowed mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed
+    pullRequest(number:$number) {
+      number url state baseRefName headRefName headRefOid headRepository { url }
+      isDraft mergeStateStatus reviewDecision isMergeQueueEnabled
+      ${history.fields}
+      mergeQueueEntry { state pullRequest { id headRefOid } }
+      baseRef {
+        refUpdateRule { requiresLinearHistory }
+        rules(first:100, after:$rulesAfter) { pageInfo { hasNextPage endCursor } nodes { type parameters {
+          ... on PullRequestParameters { allowedMergeMethods }
+          ... on MergeQueueParameters { mergeMethod }
+        } } }
+      }
+    }
+  }
+}`
+const enableAuto = `mutation RequestAutoMerge($pr:ID!, $head:GitObjectID!, $method:PullRequestMergeMethod!, $token:String!) {
+  enablePullRequestAutoMerge(input:{pullRequestId:$pr, expectedHeadOid:$head, mergeMethod:$method, clientMutationId:$token}) {
+    clientMutationId pullRequest { id mergeQueueEntry { id } autoMergeRequest { enabledAt enabledBy { login } mergeMethod } }
+  }
+}`
+const enqueue = `mutation RequestEnqueue($pr:ID!, $head:GitObjectID!, $token:String!) {
+  enqueuePullRequest(input:{pullRequestId:$pr, expectedHeadOid:$head, clientMutationId:$token}) {
+    clientMutationId mergeQueueEntry { id }
+  }
+}`
+const withdrawAuto = `mutation WithdrawAuto($pr:ID!, $token:String!) {
+  disablePullRequestAutoMerge(input:{pullRequestId:$pr,clientMutationId:$token}) {
+    clientMutationId pullRequest { id }
+  }
+}`
+const withdrawQueue = `mutation WithdrawQueue($pr:ID!, $token:String!) {
+  dequeuePullRequest(input:{id:$pr,clientMutationId:$token}) {
+    clientMutationId mergeQueueEntry { id }
+  }
+}`
+
+function requireEvidence(condition) {
+  if (!condition) throw new Error('Cannot confirm the merge request for this delivery')
+}
+
+function requestDirectory(key) {
+  requireEvidence(typeof key === 'string' && requestKey.test(key))
+  const stateHome = process.env.XDG_STATE_HOME
+  const root = stateHome && path.isAbsolute(stateHome) ? stateHome : path.join(homedir(), '.local', 'state')
+  return path.join(root, 'playbook', 'pr-requests', key)
+}
+
+function readReceiptFile(file, optional = false) {
+  const stat = fs.lstatSync(file, { throwIfNoEntry: !optional })
+  if (!stat) return undefined
+  requireEvidence(stat.isFile())
+  return fs.readFileSync(file, 'utf8')
+}
+
+function syncDirectory(directory) {
+  // Windows cannot open a directory as a file for fsync.
+  if (process.platform === 'win32') return
+  const fd = fs.openSync(directory, 'r')
+  try { fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
+}
+
+function installReceipt(directory, name, contents, replayable = false) {
+  const file = path.join(directory, name)
+  if (replayable) {
+    const existing = readReceiptFile(file, true)
+    if (existing !== undefined) {
+      requireEvidence(existing === contents)
+      syncDirectory(directory)
+      return
+    }
+  }
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 })
+  const temp = path.join(directory, randomUUID())
+  const fd = fs.openSync(temp, 'wx', 0o600)
+  try {
+    try {
+      fs.writeFileSync(fd, contents)
+      fs.fsyncSync(fd)
+    } finally { fs.closeSync(fd) }
+    try { fs.linkSync(temp, file) } catch (error) {
+      if (!replayable || error.code !== 'EEXIST') throw error
+      requireEvidence(readReceiptFile(file) === contents)
+    }
+    syncDirectory(directory)
+  } finally { fs.unlinkSync(temp) }
+}
+
+function deliveryPins({ number, url, repository, base, branch, head, key, policy }) {
+  requireEvidence(typeof number === 'number' || (typeof number === 'string' && /^[0-9]+$/.test(number)))
+  const canonical = Number(number)
+  requireEvidence(Number.isInteger(canonical) && canonical > 0 && canonical <= 2147483647 &&
+    typeof repository === 'string' && githubRepository.test(repository) &&
+    url === 'https://' + repository + '/pull/' + canonical &&
+    [base, branch].every(ref => typeof ref === 'string' && ref && !/[\x00-\x20\x7f]/.test(ref)) &&
+    base !== branch && typeof head === 'string' && fullOid.test(head) && mergePolicies.includes(policy))
+  return { number: String(canonical), url, repository, base, branch, head, key, policy }
+}
+
+// The policy and destination remain fixed across reviewed repairs. A separate
+// per-head receipt lets a command name exactly the head it was authorized for.
+function recordDelivery(delivery) {
+  const record = deliveryPins(delivery)
+  const { head, ...run } = record
+  const runDirectory = requestDirectory(run.key)
+  requireEvidence(typeof delivery.observeOnly === 'boolean')
+  const headDirectory = path.join(runDirectory, head)
+  const contents = JSON.stringify(record)
+  const existing = readReceiptFile(path.join(headDirectory, 'delivery.json'), true)
+  requireEvidence(existing === undefined || existing === contents)
+  installReceipt(runDirectory, 'delivery.json', JSON.stringify(run), true)
+  if (delivery.observeOnly) installReceipt(runDirectory, 'observe-only', run.key, true)
+  else isObservationOnly(runDirectory, run.key)
+  installReceipt(headDirectory, 'delivery.json', contents, true)
+}
+
+function isObservationOnly(runDirectory, key) {
+  const value = readReceiptFile(path.join(runDirectory, 'observe-only'), true)
+  requireEvidence(value === undefined || value === key)
+  return value !== undefined
+}
+
+function readDelivery({ url, head, key }) {
+  const runDirectory = requestDirectory(key)
+  requireEvidence(typeof head === 'string' && fullOid.test(head))
+  const contents = readReceiptFile(path.join(runDirectory, head, 'delivery.json'))
+  const record = deliveryPins(JSON.parse(contents))
+  requireEvidence(contents === JSON.stringify(record) && record.url === url && record.head === head && record.key === key)
+  const { head: recordedHead, ...run } = record
+  requireEvidence(readReceiptFile(path.join(runDirectory, 'delivery.json')) === JSON.stringify(run))
+  return { ...run, head: recordedHead, observeOnly: isObservationOnly(runDirectory, key) }
+}
+
+// Each immutable revision becomes visible in one link operation. A second observer
+// acting on the same revision must read again before it can change GitHub.
+function receipt(directory, pins) {
+  let revision = 0
+  let value
+  if (directory) {
+    let files = []
+    try { files = fs.readdirSync(directory) } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+    for (const file of files) {
+      if (/^[1-9][0-9]*\.json$/.test(file)) revision = Math.max(revision, Number.parseInt(file, 10))
+    }
+    if (revision) {
+      const saved = JSON.parse(fs.readFileSync(path.join(directory, revision + '.json'), 'utf8'))
+      requireEvidence(Object.entries(pins).every(([key, val]) => saved.pins[key] === val))
+      value = saved.value
+      requireEvidence(value && ['published', 'active', 'submitting', 'withdrawing', 'acknowledged', 'cleared'].includes(value.phase))
+    }
+  }
+  return {
+    get value() { return value },
+    save(next) {
+      requireEvidence(directory)
+      installReceipt(directory, (revision + 1) + '.json', JSON.stringify({ pins, value: next }))
+      revision++
+      value = next
+    },
+  }
+}
+
+function openRequest({ number, url, repository, base, branch, head, key }) {
+  number = Number(number)
+  requireEvidence(Number.isInteger(number) && number > 0 && number <= 2147483647 &&
+    githubRepository.test(repository) && url === 'https://' + repository + '/pull/' + number &&
+    base && branch && base !== branch && typeof head === 'string' && fullOid.test(head))
+  const [host, owner, name] = repository.split('/')
+  const runDirectory = key && requestDirectory(key)
+  function forHead(oid) {
+    return receipt(runDirectory && path.join(runDirectory, oid),
+      { number, url, repository, base, branch, head: oid })
+  }
+  const record = forHead(head)
+  const driftMarker = runDirectory && path.join(runDirectory, head, 'foreign-head-observed')
+  let sawForeignHead = false
+  // A withdrawal can succeed after a writer moves the branch back. Keep the
+  // observation independently of the request's revisions, including on retry.
+  function headChanged(pr) {
+    if (pr.state === 'OPEN' && typeof pr.headRefOid === 'string' && pr.headRefOid !== head && fullOid.test(pr.headRefOid)) {
+      if (driftMarker) fs.mkdirSync(driftMarker, { recursive: true, mode: 0o700 })
+      sawForeignHead = true
+    }
+    return sawForeignHead || Boolean(driftMarker && fs.statSync(driftMarker, { throwIfNoEntry: false }))
+  }
+  const exact = pr => pr.number === number && pr.url === url && pr.baseRefName === base &&
+    pr.headRepository?.url === 'https://' + repository && pr.headRefName === branch && pr.headRefOid === head
+
+  function graphql(query, args) {
+    const response = JSON.parse(execFileSync('gh', ['api', 'graphql', '--hostname', host,
+      ...args, '-f', 'query=' + query], { encoding: 'utf8' }))
+    requireEvidence(!response.errors?.length && response.data)
+    return response.data
+  }
+  function read() {
+    const repo = graphql(reconcile, ['-f', 'owner=' + owner, '-f', 'name=' + name, '-F', 'number=' + number]).repository
+    const pr = repo?.pullRequest
+    requireEvidence(repo?.url === 'https://' + repository && pr?.number === number && pr.url === url)
+    return pr
+  }
+  function publicationPage(cursor) {
+    const args = ['-f', 'owner=' + owner, '-f', 'name=' + name, '-F', 'number=' + number]
+    if (cursor) args.push('-f', 'rulesAfter=' + cursor)
+    const { repository: repo, viewer } = graphql(publication, args)
+    return { repo, pr: repo?.pullRequest, viewer: viewer?.login }
+  }
+
+  // GitHub exposes applicable rule sets in pages. Both submission steps must
+  // intersect every page with the repository settings and the pinned policy.
+  function observePolicy(policy, readPage) {
+    const methods = ['MERGE', 'SQUASH', 'REBASE']
+    requireEvidence(mergePolicies.includes(policy))
+    let allowed = methods.slice()
+    let requiredQueue = false
+    const seen = new Set()
+    let cursor
+    for (;;) {
+      const { repo, pr, viewer } = readPage(cursor)
+      requireEvidence(repo?.url === 'https://' + repository && pr?.number === number && pr.url === url)
+      const drifted = headChanged(pr)
+      requireEvidence(exact(pr))
+      if (pr.state === 'MERGED') return { merged: true }
+      requireEvidence(!drifted && pr.state === 'OPEN' && typeof pr.id === 'string' && pr.id &&
+        repo.defaultBranchRef?.name === base && pr.isDraft === false && pr.mergeStateStatus !== 'DIRTY' &&
+        [null, 'APPROVED', 'REVIEW_REQUIRED', 'CHANGES_REQUESTED'].includes(pr.reviewDecision))
+      const flags = [repo.mergeCommitAllowed, repo.squashMergeAllowed, repo.rebaseMergeAllowed]
+      requireEvidence(flags.every(flag => typeof flag === 'boolean') && typeof pr.isMergeQueueEnabled === 'boolean' &&
+        pr.baseRef && Object.hasOwn(pr.baseRef, 'refUpdateRule'))
+      allowed = allowed.filter(method => flags[methods.indexOf(method)])
+      const linear = pr.baseRef.refUpdateRule?.requiresLinearHistory
+      requireEvidence(pr.baseRef.refUpdateRule === null || typeof linear === 'boolean')
+      if (linear) allowed = allowed.filter(method => method !== 'MERGE')
+      const rules = pr.baseRef.rules
+      requireEvidence(Array.isArray(rules?.nodes) && typeof rules.pageInfo?.hasNextPage === 'boolean')
+      for (const rule of rules.nodes) {
+        requireEvidence(typeof rule?.type === 'string')
+        if (rule.type === 'REQUIRED_LINEAR_HISTORY') allowed = allowed.filter(method => method !== 'MERGE')
+        if (rule.type === 'PULL_REQUEST') {
+          const permitted = rule.parameters?.allowedMergeMethods
+          requireEvidence(Array.isArray(permitted))
+          allowed = allowed.filter(method => permitted.includes(method))
+        }
+        if (rule.type === 'MERGE_QUEUE') {
+          requiredQueue = true
+          allowed = allowed.filter(method => method === rule.parameters?.mergeMethod)
+        }
+      }
+      if (rules.pageInfo.hasNextPage) {
+        cursor = rules.pageInfo.endCursor
+        requireEvidence(cursor && !seen.has(cursor))
+        seen.add(cursor)
+        continue
+      }
+      requireEvidence(!requiredQueue || pr.isMergeQueueEnabled)
+      if (pr.isMergeQueueEnabled) {
+        const configured = pr.mergeQueue?.configuration?.mergeMethod
+        if (configured != null) allowed = allowed.filter(method => method === configured)
+        else requireEvidence(requiredQueue)
+      }
+      if (policy !== 'repository') allowed = allowed.filter(method => method === policy.toUpperCase())
+      requireEvidence(allowed.length && Object.hasOwn(pr, 'autoMergeRequest') && Object.hasOwn(pr, 'mergeQueueEntry'))
+      const entry = pr.mergeQueueEntry
+      requireEvidence(entry === null || (pr.isMergeQueueEnabled && entry?.pullRequest?.id === pr.id &&
+        entry.pullRequest.headRefOid === head && ['QUEUED', 'AWAITING_CHECKS', 'MERGEABLE', 'LOCKED'].includes(entry.state)))
+      return { repo, pr, viewer, method: allowed[0] }
+    }
+  }
+
+  function canPublishRepair(policy) {
+    const view = observePolicy(policy, publicationPage)
+    if (view.merged) return false
+    history.capture(view.pr, view.method)
+    return true
+  }
+
+  function accept(acceptance) {
+    requireEvidence(acceptance)
+    record.save({ phase: 'active', acceptance })
+  }
+  function adopt(pr, method) {
+    requireEvidence(exact(pr) && pr.state === 'OPEN' && (!record.value || record.value.phase === 'published'))
+    accept(history.capture(pr, method))
+  }
+  function state(pr) {
+    const saved = record.value
+    if (!saved || saved.phase === 'published') return 'unclaimed'
+    if (saved.phase === 'cleared') {
+      return history.lastEvent(pr)?.id === saved.eventId && history.capture(pr) === null
+        ? 'cleared' : 'unknown'
+    }
+    if (saved.phase === 'submitting') {
+      // A mutation receipt can identify the accepted request even when a
+      // writer moved the branch before the first poll. Otherwise require the pins.
+      if (saved.kind === 'auto') {
+        if (!saved.entryId && !saved.enabledAt && !exact(pr)) return 'unknown'
+        const accepted = history.submittedAuto(pr, saved, head)
+        if (!accepted) return 'unknown'
+        accept(accepted)
+        return 'active'
+      }
+      if ((!saved.entryId && !exact(pr)) || pr.mergeQueue?.id !== saved.queueId) return 'unknown'
+      const events = history.afterEvent(pr, saved.anchor)
+      const current = history.capture(pr, saved.method)
+      if (events.length !== 1 || current?.kind !== 'queue' || events[0].id !== current.eventId ||
+          (saved.entryId && saved.entryId !== current.entryId) ||
+          (saved.viewer && events[0].enqueuer?.login?.toLowerCase() !== saved.viewer)) return 'unknown'
+      accept(current)
+      return 'active'
+    }
+    const result = history.inspect(pr, saved.acceptance, head)
+    if (result.state === 'active' && saved.phase === 'active') {
+      if (result.acceptance.eventId !== saved.acceptance.eventId) accept(result.acceptance)
+      return 'active'
+    }
+    const commit = pr.commits?.nodes?.[0]?.commit
+    const failedHead = exact(pr) && commit?.oid === head && ['FAILURE', 'ERROR'].includes(commit.statusCheckRollup?.state)
+    if (result.eventId && ((saved.phase === 'acknowledged' && result.state === 'absent') ||
+        (result.state === 'head-check-removed' && failedHead))) {
+      record.save({ phase: 'cleared', eventId: result.eventId })
+      return 'cleared'
+    }
+    return 'unknown'
+  }
+  function withdraw(prId) {
+    const original = record.value.acceptance
+    const token = randomUUID()
+    record.save({ phase: 'withdrawing', acceptance: original, token })
+    const fresh = read()
+    if (fresh.state !== 'OPEN' || fresh.id !== prId) return false
+    const drifted = headChanged(fresh)
+    const current = history.inspect(fresh, original, head)
+    if (current.state !== 'active') {
+      return current.state === 'head-check-removed' && state(fresh) === 'cleared' && !drifted
+    }
+    const { acceptance } = current
+    const queue = acceptance.kind === 'queue'
+    let after
+    try {
+      let data
+      try {
+        data = graphql(queue ? withdrawQueue : withdrawAuto, ['-f', 'pr=' + prId, '-f', 'token=' + token])
+      } catch {
+        // The mutation may have taken effect despite a lost response.
+      }
+      const ack = queue ? data?.dequeuePullRequest : data?.disablePullRequestAutoMerge
+      if (ack?.clientMutationId === token &&
+          (queue ? ack.mergeQueueEntry?.id === acceptance.entryId : ack.pullRequest?.id === prId)) {
+        record.save({ phase: 'acknowledged', acceptance, token })
+      }
+    } finally {
+      // Read even if the acknowledgement could not be saved.
+      after = read()
+    }
+    const changed = headChanged(after)
+    return after.state === 'OPEN' && after.id === prId && state(after) === 'cleared' && exact(after) && !changed
+  }
+  function cancelIfOwned() {
+    if (!record.value) return
+    const fresh = read()
+    headChanged(fresh)
+    if (fresh.state === 'OPEN' && state(fresh) === 'active') withdraw(fresh.id)
+  }
+  function beforeDiagnosis() {
+    const fresh = read()
+    if (fresh.state !== 'OPEN') return false
+    const changed = headChanged(fresh)
+    const current = state(fresh)
+    if (current === 'active') return withdraw(fresh.id)
+    if (changed || !exact(fresh)) return false
+    if (current === 'unclaimed') return emptyForDelivery(fresh)
+    return current === 'cleared'
+  }
+  function emptyForDelivery(pr) {
+    const latest = history.lastEvent(pr)
+    if (pr.mergeQueueEntry !== null || pr.autoMergeRequest !== null || history.capture(pr) !== null) return false
+    // A removal may name the synthetic merge-group commit. Its differing OID
+    // cannot prove that the removal belonged to a previous delivery.
+    return !latest || latest.id === record.value?.priorWithdrawal
+  }
+  function repairPublished(candidate) {
+    if (record.value?.phase !== 'cleared') return
+    requireEvidence(typeof candidate === 'string' && fullOid.test(candidate) && candidate !== head)
+    // A repaired PR keeps the timeline of its prior head. Only the known terminal
+    // event for that earlier request may be disregarded on this new publication.
+    const next = forHead(candidate)
+    if (!next.value) next.save({ phase: 'published', priorWithdrawal: record.value.eventId })
+  }
+  function submitNative({ pr, method, viewer }, queue) {
+    requireEvidence(typeof viewer === 'string' && viewer && (!pr.isMergeQueueEnabled || pr.mergeQueue?.id))
+    const token = randomUUID()
+    const intent = { phase: 'submitting', kind: queue ? 'queue' : 'auto', method,
+      queueId: pr.mergeQueue?.id, anchor: history.lastEvent(pr)?.id ?? null, viewer: viewer.toLowerCase() }
+    record.save(intent)
+    const args = ['-f', 'pr=' + pr.id, '-f', 'head=' + head, '-f', 'token=' + token]
+    if (!queue) args.push('-f', 'method=' + method)
+    let reply
+    try { reply = graphql(queue ? enqueue : enableAuto, args) } catch {
+      // Re-read even when GitHub's reply was lost or the request was refused.
+    }
+    if (queue) {
+      const ack = reply?.enqueuePullRequest
+      if (ack?.clientMutationId === token && ack.mergeQueueEntry?.id) ackEnqueue(ack.mergeQueueEntry.id)
+    } else {
+      const ack = reply?.enablePullRequestAutoMerge
+      if (ack?.clientMutationId !== token || ack.pullRequest?.id !== pr.id) return
+      const enabled = ack.pullRequest.autoMergeRequest
+      const entryId = ack.pullRequest.mergeQueueEntry?.id
+      if (intent.queueId && typeof entryId === 'string' && entryId) {
+        record.save({ ...intent, entryId })
+      } else if (enabled?.enabledBy?.login?.toLowerCase() === intent.viewer && typeof enabled.enabledAt === 'string') {
+        record.save({ ...intent, enabledAt: enabled.enabledAt })
+      }
+    }
+  }
+
+  function requestAtPublication(policy) {
+    try {
+      let unknown = 0
+      for (;;) {
+        const view = observePolicy(policy, publicationPage)
+        if (view.merged) return true
+        const { repo, pr, method } = view
+        const current = state(pr)
+        if (current === 'active') {
+          requireEvidence(record.value.acceptance.method === method)
+          return true
+        }
+        requireEvidence(current === 'unclaimed')
+        if (pr.autoMergeRequest || pr.mergeQueueEntry) {
+          adopt(pr, method)
+          return true
+        }
+        requireEvidence(emptyForDelivery(pr) && typeof repo.autoMergeAllowed === 'boolean')
+        if (!pr.isMergeQueueEnabled && !repo.autoMergeAllowed) return true
+        if (pr.mergeStateStatus === 'UNKNOWN' && ++unknown < 6) {
+          execFileSync('sleep', ['5'])
+          continue
+        }
+        const eligible = ['CLEAN', 'HAS_HOOKS', 'UNSTABLE'].includes(pr.mergeStateStatus) &&
+          [null, 'APPROVED'].includes(pr.reviewDecision)
+        if (!pr.isMergeQueueEnabled && eligible) return true
+        requireEvidence(eligible || ['BLOCKED', 'BEHIND'].includes(pr.mergeStateStatus))
+        submitNative(view, eligible && pr.isMergeQueueEnabled)
+      }
+    } catch {
+      if (record.value && ['active', 'submitting'].includes(record.value.phase)) cancelIfOwned()
+      return false
+    }
+  }
+
+  function mergeObservation(pr, method) {
+    requireEvidence(!headChanged(pr))
+    const current = state(pr)
+    if (current === 'active') {
+      requireEvidence(record.value.acceptance.method === method)
+      return true
+    }
+    requireEvidence(current === 'unclaimed' || current === 'cleared')
+    if (pr.autoMergeRequest || pr.mergeQueueEntry) {
+      adopt(pr, method)
+      return true
+    }
+    requireEvidence(current === 'cleared' || emptyForDelivery(pr))
+    return false
+  }
+  function beginEnqueue(pr, method) {
+    const current = state(pr)
+    requireEvidence(exact(pr) && pr.state === 'OPEN' && (current === 'cleared' || current === 'unclaimed'))
+    requireEvidence(typeof pr.mergeQueue?.id === 'string' && pr.mergeQueue.id)
+    record.save({ phase: 'submitting', method, queueId: pr.mergeQueue.id, anchor: history.lastEvent(pr)?.id ?? null })
+  }
+  function ackEnqueue(entryId) {
+    requireEvidence(record.value?.phase === 'submitting' && typeof entryId === 'string' && entryId)
+    record.save({ ...record.value, entryId })
+  }
+  return { fields: history.fields, adopt, observePolicy, requestAtPublication, canPublishRepair, beforeDiagnosis, cancelIfOwned, mergeObservation, beginEnqueue, ackEnqueue,
+    repairPublished, waitContinues(pr) { return !headChanged(pr) && ['unclaimed', 'active', 'cleared'].includes(state(pr)) } }
+}
+
+module.exports = { openRequest, recordDelivery, readDelivery }

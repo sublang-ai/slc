@@ -367,7 +367,16 @@ describe('reached canonical structured child relays', () => {
         if (fault === 'bytes') data[0].text = 'x'.repeat(65537);
         return data;
       });
-      expect(await checkGearsFsmArtifact(gears, { machine })).not.toEqual([]);
+      const findings = await checkGearsFsmArtifact(gears, { machine });
+      const unresolved = findings.find((finding) =>
+        finding.startsWith('CHILD-1: FSM playbook text remains unverified:'),
+      );
+      expect(unresolved).toContain('<evidence>');
+      if (fault === 'depth') expect(unresolved).toContain('32 levels');
+      if (fault === 'nodes' || fault === 'alias-width')
+        expect(unresolved).toContain('128');
+      if (fault === 'bytes' || fault === 'alias-bytes')
+        expect(unresolved).toContain('65,536 bytes');
       expect(hooks).toBe(0);
     },
   );
@@ -380,7 +389,7 @@ describe('reached canonical structured child relays', () => {
       expect(findings).not.toEqual([]);
       if (fault === 'noncanonical') {
         expect(findings.join('\n')).toContain(
-          'could not prove the complete expanded GEARS child-input composition',
+          'does not preserve the complete expanded GEARS child-input composition at reached entry when matching <evidence>',
         );
         expect(findings.join('\n')).not.toContain(
           'does not preserve the complete GEARS child-input template',
