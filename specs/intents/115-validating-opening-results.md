@@ -12,7 +12,8 @@ Boss handles publication of the local branch.
 
 ## Intent
 
-Implement [DR-070](../decisions/070-valid-declared-result-replay.md) so SLC reaches later steps through a valid declared actor result and checks the child input those steps actually receive.
+This intent records the bounded-search work at `31b8b60` to reach later steps through a valid declared actor result and check the child input those steps actually receive.
+[DR-071](../decisions/071-fsm-coverage-scope.md) replaces the compiler's reachability obligation.
 The recorded seven- and eighteen-script PR workflows give a baseline of 70 and 68 findings respectively under SLC 0.24.0.
 Keep the original guards, real public entry, ordered transitions and finite search limits as the basis for coverage.
 

@@ -7,13 +7,13 @@
 
 Accepted (2026-11-17).
 Amends [DR-009](009-slc-playbook-pipeline-compilation.md), [DR-014](014-cwd-output-invocation-defaults-entry-emission.md), [DR-020](020-playbook-4-0-adoption.md), [DR-039](039-strict-fsm-boundary.md), [DR-061](061-consumer-supplied-playbook.md).
+Amended by [DR-071](071-fsm-coverage-scope.md).
 
 ## Context
 
 A globally installed compiler can load its own dependencies while its generated files cannot resolve those same packages from an empty destination.
 An unrelated ancestor package can also classify generated TypeScript as CommonJS, and checking or importing a changed artifact in a reused process can observe the wrong module format or stale exports.
 Agent-selected verification commands have treated missing ambient declarations and dependency diagnostics as workflow defects.
-Bounded coverage can fail to discover a valid public input, which is insufficient evidence that a workflow is unreachable.
 
 ## Decision
 
@@ -25,8 +25,7 @@ Bounded coverage can fail to discover a valid public input, which is insufficien
 - Record that pair, compiler and source identities, compatibility, module formats, and entry location in a versioned build manifest; environment changes invalidate unchecked reuse.
 - Emit a real JavaScript `.mjs` entry for new workflows; preserve historical `.ts` artifact consumption without introducing another compilation mode.
 - Extend compiler-owned strict verification from FSM roots to linked and emitted entry modules; check changed revisions in fresh execution contexts and require safe entry initialization/disposal before acceptance.
-- Distinguish environment failure, an established artifact defect, and incomplete verification; incomplete verification remains fail-closed without asserting semantic impossibility, and known return-contract omissions are checked at the producing GEARS boundary.
-- Permit finite, recorded public-input witnesses for coverage, replayed from the real initial state under the existing limits; context patching alone is never reachability evidence.
+- Distinguish environment failure, established artifact defects, and missing evidence. Required load and initialization checks still need evidence before acceptance. Coverage gaps remain informational under [DR-071](071-fsm-coverage-scope.md). Check known return-contract omissions at the producing GEARS boundary.
 - Keep phase commands, input/output identities, timing, exit status, reuse decisions, and final gate evidence inspectable, without making compiler archives required for runtime loading.
 - Locate managed manifests through explicit entry metadata, reject a lost managed manifest without legacy downgrade, preserve the existing already-in-artifact layout, and add no blanket `-o` directory restriction.
 - Verify packed global installations with separate real Codex and Claude cold-generation samples and an independent reuse check; retain each sampled outcome without claiming all natural-language generation is stable.
@@ -48,22 +47,14 @@ Bounded coverage can fail to discover a valid public input, which is insufficien
 Independent native checks reproduced a constructor bypass through an unrelated child IPC message and an actual loopback business write on Node 23.6, whose permission model does not restrict networking.
 The SLC minimum is therefore Node 25.5.0, whose native network permission is checked before Agent work, while Cligent and Playbook retain their separate runtime floors.
 Checker reports carry a private per-run capability and a complete validated envelope; artifact-visible IPC is not an acceptance signal.
-A generated witness cannot establish the Source permission of its own arbitrary startup options, so a nonempty witness input without an independent Source contract remains unverified; events-only replay remains supported.
 
 Native acceptance also exposed an occupied private manifest and actual proxy/workspace-routing refusals being labeled as artifact defects.
 Their established environment cause is retained through failure reporting; unknown isolated-check exceptions remain checker failures rather than invented workflow defects.
 
-Actual-initial replay exposed maintained bounded review loops that the former synthetic-context driver had bypassed.
-Repeated invocations therefore remain eligible only through actual transitions and newly reached actor starts, with every revisit charged to the unchanged configured depth, attempt and duration limits; no private snapshot or larger default budget substitutes for proof.
-
-Maintained demo completion now records an explicit 64-invocation/1,024-attempt/900,000 ms proof policy after the smaller 12/256 policy exhausted finite exploration.
-Product defaults remain 8/64/300,000.
-Actual reached-context interrupts into the audited target, action-observed guard-free entry fields and progress-aware question scheduling close the observed gaps; unsearched public-event combinations remain unverified rather than receiving a reachability claim.
-Original demo FSM, GEARS and Source bytes are retained.
-
 The independent meta-artifact review also exposed link’s legitimate required `definition` input.
-Caller-supplied bounded JSON `machineInput` is a separate host-owned API input, never an artifact export or context patch.
-The repository review supplies exact definition bytes only after its own current pin and compiled-execution contract establish DR-028 authority; ordinary workflows and nonempty artifact witnesses receive no inferred startup values.
+For a check that initializes an artifact, any caller-supplied machine input is host-owned and requires independent authority.
+An artifact's own declarations supply no authority to invent startup values.
+Repository review may supply exact definition bytes after the artifact's own current pin and compiled-execution contract establish authority under [DR-028](028-contract-based-adoption-without-recompilation.md).
 
 ## Consequences
 

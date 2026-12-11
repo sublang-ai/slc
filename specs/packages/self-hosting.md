@@ -98,7 +98,7 @@ Where the development dependency manifest declares `@sublang/playbook` as the ex
 
 #### self-hosting-21
 
-When adopting schema-3 controller completion coverage, SLC shall require the same controller contract in the released Playbook FSM producer and linker definitions adopted together [[self-hosting-11](#self-hosting-11)] ([DR-069](../decisions/069-controller-completion-coverage.md)):
+When adopting a schema-3 controller completion contract, SLC shall require the same controller contract in the released Playbook FSM producer and linker definitions adopted together [[self-hosting-11](#self-hosting-11)] ([DR-069](../decisions/069-controller-completion-coverage.md)):
 
 | Definition | Required declaration |
 | --- | --- |
