@@ -21,7 +21,7 @@ Historical schema-1 artifacts retain their complete dependency closures under [D
 For schema 3 selected by the existing authoritative schema decision, select question context by the actual shared-runtime topology: a direct root child with `type: 'parallel'` selects keyed records throughout the machine, including sequential leaves; otherwise select scalar fields.
 Populate only that representation in continuation probes.
 The schema-3 `needsBossReply` contract binds the canonical record to the actual invocation identity and exact untrimmed string question before any reply.
-For workflow cases with a declared question and reply, independent runtime acceptance can verify that binding, address the reply to the waiting invocation, and test blank-reply rejection without extending local coverage ([DR-071](071-fsm-coverage-scope.md)).
+Local coverage draws no conclusion about which question a reached wait publishes or which invocation a reply resumes ([DR-071](071-fsm-coverage-scope.md)).
 Preserve historical schema-1 probes that populate both representations, immutable player identity, controller exemption, exact durable binding, and runtime semantics.
 Do not reject harmless empty fields belonging to the unused representation.
 
