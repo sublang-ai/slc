@@ -239,7 +239,7 @@ When a full reserved-pipeline run for the reserved `slc` or `playbook` identitie
 
 | Artifact generation | Support outcome |
 | --- | --- |
-| Current emitted bundle | First copy its built `verify`, `verify-coverage`, `controller-contract-value`, and `hash` JavaScript modules plus matching declarations into the artifact-local `.slc-verify/` directory, list every support file among the outputs, and make all four generated tests import `./.slc-verify/verify.js`; retain `xstate` as the copied checker's destination-resolved bare dependency already required by the FSM, and require no `@sublang/slc` installation in the destination project. |
+| Current emitted bundle | First copy its built `verify`, `verify-coverage`, `verify-literal-child`, `controller-contract-value`, and `hash` JavaScript modules plus matching declarations into the artifact-local `.slc-verify/` directory, list every support file among the outputs, and make all four generated tests import `./.slc-verify/verify.js`; retain `xstate` as the copied checker's destination-resolved bare dependency already required by the FSM, and require no `@sublang/slc` installation in the destination project. |
 | Immutable Playbook 0.9 bundle predating the atomic Playbook 1.0 reviewed-asset refresh | Continue accepting the layout without the new support directory during pin validation [[pinning-2](pinning.md#pinning-2)]. |
 
 ### Runtime equivalence

@@ -22,6 +22,7 @@ import {
 import type { PhaseExecutor } from '../src/execution.js';
 import { runSlc, type SlcDeps } from '../src/runner.js';
 import { loadFsmModule } from '../src/verify.js';
+import { relayFsm, relayGears } from './fixtures/local-relay-artifact.js';
 
 const repository = dirname(dirname(fileURLToPath(import.meta.url)));
 const GEARS =
@@ -360,6 +361,157 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
       );
       expect(constructions).toBe(0);
       expect(await readFile(input, 'utf8')).toBe(fsm(false, true));
+    },
+  );
+
+  it.each(['information', 'defect', 'mixed'] as const)(
+    'routes %s at post-acceptance recheck and supplied-FSM preflight',
+    async (variant) => {
+      await writeFile(source, relayGears(variant));
+      const fsm = relayFsm(variant);
+      const accepted = variant === 'information';
+      const assertDisposition = (
+        result: Awaited<ReturnType<typeof runSlc>>,
+        fsm: string,
+      ) => {
+        const diagnostic = result.diagnostics.join('\n');
+        expect(result.ok, diagnostic).toBe(accepted);
+        expect(diagnostic).not.toContain('known only at runtime');
+        if (!accepted) {
+          expect(result.cause?.category).toBe('artifact');
+          expect(diagnostic).toContain('RELAY-2:');
+        }
+        if (variant === 'defect')
+          expect(result.coverageInformation).toBeUndefined();
+        else {
+          expect(result.coverageInformation).toEqual([
+            { fsm, finding: expect.stringContaining('RELAY-1:') },
+          ]);
+          expect(diagnostic).toContain(
+            `FSM coverage information for ${fsm}: RELAY-1:`,
+          );
+        }
+      };
+
+      const produced = await runSlc(
+        ['flow', source],
+        deps({
+          async run(request) {
+            if (request.kind !== 'compile') throw new Error('unexpected link');
+            calls.push(request.definitionPath);
+            await writeFile(
+              request.target,
+              request.source === source ? fsm : 'export const output = true;',
+            );
+            return { status: 'ok' };
+          },
+        }),
+      );
+      assertDisposition(produced, target);
+      expect(calls).toHaveLength(accepted ? 2 : 1);
+
+      calls.length = 0;
+      const supplied = join(root, 'task.fsm.ts');
+      await writeFile(supplied, fsm);
+      const preflight = await runSlc(
+        ['flow.fsm2output', supplied],
+        deps(writing('export const output = true;')),
+      );
+      assertDisposition(preflight, supplied);
+      expect(calls).toHaveLength(accepted ? 1 : 0);
+
+      if (!accepted) {
+        const runtime = join(root, 'runtime.ts');
+        await writeFile(
+          join(pipeline, 'link.md'),
+          definition('fsm', 'playbook'),
+        );
+        await writeFile(runtime, 'export {};');
+        let selections = 0;
+        const linked = await runSlc(['flow.link', supplied, runtime], {
+          cwd: root,
+          resolver: () => [pipeline],
+          get executor() {
+            selections++;
+            throw new Error('consumer must not be selected');
+          },
+        });
+        assertDisposition(linked, supplied);
+        expect(selections).toBe(0);
+      }
+    },
+  );
+
+  it.each([
+    ['information', false],
+    ['information', true],
+    ['mixed', true],
+  ] as const)(
+    'sends only the named relay defect to Coder repair for %s with reviewer=%s',
+    async (variant, reviewer) => {
+      await writeFile(source, relayGears(variant));
+      const reviewerCalls: number[] = [];
+      const factory: AdapterFactory = (agent) => ({
+        agent,
+        async isAvailable() {
+          return true;
+        },
+        async *run(prompt) {
+          let result: string;
+          if (agent === 'codex') {
+            calls.push(prompt);
+            const first = calls.length === 1;
+            const fsm = relayFsm(variant);
+            await writeFile(
+              target,
+              first ? fsm : fsm.replace(".join('; ')", ".join(', ')"),
+            );
+            result = first
+              ? 'Wrote FSM.'
+              : envelope('Corrected the commit list separator.');
+          } else {
+            reviewerCalls.push(calls.length);
+            result = 'NO_FINDINGS';
+          }
+          yield {
+            type: 'done',
+            agent,
+            timestamp: 1,
+            sessionId: `${agent}-session`,
+            payload: {
+              status: 'success',
+              result,
+              usage: { inputTokens: 0, outputTokens: 0, toolUses: 0 },
+              durationMs: 1,
+            },
+          } as never;
+        },
+      });
+      const result = await runSlc(
+        ['flow.gears2fsm', source],
+        deps(
+          createConfiguredExecutor(
+            {
+              agent: 'codex',
+              ...(reviewer ? { reviewer: { agent: 'claude-code' } } : {}),
+            },
+            { cwd: root, adapterFactory: factory },
+          ),
+        ),
+      );
+      expect(result.ok, result.diagnostics.join('\n')).toBe(true);
+      expect(result.coverageInformation).toEqual([
+        { fsm: target, finding: expect.stringContaining('RELAY-1:') },
+      ]);
+      expect(calls).toHaveLength(variant === 'mixed' ? 2 : 1);
+      expect(reviewerCalls).toEqual(reviewer ? [calls.length] : []);
+      if (variant === 'mixed') {
+        const findings = calls[1].slice(calls[1].lastIndexOf('FINDINGS:'));
+        expect(findings.match(/^\d+\. .*$/gm)).toEqual([
+          expect.stringMatching(/^1\. RELAY-2:/),
+        ]);
+        expect(findings).not.toContain('RELAY-1:');
+      }
     },
   );
 
@@ -720,6 +872,42 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
       expect(result.diagnostics.join('\n')).not.toContain('invalid FSM source');
       expect(result.clarification).toBeUndefined();
       expect(await readFile(source, 'utf8')).toBe(GEARS);
+    },
+  );
+
+  it.each([false, true])(
+    'retains coverage information on caller cancellation with a protected change=%s',
+    async (changeSource) => {
+      const controller = new AbortController();
+      const gears = relayGears('information');
+      await writeFile(source, gears);
+      const result = await runSlc(['flow', source], {
+        ...deps({
+          async run(request) {
+            if (request.kind !== 'compile') throw new Error('unexpected link');
+            calls.push(request.definitionPath);
+            await writeFile(request.target, relayFsm('information'));
+            await request.mechanicalReview?.();
+            controller.abort(new Error('stop after completed check'));
+            if (changeSource) await writeFile(source, gears + '\nModified.\n');
+            return { status: 'ok' };
+          },
+        }),
+        signal: controller.signal,
+      });
+      expect(result.ok, result.diagnostics.join('\n')).toBe(false);
+      expect(result.cause?.category).toBe(
+        changeSource ? 'artifact' : 'canceled',
+      );
+      expect(calls).toHaveLength(1);
+      expect(result.coverageInformation).toEqual([
+        { fsm: target, finding: expect.stringContaining('RELAY-1:') },
+      ]);
+      expect(result.diagnostics.join('\n')).toContain(
+        changeSource
+          ? `protected path "${source}" changed during the run`
+          : 'stop after completed check',
+      );
     },
   );
 });

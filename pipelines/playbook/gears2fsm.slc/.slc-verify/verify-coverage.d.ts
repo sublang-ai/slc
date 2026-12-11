@@ -1,9 +1,27 @@
-import { type MachineConfigLike } from './verify.js';
+import { type ControllerCompletionContract } from './controller-contract-value.js';
+import {
+  type GearsFsmConformanceOptions,
+  type MachineConfigLike,
+} from './verify.js';
 /** The `gears2fsm`-mandated captain actor name a machine declares. */
 export declare const CAPTAIN_ACTOR = 'captain';
+/** Finite per-target search limits; omission retains historical defaults. */
+export interface CoverageBudget {
+  maxInvocations?: number;
+  maxAttempts?: number;
+  /**
+   * Duration ceiling in milliseconds: 1..1,800,000; default 300,000.
+   * Smaller derived allowances and caller timeouts still apply.
+   */
+  maxDurationMs?: number;
+}
+/** Validate before artifact access and return an independent immutable policy. */
+export declare function resolveCoverageBudget(
+  value?: CoverageBudget,
+): Readonly<Required<CoverageBudget>>;
 /** Incomplete coverage is not an unsatisfiable transition or Source question. */
 export declare class FsmCoverageDeadlineError extends Error {
-  constructor();
+  constructor(controllerCase?: string);
 }
 /** The minimal machine surface the coverage driver needs. */
 interface MachineLike {
@@ -11,19 +29,25 @@ interface MachineLike {
     id?: string;
   };
   provide(implementations: { actors: Record<string, unknown> }): MachineLike;
-  /** XState exposes `setup()`-registered guards here. */
+  /** XState exposes `setup()`-registered guards and actions here. */
   implementations?: {
     guards?: Record<string, unknown>;
+    actions?: Record<string, unknown>;
   };
   /** XState's resolved state nodes expose the actual invocation actor ids. */
   root?: ResolvedStateNodeLike;
 }
+interface InvokeLike {
+  id?: string;
+  src?: unknown;
+  input?: (arg: { context: Record<string, unknown> }) => unknown;
+  onDone?: unknown;
+  onError?: unknown;
+}
 interface ResolvedStateNodeLike {
   id?: string;
   states?: Record<string, ResolvedStateNodeLike>;
-  invoke?: Array<{
-    id?: string;
-  }>;
+  invoke?: InvokeLike[];
 }
 /**
  * Finds the XState machine an `fsm` module exports — the export carrying a
@@ -59,7 +83,11 @@ export declare function guardSatisfiable(
  * guard search, and a final scheduling margin. Generated tests use this instead
  * of Vitest's five-second default.
  */
-export declare function fsmCoverageTestTimeout(fsmModule: unknown): number;
+export declare function fsmCoverageTestTimeout(
+  fsmModule: unknown,
+  coverage?: CoverageBudget,
+  controllerCompletionContract?: ControllerCompletionContract,
+): number;
 /**
  * Checks transition coverage over a compiled `playbook` artifact's machine
  * (verification-6) and returns findings (empty when every declared transition is
@@ -70,12 +98,35 @@ export declare function fsmCoverageTestTimeout(fsmModule: unknown): number;
 export declare function checkFsmCoverage(
   fsmModule: unknown,
   opts?: {
-    /** The artifact's source text, mined for routing-value candidates. */
+    artifactSchema?: 1 | 3;
     sourceText?: string;
     signal?: AbortSignal;
-    /** A caller may shorten, never extend, the derived cooperative deadline. */
     timeoutMs?: number;
+    coverage?: CoverageBudget;
+    controllerCompletionContract?: ControllerCompletionContract;
+    machineInput?: Record<string, unknown>;
   },
+): Promise<string[]>;
+interface AsyncGearsFsmConformanceOptions extends GearsFsmConformanceOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  coverage?: CoverageBudget;
+  controllerCompletionContract?: ControllerCompletionContract;
+  machineInput?: Record<string, unknown>;
+  /** Receives each unproved local relay obligation. */
+  onAdvisory?: (finding: string) => void;
+}
+/** Check GEARS/FSM conformance, including binding-local literal relay evidence. */
+export declare function checkGearsFsmConformanceAsync(
+  gears: string,
+  fsmModule: unknown,
+  options?: AsyncGearsFsmConformanceOptions,
+): Promise<string[]>;
+/** Check GEARS/FSM conformance before checking transition coverage. */
+export declare function checkGearsFsmArtifact(
+  gears: string,
+  fsmModule: unknown,
+  options?: AsyncGearsFsmConformanceOptions,
 ): Promise<string[]>;
 /**
  * Builds a per-artifact vitest module running the transition-coverage check
@@ -88,6 +139,9 @@ export declare function generateFsmCoverageTest(opts: {
   /** Physical TypeScript source path, relative to the generated test. */
   fsmSourceFile: string;
   verifyModule: string;
+  artifactSchema?: 1 | 3;
+  coverage?: CoverageBudget;
+  controllerCompletionContract?: ControllerCompletionContract;
 }): string;
 /**
  * Emits the transition-coverage test beside a compiled `playbook` artifact
@@ -101,6 +155,10 @@ export declare function emitFsmCoverageTest(opts: {
   artifactDir: string;
   basename: string;
   verifyModule?: string;
+  artifactSchema?: 1 | 3;
+  coverage?: CoverageBudget;
+  controllerCompletionContract?: ControllerCompletionContract;
+  write?: (path: string, content: string) => Promise<void>;
 }): Promise<{
   path: string;
   diagnostics: string[];
