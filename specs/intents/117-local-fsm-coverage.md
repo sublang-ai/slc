@@ -5,7 +5,8 @@
 
 ## Status
 
-Planned on `refactor/local-coverage-check` at `ca7bad8`.
+Task 1 implemented on `refactor/local-coverage-check`.
+Task 2 remains open for transition coverage and final verification.
 
 ## Intent
 
@@ -14,7 +15,7 @@ The unassisted compilation of `pr.md` is outside this change.
 
 ## Deliverables
 
-- [ ] Local child-relay checks and separate reporting of demonstrated defects and unproved obligations.
+- [x] Local child-relay checks and separate reporting of demonstrated defects and unproved obligations.
 - [ ] Local transition checks in place of bounded search, with integration evidence for each changed verification item, the six Playbook verdict pairs and the lines removed.
 
 ## Tasks

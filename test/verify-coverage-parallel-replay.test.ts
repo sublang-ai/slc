@@ -649,7 +649,7 @@ it('charges sibling completions against the reachable child depth', async () => 
   }
 });
 
-it('checks a pending child against the history at its own real entry', async () => {
+it('reports a history relay unproved when parallel context can change', async () => {
   const template = 'Review the repair.\n> <repair-history>\nReport the result.';
   const noHistory = 'Review the repair.\nReport the result.';
   const earlierHistory = 'Repair from a previous attempt.';
@@ -724,12 +724,12 @@ it('checks a pending child against the history at its own real entry', async () 
                 tags: 'playbook.suspended',
                 invoke: {
                   src: 'playbook',
-                  input: ({ context }) =>
-                    call(
-                      'review',
-                      'FLOW-2',
-                      context.history ? render(context.history) : noHistory,
-                    ),
+                  input: ({ context }) => ({
+                    stateId: 'review',
+                    sourceItem: 'FLOW-2',
+                    playbookId: 'review',
+                    text: context.history ? render(context.history) : noHistory,
+                  }),
                   onDone: [
                     {
                       guard: ({ context }) => context.recorded,
@@ -807,5 +807,19 @@ it('checks a pending child against the history at its own real entry', async () 
   const gears =
     childItem('FLOW-1', 'record', recordText) +
     childItem('FLOW-2', 'review', template);
-  expect(await checkGearsFsmArtifact(gears, { machine })).toEqual([]);
+  const information: string[] = [];
+  expect(
+    await checkGearsFsmArtifact(
+      gears,
+      { machine },
+      {
+        onAdvisory: (finding) => information.push(finding),
+      },
+    ),
+  ).toEqual([]);
+  expect(information).toEqual([
+    expect.stringMatching(
+      /^FLOW-2: FSM playbook text could not prove .*<repair-history>/,
+    ),
+  ]);
 });

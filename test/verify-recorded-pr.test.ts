@@ -10,14 +10,11 @@ import { promisify } from 'node:util';
 import { describe, expect, it, vi } from 'vitest';
 import {
   correctRecordedPrRenderer,
-  eraseSevenRepairHistory,
   readRecordedPrFsm,
   readRecordedPrGears,
-  recordedPrRendererMutations,
   replaceOnce,
   writeRecordedSevenRequestHelpers,
 } from './fixtures/validating-opening/recorded-pr.js';
-import { checkFailureCategory } from '../src/check-report.js';
 import {
   checkGearsFsmArtifact,
   generateFsmCoverageTest,
@@ -45,8 +42,6 @@ const variants = [
     childItem: 'pr-3',
     opening: 'openPullRequest',
     requestRoutes: ['requestMerge'],
-    childState: 'fixChecks',
-    history: 'repairHistory',
   },
   {
     form: 'eighteen',
@@ -58,8 +53,6 @@ const variants = [
       'mergeRequestRepository',
       'mergeRequestSquash',
     ],
-    childState: 'repairCode',
-    history: 'repairs',
   },
 ] as const;
 
@@ -102,18 +95,14 @@ async function withFixture<T>(
 
 type OpeningOutput = { pullRequest?: unknown; mergePolicy?: unknown };
 type Observer = (
-  args: {
-    context: Record<string, unknown>;
-    event: { output?: OpeningOutput };
-    self: object;
-  },
+  args: { event: { output?: OpeningOutput } },
   params: { source: string; target: string; acceptedOutcome: string },
 ) => void;
 
 async function observeCombinedCheck(
   variant: (typeof variants)[number],
   { root, sourceText, gears }: Fixture,
-): Promise<string[]> {
+): Promise<{ findings: string[]; information: string[] }> {
   const artifact = (await loadFsmModule(join(root, 'pr.fsm.ts'))) as {
     prMachine: {
       provide(options: {
@@ -123,33 +112,31 @@ async function observeCombinedCheck(
   };
   const routes = new Set<string>();
   const openings: (OpeningOutput | undefined)[] = [];
-  const emptyHistory = new WeakSet<object>();
-  let revisitedWithHistory = false;
   const prMachine = artifact.prMachine.provide({
     actions: {
       // Replace only the archive's no-op receipt action. Watch the original
-      // guards, assignments, ordered arms and re-entry through the same actor.
+      // guards, assignments and ordered arms.
       'playbook.acceptedOutcome': (
-        { context, event, self },
+        { event },
         { source, target, acceptedOutcome },
       ) => {
         if (source === variant.opening && acceptedOutcome === 'opened') {
           openings.push(event.output);
           routes.add(target);
         }
-        if (target !== variant.childState) return;
-        const history = context[variant.history];
-        if (!Array.isArray(history)) return;
-        if (history.length === 0) emptyHistory.add(self);
-        if (history.length > 0 && emptyHistory.has(self))
-          revisitedWithHistory = true;
       },
     },
   });
+  const information: string[] = [];
   const findings = await checkGearsFsmArtifact(
     gears,
     { ...artifact, prMachine },
-    { artifactSchema: 3, sourceText, coverage },
+    {
+      artifactSchema: 3,
+      sourceText,
+      coverage,
+      onAdvisory: (finding) => information.push(finding),
+    },
   );
   expect([...routes].sort()).toEqual(variant.requestRoutes);
   for (const opening of openings) {
@@ -158,8 +145,7 @@ async function observeCombinedCheck(
       opening?.mergePolicy,
     );
   }
-  expect(revisitedWithHistory).toBe(true);
-  return findings;
+  return { findings, information };
 }
 
 async function runEmittedSuites(root: string) {
@@ -232,6 +218,7 @@ async function checkCli(root: string, budget = coverage) {
     status: string;
     category: string;
     findings: string[];
+    information: string[];
   };
   expect(report).toMatchObject({
     schema: 'sublang.slc.check.v1',
@@ -240,40 +227,29 @@ async function checkCli(root: string, budget = coverage) {
   return report;
 }
 
-function expectReachedDefect(findings: string[], item: string, relay: string) {
-  expect(checkFailureCategory(findings)).toBe('artifact');
-  expect(findings).toHaveLength(1);
-  expect(findings[0]).toMatch(
+const unresolvedHistory = (item: string) =>
+  expect.stringMatching(
     new RegExp(
-      `^${item}: FSM playbook text does not preserve (?:the complete expanded GEARS child-input composition at reached entry|literal substitutions and quoted continuation lines)`,
+      `^${item}: FSM playbook text could not prove .*<repair-history>`,
+      'i',
     ),
   );
-  expect(findings[0]).toContain(`<${relay}>`);
-}
-
-const skippedRepairHistory =
-  /^pr-3: FSM playbook text remains unverified: .*<repair-history>; conformance stopped before replay$/;
-
-const rendererMutations = variants.flatMap(({ form, childItem }) =>
-  recordedPrRendererMutations(form).map((mutation) => ({
-    form,
-    childItem,
-    ...mutation,
-  })),
-);
 
 describe('recorded PR GEARS and FSM pairs', () => {
   it.each(variants)(
-    'covers the original $form-script routes and refuses reached repair history',
+    'covers the original $form-script routes and reports unproved repair history',
     async (variant) => {
       await withFixture(
         variant.form,
         (source) => source,
         async (fixture) => {
-          expectReachedDefect(
-            await observeCombinedCheck(variant, fixture),
-            variant.childItem,
-            'repair-history',
+          const { findings, information } = await observeCombinedCheck(
+            variant,
+            fixture,
+          );
+          expect(findings).toEqual([]);
+          expect(information).toContainEqual(
+            unresolvedHistory(variant.childItem),
           );
         },
       );
@@ -288,57 +264,19 @@ describe('recorded PR GEARS and FSM pairs', () => {
         variant.form,
         (source) => correctRecordedPrRenderer(source, variant.form),
         async (fixture) => {
-          expect(await observeCombinedCheck(variant, fixture)).toEqual([]);
+          const { findings, information } = await observeCombinedCheck(
+            variant,
+            fixture,
+          );
+          expect(findings).toEqual([]);
+          expect(information).toContainEqual(
+            unresolvedHistory(variant.childItem),
+          );
           await runEmittedSuites(fixture.root);
         },
       );
     },
     3 * processTimeout,
-  );
-
-  it.each(rendererMutations)(
-    'refuses $name at reached child entry on the $form-script form',
-    async ({ form, childItem, relay, before, after }) => {
-      await withFixture(
-        form,
-        (source) =>
-          replaceOnce(correctRecordedPrRenderer(source, form), before, after),
-        async ({ root, gears, sourceText }) => {
-          const artifact = await loadFsmModule(join(root, 'pr.fsm.ts'));
-          expectReachedDefect(
-            await checkGearsFsmArtifact(gears, artifact, {
-              artifactSchema: 3,
-              coverage,
-              sourceText,
-            }),
-            childItem,
-            relay,
-          );
-        },
-      );
-    },
-    processTimeout,
-  );
-
-  it.each(['original', 'corrected'] as const)(
-    'refuses constant repair history on the %s renderer',
-    async (renderer) => {
-      await withFixture(
-        'seven',
-        (source) =>
-          eraseSevenRepairHistory(
-            renderer === 'original'
-              ? source
-              : correctRecordedPrRenderer(source, 'seven'),
-          ),
-        async ({ root }) => {
-          const report = await checkCli(root);
-          expect(report.category).toBe('artifact');
-          expectReachedDefect(report.findings, 'pr-3', 'repair-history');
-        },
-      );
-    },
-    processTimeout,
   );
 
   it(
@@ -357,8 +295,8 @@ describe('recorded PR GEARS and FSM pairs', () => {
           expect(report.category).toBe('artifact');
           expect(report.findings).toEqual([
             'pr-42: FSM script command is not the GEARS blockquote verbatim',
-            expect.stringMatching(skippedRepairHistory),
           ]);
+          expect(report.information).toContainEqual(unresolvedHistory('pr-3'));
         },
       );
     },
@@ -379,8 +317,9 @@ describe('recorded PR GEARS and FSM pairs', () => {
           });
           expect(report.category).toBe('unverified');
           expect(report.findings.join('\n')).toMatch(
-            /^(?:state [^:]+: onDone arm \d+|pr-\d+: FSM playbook text) remains un(?:proved|verified).*?exhausted (?:8-invocation path depth|64-attempt path budget)/m,
+            /^state [^:]+: onDone arm \d+ remains un(?:proved|verified).*?exhausted (?:8-invocation path depth|64-attempt path budget)/m,
           );
+          expect(report.information).toContainEqual(unresolvedHistory('pr-3'));
         },
       );
     },
@@ -396,16 +335,13 @@ describe('recorded PR GEARS and FSM pairs', () => {
         async ({ root }) => {
           const report = await checkCli(root);
           expect(report.category).toBe('artifact');
-          expect(report.findings).toHaveLength(6);
           expect(report.findings).toEqual(
-            expect.arrayContaining([
-              ...['pr-2', 'pr-4', 'pr-5', 'pr-6', 'pr-7'].map(
-                (item) =>
-                  `${item}: FSM script command is not the GEARS blockquote verbatim`,
-              ),
-              expect.stringMatching(skippedRepairHistory),
-            ]),
+            ['pr-2', 'pr-4', 'pr-5', 'pr-6', 'pr-7'].map(
+              (item) =>
+                `${item}: FSM script command is not the GEARS blockquote verbatim`,
+            ),
           );
+          expect(report.information).toContainEqual(unresolvedHistory('pr-3'));
         },
       );
     },

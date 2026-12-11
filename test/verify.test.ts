@@ -2146,7 +2146,7 @@ describe('checkGearsFsmConformance', () => {
     );
   });
 
-  it('detects a drifted nested-playbook target and child-input body', () => {
+  it('detects a drifted nested-playbook target', () => {
     const config = structuredConfig();
     config.states!.reviewCall.invoke = {
       src: 'playbook',
@@ -2162,9 +2162,6 @@ describe('checkGearsFsmConformance', () => {
       '\n',
     );
     expect(findings).toMatch(/FSM playbook "security-review"/);
-    expect(findings).toMatch(
-      /FSM playbook text could not prove the complete expanded GEARS child-input composition/,
-    );
   });
 
   it('rejects invocation state ids that disagree with public stable state ids', () => {
@@ -2426,16 +2423,17 @@ describe('conformance against the reference artifacts', () => {
       findings: [],
     });
     const fsm = await referenceFsm();
-    // The retained machine exports the required empty concurrency declaration;
-    // reached-input proof checks its composed nested-call inputs.
     expect(findConcurrentRoleSets(fsm)).toEqual([]);
+    const information: string[] = [];
     expect(
       await checkGearsFsmConformanceAsync(referenceGears, fsm, {
         artifactSchema: 3,
         concurrentRoleSets: findConcurrentRoleSets(fsm),
         sourceText: readFileSync(join(referenceDir, 'code.fsm.ts'), 'utf8'),
+        onAdvisory: (finding) => information.push(finding),
       }),
     ).toEqual([]);
+    expect(information.some((finding) => /code-\d+/i.test(finding))).toBe(true);
   });
 });
 
@@ -4520,6 +4518,65 @@ describe('generateGearsFsmConformanceTest', () => {
     }
   }, 20_000);
 
+  it('checks closed child text in a relocated suite with only XState and Vitest', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'slc-portable-child-'));
+    try {
+      const modules = join(root, 'node_modules');
+      await mkdir(modules);
+      for (const name of ['vitest', 'xstate']) {
+        await symlink(
+          join(repoRoot, 'node_modules', name),
+          join(modules, name),
+          'dir',
+        );
+      }
+      await writeFile(join(root, 'package.json'), '{"type":"module"}');
+      await writeFile(join(root, 'vitest.config.mjs'), 'export default {};');
+      await writeFile(
+        join(root, 'call.gears.md'),
+        '### CALL-1\n\nCaptain shall call playbook `review`:\n> Check the names.\n> > Names: <names>\n',
+      );
+      await emitVerifierSupport(root);
+      await emitGearsFsmConformanceTest({
+        artifactDir: root,
+        basename: 'call',
+        verifyModule: './.slc-verify/verify.js',
+      });
+      for (const separator of [', ', '; ']) {
+        await writeFile(
+          join(root, 'call.fsm.ts'),
+          `
+          import { createMachine } from 'xstate';
+          export const machine = createMachine({ initial: 'call', states: {
+            call: { id: 'call', tags: 'playbook.suspended', invoke: {
+              src: 'playbook', input: () => {
+                const names = ['Lee, Jo', 'Kim'];
+                return { stateId: 'call', sourceItem: 'CALL-1', playbookId: 'review',
+                  text: 'Check the names.\\n> Names: ' + names.join(${JSON.stringify(separator)}) };
+              }
+            } }
+          } });`,
+        );
+        const run = execFileAsync(
+          process.execPath,
+          [join(modules, 'vitest/vitest.mjs'), 'run', 'call.gears-fsm.test.ts'],
+          { cwd: root },
+        );
+        if (separator === ', ') {
+          const { stdout } = await run;
+          expect(stdout).not.toContain('"information"');
+        } else {
+          await expect(run).rejects.toMatchObject({
+            code: 1,
+            stderr: expect.stringContaining('CALL-1'),
+          });
+        }
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('emits a test wiring the artifact fsm, gears file, and checker', () => {
     const emitted = generateGearsFsmConformanceTest({
       basename: 'code',
@@ -4530,14 +4587,12 @@ describe('generateGearsFsmConformanceTest', () => {
     });
     expect(emitted).toContain('import * as fsm from "./code.fsm.js"');
     expect(emitted).toContain(
-      'import { checkGearsFsmConformanceAsync, fsmCoverageTestTimeout } from "@sublang/slc/verify"',
+      'import { checkGearsFsmConformanceAsync } from "@sublang/slc/verify"',
     );
     expect(emitted).toContain(
       'await checkGearsFsmConformanceAsync(gears, fsm, {',
     );
-    expect(emitted).toContain(
-      'fsmCoverageTestTimeout(fsm, coverage, controllerCompletionContract)',
-    );
+    expect(emitted).toContain('onAdvisory:');
     expect(emitted).toContain('artifactSchema: 3');
     expect(emitted).toContain('./code.gears.md');
     expect(emitted).toContain('SPDX-License-Identifier');
@@ -4720,115 +4775,30 @@ describe('canonical continuation input boundary', () => {
 });
 
 describe('composed literal child-input fidelity', () => {
-  const template = [
-    'Preserve this sentence.',
-    '> Request: <request>',
-    '> Again: <request>',
-    '> <optional>',
-    '> Evidence: <evidence>',
-    'Review revision <revision> in this scope.',
-    'Finish exactly.',
-  ].join('\n');
-  const gears = `### NESTED-1\n\nCaptain shall call playbook \`review\`:\n${template
-    .split('\n')
-    .map((line) => `> ${line}`)
-    .join('\n')}\n`;
-  const render = (context: Record<string, unknown>, fault = ''): string => {
-    const values: Record<string, string> = {
-      '<request>':
-        typeof context.unrelatedFirst === 'string'
-          ? context.unrelatedFirst
-          : '',
-      '<optional>':
-        typeof context.unrelatedOptional === 'string'
-          ? context.unrelatedOptional
-          : '',
-      '<evidence>':
-        typeof context.unrelatedLast === 'string' ? context.unrelatedLast : '',
-      '<revision>':
-        typeof context.unrelatedRevision === 'string'
-          ? context.unrelatedRevision
-          : '',
+  it('preserves the authored LF and CRLF separators between blockquoted lines', () => {
+    const gears =
+      '### NESTED-1\n\nCaptain shall call playbook `review`:\r\n> First\r\n> Second\n> Third\r\n';
+    const input = {
+      stateId: 'call',
+      sourceItem: 'NESTED-1',
+      playbookId: 'review',
+      text: 'First\r\nSecond\nThird',
     };
-    expect(context.typed).toEqual({ nested: [7], enabled: false });
-    let text = template
-      .split(/(?<=\n)/)
-      .filter(
-        (line) => line !== '> <optional>\n' || values['<optional>'] !== '',
-      )
-      .join('');
-    text = text.replace(/<[^>]+>/g, (token, offset: number) => {
-      let value = values[token] ?? token;
-      if (fault === 'repeated' && text.slice(0, offset).endsWith('Again: '))
-        value = values['<evidence>'];
-      if (fault === 'json') value = JSON.stringify(value);
-      return fault === 'unquoted' ? value : value.replace(/\n/g, '\n> ');
-    });
-    if (fault === 'delete')
-      text = text.replace('Preserve this sentence.\n', '');
-    if (fault === 'invent') text += '\nAn invented instruction.';
-    if (fault === 'recursive')
-      text = text.replaceAll('<evidence>', values['<evidence>']);
-    if (fault === 'empty' && values['<optional>'] === '')
-      text = text.replace('> Evidence:', '> \n> Evidence:');
-    return text;
-  };
-  const config = (fault = '', sourceItem = true): MachineConfigLike =>
-    createMachine({
-      context: {
-        typed: { nested: [7], enabled: false },
-        unrelatedFirst: '',
-        unrelatedOptional: '',
-        unrelatedLast: '',
-        unrelatedRevision: '',
-      },
-      initial: 'ready',
+    const config = createMachine({
+      initial: 'call',
       states: {
-        ready: { id: 'ready', meta: { playbook: { stateId: 'ready' } } },
         call: {
           id: 'call',
-          meta: { playbook: { stateId: 'call' } },
           tags: 'playbook.suspended',
-          invoke: {
-            src: 'playbook',
-            input: ({ context }: { context: Record<string, unknown> }) => ({
-              stateId: 'call',
-              ...(sourceItem ? { sourceItem: 'NESTED-1' } : {}),
-              playbookId: 'review',
-              text: render(context, fault),
-            }),
-          },
+          invoke: { src: 'playbook', input },
         },
       },
     }).config;
-
-  it.each([true, false])(
-    'accepts observable mapping without field-name assumptions (sourceItem %s)',
-    (sourceItem) => {
-      const machine = config('', sourceItem);
-      expect(checkGearsFsmConformance(gears, machine)).toEqual([]);
-      expect(machine.context).toEqual({
-        typed: { nested: [7], enabled: false },
-        unrelatedFirst: '',
-        unrelatedOptional: '',
-        unrelatedLast: '',
-        unrelatedRevision: '',
-      });
-    },
-  );
-
-  it.each([
-    'delete',
-    'invent',
-    'repeated',
-    'recursive',
-    'unquoted',
-    'empty',
-    'json',
-  ])('rejects %s composition drift', (fault) => {
-    const findings = checkGearsFsmConformance(gears, config(fault));
-    expect(findings).toHaveLength(1);
-    expect(findings[0]).toMatch(/^NESTED-1: FSM playbook text /);
+    expect(checkGearsFsmConformance(gears, config)).toEqual([]);
+    input.text = input.text.replace('\r\n', '\n');
+    expect(checkGearsFsmConformance(gears, config)).toEqual([
+      expect.stringMatching(/^NESTED-1:.*template/),
+    ]);
   });
 
   it.each([false, true])(
@@ -4872,58 +4842,6 @@ describe('composed literal child-input fidelity', () => {
     },
   );
 
-  it.each([
-    [
-      'object-valued input',
-      {
-        stateId: 'call',
-        sourceItem: 'NESTED-1',
-        playbookId: 'review',
-        text: template,
-      },
-    ],
-    [
-      'constant function input',
-      () => ({
-        stateId: 'call',
-        sourceItem: 'NESTED-1',
-        playbookId: 'review',
-        text: template,
-      }),
-    ],
-    [
-      'partial substitution',
-      ({ context }: { context: Record<string, unknown> }) => ({
-        stateId: 'call',
-        sourceItem: 'NESTED-1',
-        playbookId: 'review',
-        text: template.replaceAll(
-          '<request>',
-          typeof context.unrelatedFirst === 'string'
-            ? context.unrelatedFirst
-            : '',
-        ),
-      }),
-    ],
-  ])('rejects unresolved relay placeholders in %s', (_name, input) => {
-    const machine = createMachine({
-      context: { unrelatedFirst: '' },
-      initial: 'call',
-      states: {
-        call: {
-          id: 'call',
-          meta: { playbook: { stateId: 'call' } },
-          tags: 'playbook.suspended',
-          invoke: { src: 'playbook', input },
-        },
-      },
-    });
-
-    const findings = checkGearsFsmConformance(gears, machine.config);
-    expect(findings).toHaveLength(1);
-    expect(findings[0]).toMatch(/^NESTED-1: FSM playbook text /);
-  });
-
   it('accepts inline code placeholders and ordinary angle text as literal static text', () => {
     const fixedText = [
       'Use `<model>` as literal inline code.',
@@ -4961,157 +4879,6 @@ describe('composed literal child-input fidelity', () => {
 
     expect(checkGearsFsmConformance(fixedGears, machine.config)).toEqual([]);
   });
-
-  it('rejects an unprovable structured read without replacing its initialized shape', () => {
-    const machine = config();
-    machine.states!.call.invoke = {
-      src: 'playbook',
-      input: ({ context }) => ({
-        stateId: 'call',
-        sourceItem: 'NESTED-1',
-        playbookId: 'review',
-        text: String((context.typed as { nested: number[] }).nested[0]),
-      }),
-    };
-    expect(checkGearsFsmConformance(gears, machine).join('\n')).toMatch(
-      /complete expanded GEARS child-input composition/,
-    );
-    expect(machine.context).toMatchObject({
-      typed: { nested: [7], enabled: false },
-    });
-  });
-
-  const sourceModule = (
-    fault = '',
-  ): string => `import { createMachine } from 'xstate';
-const template = ${JSON.stringify(template)};
-function render(context: { unrelatedFirst: string; unrelatedOptional: string; unrelatedLast: string; unrelatedRevision: string }): string {
-  const values: Record<string, string> = { '<request>': context.unrelatedFirst, '<optional>': context.unrelatedOptional, '<evidence>': context.unrelatedLast, '<revision>': context.unrelatedRevision };
-  const text = template.split(/(?<=\\n)/).filter(line => line !== '> <optional>\\n' || values['<optional>'] !== '').join('');
-  return text.replace(/<[^>]+>/g, token => (values[token] ?? token).replace(/\\n/g, '\\n> '))${fault === 'invent' ? " + '\\nAn invented instruction.'" : ''};
-}
-export const machine = createMachine({
-  context: { unrelatedFirst: '', unrelatedOptional: '', unrelatedLast: '', unrelatedRevision: '' }, initial: 'ready',
-  states: {
-    ready: { id: 'ready', meta: { playbook: { stateId: 'ready' } }, on: { BOSS_REQUEST: 'call' } },
-    call: { id: 'call', meta: { playbook: { stateId: 'call' } }, tags: 'playbook.suspended',
-      invoke: { src: 'playbook', input: ({ context }) => ({ stateId: 'call', sourceItem: 'NESTED-1', playbookId: 'review', text: render(context) }), onDone: 'done', onError: 'failed' }
-    },
-    done: { id: 'done', type: 'final', meta: { playbook: { stateId: 'done' } } },
-    failed: { id: 'failed', tags: 'playbook.parked', meta: { playbook: { stateId: 'failed' } },
-      on: { BOSS_REPLY: { guard: ({ event }) => 'answer' in event && typeof event.answer === 'string' && event.answer.trim().length > 0, target: 'call' } }
-    }
-  }
-});\n`;
-
-  it('enforces composed fidelity at the real producer and consumer boundaries', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'slc-child-text-boundary-'));
-    try {
-      await symlink(join(repoRoot, 'node_modules'), join(root, 'node_modules'));
-      await writeFile(join(root, 'package.json'), '{"type":"module"}');
-      const pipeline = join(root, 'pipeline');
-      await mkdir(pipeline);
-      const formats = (from: string, to: string, extension: string) =>
-        `## Formats\n\n| Role | Format | Extension |\n| --- | --- | --- |\n| source | ${from} | ${extension} |\n| target | ${to} | .ts |\n`;
-      await writeFile(
-        join(pipeline, 'gears2fsm.md'),
-        formats('gears', 'fsm', '.md'),
-      );
-      await writeFile(
-        join(pipeline, 'link.md'),
-        formats('fsm', 'playbook', '.ts'),
-      );
-      const source = join(root, 'case.gears.md');
-      await writeFile(source, gears);
-      const target = join(root, 'runtime.ts');
-      await writeFile(target, 'export const runtime = true;\n');
-      for (const fault of ['', 'invent']) {
-        const generated = sourceModule(fault);
-        const result = await runSlc(['flow.gears2fsm', source], {
-          cwd: root,
-          resolver: () => [pipeline],
-          executor: {
-            async run(request) {
-              await writeFile(request.target, generated);
-              return { status: 'ok' };
-            },
-          },
-        });
-        expect(result.ok, result.diagnostics.join('\n')).toBe(fault === '');
-        const fsm = join(root, 'case.fsm.ts');
-        await writeFile(fsm, generated);
-        let calls = 0;
-        const consumer = await runSlc(['flow', source, '--link', target], {
-          cwd: root,
-          resolver: () => [pipeline],
-          executor: {
-            async run(request) {
-              if (request.kind !== 'link') {
-                await writeFile(request.target, generated);
-                return { status: 'ok', diagnostics: [] };
-              }
-              calls++;
-              return {
-                status: 'blocked',
-                diagnostics: ['consumer reached after producer checks'],
-              };
-            },
-          },
-        });
-        expect(calls, consumer.diagnostics.join('\n')).toBe(
-          fault === '' ? 1 : 0,
-        );
-        if (fault)
-          expect(consumer.diagnostics.join('\n')).toContain(
-            'complete expanded GEARS child-input composition',
-          );
-        expect(await readFile(source, 'utf8')).toBe(gears);
-        expect(await readFile(fsm, 'utf8')).toBe(generated);
-      }
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  }, 30_000);
-
-  it('executes an emitted conformance suite against faithful and drifted child composers', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'slc-child-text-suite-'));
-    try {
-      await symlink(join(repoRoot, 'node_modules'), join(root, 'node_modules'));
-      await writeFile(join(root, 'package.json'), '{"type":"module"}');
-      await writeFile(join(root, 'case.gears.md'), gears);
-      await writeFile(join(root, 'case.fsm.ts'), sourceModule());
-      const suite = generateGearsFsmConformanceTest({
-        basename: 'case',
-        fsmModule: './case.fsm.js',
-        gearsFile: './case.gears.md',
-        verifyModule: join(repoRoot, 'src/verify.ts'),
-      });
-      await writeFile(join(root, 'case.gears-fsm.test.ts'), suite);
-      const config = join(root, 'vitest.config.mjs');
-      await writeFile(
-        config,
-        `export default ${JSON.stringify({ cacheDir: join(root, '.vite'), test: { cache: false, include: ['case.gears-fsm.test.ts'] } })};\n`,
-      );
-      const args = [
-        join(repoRoot, 'node_modules/vitest/vitest.mjs'),
-        'run',
-        '--root',
-        root,
-        '--config',
-        config,
-      ];
-      await execFileAsync(process.execPath, args, { cwd: root });
-      await writeFile(join(root, 'case.fsm.ts'), sourceModule('invent'));
-      await expect(
-        execFileAsync(process.execPath, args, { cwd: root }),
-      ).rejects.toMatchObject({ code: 1 });
-      expect(await readFile(join(root, 'case.gears-fsm.test.ts'), 'utf8')).toBe(
-        suite,
-      );
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  }, 30_000);
 });
 
 describe('literal prompt relays (verification-41, verification-42)', () => {

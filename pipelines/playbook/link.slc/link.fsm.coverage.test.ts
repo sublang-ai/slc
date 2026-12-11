@@ -21,7 +21,17 @@ describe('link: FSM coverage', () => {
         fileURLToPath(new URL('./link.fsm.ts', import.meta.url)),
         'utf8',
       );
-      expect(await checkFsmCoverage(fsm, { sourceText })).toEqual([]);
+      // The meta-pipeline starts this FSM with the selected linker definition.
+      const definition = readFileSync(
+        fileURLToPath(new URL('../link.md', import.meta.url)),
+        'utf8',
+      );
+      expect(
+        await checkFsmCoverage(fsm, {
+          sourceText,
+          machineInput: { definition },
+        }),
+      ).toEqual([]);
     },
     fsmCoverageTestTimeout(fsm),
   );

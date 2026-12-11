@@ -556,31 +556,25 @@ describe('finite coverage policy through public integration boundaries', () => {
     }
   }, 60000);
 
-  it('serializes policy for both emitted checkers and their timeout without ambient environment lookup', () => {
-    for (const text of [
-      generateFsmCoverageTest({
-        basename: 'long',
-        fsmModule: './long.fsm.js',
-        fsmSourceFile: './long.fsm.ts',
-        verifyModule: './verify.js',
-        coverage: large,
-      }),
-      generateGearsFsmConformanceTest({
-        basename: 'long',
-        fsmModule: './long.fsm.js',
-        gearsFile: './long.gears.md',
-        verifyModule: './verify.js',
-        coverage: large,
-      }),
-    ]) {
-      expect(text).toContain(
-        '"maxInvocations":12,"maxAttempts":1024,"maxDurationMs":900000',
-      );
-      expect(text).toContain(
-        'fsmCoverageTestTimeout(fsm, coverage, controllerCompletionContract)',
-      );
-      expect(text).not.toContain('process.env');
-    }
+  it('serializes transition-search settings only for the emitted coverage suite', () => {
+    const options = {
+      basename: 'long',
+      fsmModule: './long.fsm.js',
+      fsmSourceFile: './long.fsm.ts',
+      gearsFile: './long.gears.md',
+      verifyModule: './verify.js',
+    };
+    const coverage = generateFsmCoverageTest({ ...options, coverage: large });
+    expect(coverage).toContain(
+      '"maxInvocations":12,"maxAttempts":1024,"maxDurationMs":900000',
+    );
+    expect(coverage).toContain(
+      'fsmCoverageTestTimeout(fsm, coverage, controllerCompletionContract)',
+    );
+    expect(coverage).not.toContain('process.env');
+    expect(
+      generateGearsFsmConformanceTest({ ...options, coverage: large }),
+    ).toBe(generateGearsFsmConformanceTest(options));
     expect(resolveCoverageBudget()).toEqual({
       maxInvocations: 8,
       maxAttempts: 64,
