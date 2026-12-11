@@ -73,7 +73,7 @@ Where preflight permits safe writes to the artifact directory, when a managed co
 - original argv and effective non-secret configuration, compiler/target identities and resolved Agent SDK/native-runtime versions where exposed by Cligent, source and semantic-input snapshots or retained content-addressed copies;
 - ordered phase and check records with input/output paths and digests, executed commands or public API operation names and non-secret parameters, start/end timestamps, elapsed monotonic duration, exit status or structured outcome, and captured stdout/stderr;
 - separate reused, executed, repaired-internally, blocked, failed, and canceled outcomes, including each Coder correction and the findings that caused it;
-- recorded public-input witnesses, selected coverage budgets, checker version and outcome, and final manifest or failure diagnostics;
+- checker version and outcome, including any informational FSM coverage obligations [[verification-73](verification.md#verification-73)], and the final manifest or failure diagnostics;
 - redacted authentication data and no unrelated user-home or session contents.
 
 ## Verification
@@ -87,7 +87,8 @@ Where the packed candidate is installed alone in an isolated global prefix on a 
 | Empty output directory, also below an unrelated CommonJS ancestor and with spaces or Chinese characters | Automatic workflow-owned environment preparation [[standalone-compilation-1](#standalone-compilation-1)], only internal environment preparation [[standalone-compilation-2](#standalone-compilation-2)], target identity agreement [[standalone-compilation-3](#standalone-compilation-3)], importable true-JavaScript `.mjs` entry [[standalone-compilation-4](#standalone-compilation-4)], and accepted manifest [[standalone-compilation-5](#standalone-compilation-5)]. |
 | Surrounding project declares compatible, incompatible or missing Playbook/XState dependencies, or no runtime dependency; a separate fixture occupies an internal managed path | The same workflow-owned environment in every surrounding project, without using or changing its dependencies [[standalone-compilation-1](#standalone-compilation-1)], and an occupied-path refusal preserving user content [[standalone-compilation-7](#standalone-compilation-7)]. |
 | Repeated compile, changed package content/version/root, removed global target, or legacy record without environment identity | Correct unchanged reuse or revalidation/rebuild requirement with no false cache success [[standalone-compilation-6](#standalone-compilation-6)]. |
-| Failure and cancellation during generation or checking | Inspectable phase inputs, outputs, timing, commands, corrections, budget and final cause [[standalone-compilation-8](#standalone-compilation-8)], with no newly accepted manifest [[standalone-compilation-5](#standalone-compilation-5)]. |
+| Informational FSM coverage during an otherwise successful build | Record the informational obligations with the accepting checker outcome [[standalone-compilation-8](#standalone-compilation-8)] and publish the manifest after the required entry gate passes [[standalone-compilation-5](#standalone-compilation-5)]. |
+| Failure and cancellation during generation or checking | Inspectable phase inputs, outputs, timing, commands, corrections and final cause [[standalone-compilation-8](#standalone-compilation-8)], with no newly accepted manifest [[standalone-compilation-5](#standalone-compilation-5)]. |
 
 ### standalone-compilation-10
 
