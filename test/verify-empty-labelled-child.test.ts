@@ -182,7 +182,9 @@ describe('reached empty labelled child relays', () => {
       `${rendered.omit.direct}\n\n> IR number: `,
     );
     for (const findings of await gates(['direct'], machine))
-      expect(findings.join('\n')).toContain(unproved);
+      expect(findings.join('\n')).toContain(
+        'does not preserve the complete expanded GEARS child-input composition at reached entry',
+      );
   });
 
   it.each<[string, Style, Reached[], Reached]>([
@@ -249,7 +251,9 @@ describe('reached empty labelled child relays', () => {
     const machine = fixture('omit', ['direct'], 'leave-blank');
     expect(await produced(machine, 'direct')).toBe(`${rendered.omit.direct}\n`);
     for (const findings of await gates(['direct'], machine))
-      expect(findings.join('\n')).toContain(unproved);
+      expect(findings.join('\n')).toContain(
+        'does not preserve the complete expanded GEARS child-input composition at reached entry',
+      );
   });
 
   it('rejects another blank line removed with an omitted line', async () => {
@@ -258,7 +262,9 @@ describe('reached empty labelled child relays', () => {
       rendered.omit.direct.replace('\n\n\n', '\n\n'),
     );
     for (const findings of await gates(['direct'], machine))
-      expect(findings.join('\n')).toContain(unproved);
+      expect(findings.join('\n')).toContain(
+        'does not preserve the complete expanded GEARS child-input composition at reached entry',
+      );
   });
 
   it.each<[Style, string, boolean, Reached[]]>([
@@ -347,7 +353,7 @@ describe('reached empty labelled child relays', () => {
         expect(result.ok, result.output).toBe(fault === '');
         if (name === 'mix-lines' || name === 'leave-blank')
           expect(result.output).toContain(
-            'could not prove the complete expanded GEARS child-input composition',
+            'does not preserve the complete expanded GEARS child-input composition at reached entry',
           );
         if (name === 'mix-probes')
           expect(result.output).toContain(
