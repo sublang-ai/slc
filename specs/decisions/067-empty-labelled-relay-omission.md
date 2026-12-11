@@ -7,31 +7,27 @@
 
 Accepted.
 Amends [DR-041](041-composed-child-input-fidelity.md), [DR-050](050-required-child-relay-substitution.md).
+Amended by [DR-071](071-fsm-coverage-scope.md).
 
 ## Context
 
 A child-input template can carry a relay its Source supplies only in some runs: Playbook's `code` Source inputs `> IR number: <ir-number>` "for an IR" and nothing for a direct intent.
 Playbook's gears2fsm definition tells a composer that a relayed value that is empty contributes no line, and the maintained `code` machine composes that way, dropping the labelled line and the blank line before it.
-The reached-case proof omits only a complete standalone `> <token>` line; it expects a labelled line to stay with its label and an empty value, so that machine is reported although it renders what its Source asks.
 A label with nothing after it tells the child nothing, and a reader takes it for a missing value.
 
 Considered and declined:
 
-- requiring the omission: machines that keep the label, which the proof accepts today, would be reported;
+- requiring the omission: machines that keep the label would be reported;
 - a choice per token: one composer treats its lines alike, and a per-token choice multiplies the renderings the proof must try;
 - omitting any quoted line that holds an empty inline token: a sentence with a hole is not a relay, and the template gives no rule for it.
 
 ## Decision
 
-- In reached-case proof, an invocation renders every complete labelled relay line, `> Label: <token>`, whose mapped value is empty or absent in one of two ways: the label kept with an empty value, or the line omitted with its separator, as a standalone relay is.
-- One invocation uses one of the two for every such line, in every reached case the proof observes and under every probe; a mixture is a finding.
-- Where an omitted line follows the last line with content, the composed text ends at that line's content, without the blank lines and separators after it; no other line changes.
-- A labelled line whose mapped value is not empty is never omitted, an omitted line is no mapping evidence, and a relay that no reached case and no probe of an observed read shows stays unproved.
-- The static proof and the synchronous conformance API are unchanged.
+- An invocation renders every complete labelled relay line, `> Label: <token>`, whose mapped value is empty or absent with either its label and an empty value or with the line and its separator omitted.
+- One invocation uses the same rendering for every such line in all cases. Where an omitted line follows the last line with content, the composed text ends at that content. Preserve all other text and its separators.
+- A labelled line whose mapped value is nonempty must remain. An omitted line supplies no evidence of mapping.
+- A closed interpolation of the same token elsewhere in the template can establish the value of an omitted line under [DR-041](041-composed-child-input-fidelity.md). A mixture of renderings for known empty values or omission of a known nonempty value is a finding. Unresolved mapping remains informational under [DR-071](071-fsm-coverage-scope.md).
 
 ## Consequences
 
-The gate accepts two renderings of an empty labelled relay and says which one a machine uses only by holding it to that one.
-Playbook's `code` reference, with [DR-066](066-string-list-child-input-relay.md), passes the artifact gate unchanged.
-A composer that drops a labelled line whose value is present is still reported.
-As for every reached-case rule, a case reached after the proof completes is not examined, so a rendering that changes only there goes unseen.
+The maintained `code` renderer may omit `IR number` for direct intents. Independent acceptance can verify its rendering for both direct and IR-based requests.
