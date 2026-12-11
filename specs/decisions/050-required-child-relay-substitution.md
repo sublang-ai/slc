@@ -7,7 +7,7 @@
 
 Accepted.
 Amends [DR-041](041-composed-child-input-fidelity.md).
-Amended by [DR-067](067-empty-labelled-relay-omission.md).
+Amended by [DR-067](067-empty-labelled-relay-omission.md), [DR-071](071-fsm-coverage-scope.md).
 
 ## Context
 
@@ -19,11 +19,11 @@ Angle-bracket syntax alone also occurs in ordinary domain instructions and canno
 ## Decision
 
 Amend [DR-041](041-composed-child-input-fidelity.md) at explicit child-template relay positions only.
-A complete unescaped standalone `> <token>` or labelled `> Label: <token>` line requires observable runtime substitution, with the same correspondence for repeated occurrences, unless a labelled line whose value is empty or absent is omitted ([DR-067](067-empty-labelled-relay-omission.md)).
-Static object-valued inputs, constant functions, and partial composers cannot leave a required relay unresolved.
+A complete unescaped standalone `> <token>` or labelled `> Label: <token>` line requires runtime substitution, with the same correspondence for repeated occurrences and the empty-value omission rules of [DR-041](041-composed-child-input-fidelity.md) and [DR-067](067-empty-labelled-relay-omission.md).
+Raw relay tokens left in a static object-valued input or by a demonstrably constant composer establish a defect.
 Ordinary literal text, inline-code or escaped tokens, and other domain metavariables retain their existing treatment.
 Keep context-field names unconstrained and preserve literal placeholder-looking text inside inserted runtime values through the existing single-pass probes.
-Report missing composition as a generated-artifact conformance finding through existing repair and consumer-preflight paths, without asking the source author to clarify sufficient behavior.
+Report only independently established substitution defects for repair or protected-input refusal. Report uncertain mapping as an informational gap ([DR-071](071-fsm-coverage-scope.md)).
 The behavior is specified in [[verification-39](../packages/verification.md#verification-39)].
 
 ## Consequences

@@ -18,7 +18,7 @@ The producer definition incorrectly applied its busy requirement to every actor 
 - A nested-playbook invocation shall not carry or inherit `playbook.busy`, including from the machine root; a busy sibling remains valid while it performs independent work.
 - Check this structural constraint at GEARS-to-FSM conformance and before consuming a supplied FSM, without inferring guards, result meanings or state-name conventions.
 - Use existing bounded producer repair and protected consumer preflight; generated tag defects are compiler findings, not requests for a source author's decision.
-- Preserve transition-coverage findings independently; correcting quiescence does not excuse unreachable branches or establish complete workflow acceptance.
+- Check quiescence independently of local transition verification ([DR-071](071-fsm-coverage-scope.md)) and workflow acceptance.
 
 ## Consequences
 
