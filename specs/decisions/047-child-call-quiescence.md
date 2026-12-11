@@ -6,6 +6,7 @@
 ## Status
 
 Accepted.
+Amended by [DR-071](071-fsm-coverage-scope.md).
 
 ## Context
 

@@ -16,25 +16,21 @@ A real CODE compilation reached this conflict after completing its FSM work.
 
 ## Decision
 
-Require exact whole-template matching for static child inputs and for any composition established locally, retaining literal target and one-to-one item binding.
-Infer placeholder correspondence from observed substitution in the complete template; field names supply no evidence.
-For locally established mappings, preserve known context shapes, use distinct literal values to verify stable single-pass substitution, and check that strings are inserted without JSON encoding.
-Probe complete quoted relay slots with multiline prose and inline slots with distinct nonempty single-line values.
-When an inline slot has an established empty value, require the surrounding authored text.
-Preserve each supplied LF or CRLF in quoted relays; prefix continuations with `> `, allowing bare `>` on a content-empty line.
-An explicit quoted relay requires runtime substitution ([DR-050](050-required-child-relay-substitution.md)).
-A complete empty standalone relay may be omitted, and an invocation may omit empty labelled relays under [DR-067](067-empty-labelled-relay-omission.md).
-An omitted line and a control-only read supply no evidence of substitution.
-Canonical compact JSON remains valid on an explicit quoted relay for a dense array or plain record.
-Inspect only data descriptors, preserve container types and use distinct type-preserving evidence for each existing string leaf when checking an established mapping.
-A list of strings may also fill a slot in element order joined by `, ` ([DR-066](066-string-list-child-input-relay.md)).
-Report a static contradiction or a function-valued mismatch established independently of unknown context values, types or control paths as a finding.
-Report unresolved composition, including a mismatch dependent on an assumed control path or value type, as an informational gap ([DR-071](071-fsm-coverage-scope.md)).
+Compare the GEARS template to the literal child binding under [[verification-39](../packages/verification.md#verification-39)].
+An object's own text data supplies the final bytes.
+A closed literal expression at the binding can also supply the operand interpolated at an unambiguous position in the template.
+Use the same rule for an inline function directly returning a closed literal expression.
+Do not call a composer on initial, caller-supplied or perturbed context to infer the invocation's control path, slot value or type.
+A function that depends on an argument, closure or helper leaves its text unproved.
+A raw required token copied as a literal establishes a substitution defect under [DR-050](050-required-child-relay-substitution.md).
+Where a value is bound at a slot, preserve single-pass raw text, original line endings and quoted continuations, including the permitted empty continuation.
+Accept canonical compact JSON in complete quoted slots, comma-space string lists under [DR-066](066-string-list-child-input-relay.md), and consistent empty-labelled-line handling under [DR-067](067-empty-labelled-relay-omission.md).
+An omitted line or a sample of final bytes alone supplies no mapping.
+Report unresolved evidence as information under [DR-071](071-fsm-coverage-scope.md).
 Dynamic child target/text metadata and player/Captain prompt contracts remain separate existing requirements.
-The behavior is specified in [[verification-39](../packages/verification.md#verification-39)].
 
 ## Consequences
 
 The compiler can establish local rendering defects before linking.
 Context-dependent dataflow, the domain meaning of a field, and the child's public result behavior remain matters for source-aware review and independent acceptance.
-The structured inspector and encoder use data descriptors and ordinary JSON encoding of a detached copy, with no input getter or custom hook evaluation.
+Inspection of artifact data must not invoke getters or user-defined conversion hooks.

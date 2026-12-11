@@ -57,7 +57,6 @@ Verification shall compare those names with the GEARS target-field name and sole
 It shall not inspect function source or mistake a metadata field name for a runtime target or input.
 
 Local verification shall apply the distinct Captain, player, and playbook contracts under [DR-071](071-fsm-coverage-scope.md).
-Independent runtime acceptance may drive selected child completions and rejections with distinct scripted actors and assert their expected outcomes.
 
 Generated verification shall not make Playbook depend on SLC.
 SLC shall emit its compiled checker closure under each new artifact directory and generate relative imports to that support, preserving the destination's own `xstate` resolution and Node floor.
