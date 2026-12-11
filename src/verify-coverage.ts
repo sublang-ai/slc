@@ -431,7 +431,6 @@ const SETTLE_MS = 1_000;
 /** Bounded structured-machine probes use these shorter settle windows. */
 const PARALLEL_SETTLE_MS = 250;
 const PARALLEL_QUESTION_SETTLE_MS = 500;
-const MAX_PARALLEL_COMBINATIONS = 64;
 
 /** Stable values shared by machine input, result output, and guard probing. */
 const COVERAGE_PLAYBOOK_ID = 'coverage-child-playbook';
@@ -4083,6 +4082,16 @@ async function searchCoverageEntry(
   const reachable = canInterrupt
     ? new Set(nodes.map(coverageNodeKey))
     : distance;
+  const terminalJoinPath =
+    parallelJoin !== undefined &&
+    rootInterruptArms.length === 0 &&
+    !(
+      target.kind === 'acting' &&
+      Object.hasOwn(target.value.binding.result, NEEDS_BOSS_REPLY)
+    ) &&
+    ![...incoming].some(
+      ([next, sources]) => reachable.has(next) && sources.has(targetKey),
+    );
   const roots: CoveragePath[] = [];
   for (const node of [
     target,
@@ -4200,6 +4209,10 @@ async function searchCoverageEntry(
             }
           }
         }
+        // No re-entry is needed if the last branch has no way back to
+        // this join and no other pending invocation can change its context.
+        if (terminalJoinPath && replay.siblingInvocations.length === 0)
+          continue;
         // A target check may have completed its actor. Re-enter the same
         // authored prefix before considering successors, charging that replay
         // against the same attempt limit.
@@ -6430,26 +6443,25 @@ async function probeParallelJoins(
         ? 'one Captain leaf per branch'
         : 'a final-reaching branch result';
     return [
-      `parallel state ${parallel.stableId}: onDone join coverage is unsupported without ${reason}`,
+      `parallel state ${parallel.stableId}: onDone join remains unproved: coverage is unsupported without ${reason}`,
     ];
   }
 
-  const budget = coverageRuns.getStore()!.coverage;
-  const attemptLimit = Math.min(budget.maxAttempts, MAX_PARALLEL_COMBINATIONS);
+  const { maxAttempts: attemptLimit } = coverageRuns.getStore()!.coverage;
   const findings: string[] = [];
   for (const [armIndex, arm] of arms.entries()) {
     await coverageYield();
     const rawTarget = rawArmTarget(arm);
     if (rawTarget === undefined) {
       findings.push(
-        `parallel state ${parallel.stableId}: onDone join arm ${armIndex} coverage is unsupported for a target-less arm`,
+        `parallel state ${parallel.stableId}: onDone join arm ${armIndex} remains unproved: target-less arm is unsupported`,
       );
       continue;
     }
     const target = stateRefForTarget(refs, rawTarget, parallel);
     if (target === undefined) {
       findings.push(
-        `parallel state ${parallel.stableId}: onDone join arm ${armIndex} coverage is unsupported because its target is not uniquely observable`,
+        `parallel state ${parallel.stableId}: onDone join arm ${armIndex} remains unproved: target is not uniquely observable`,
       );
       continue;
     }
@@ -6550,7 +6562,7 @@ async function probeParallelJoins(
       const detail =
         limitations.size === 0 ? '' : `: ${[...limitations].join('; ')}`;
       findings.push(
-        `parallel state ${parallel.stableId}: onDone join arm ${armIndex} could not be exercised under bounded branch-result probing${detail}`,
+        `parallel state ${parallel.stableId}: onDone join arm ${armIndex} remains unproved under bounded branch-result probing${detail}`,
       );
     }
   }
@@ -6808,7 +6820,6 @@ export function fsmCoverageTestTimeout(
   // Account for the question helper's entry drive and each join's public
   // entries and ordered branch-candidate searches under the same limits.
   guardProbeCalls += parallels.length;
-  const joinAttempts = Math.min(budget.maxAttempts, MAX_PARALLEL_COMBINATIONS);
   let parallelSettles = 2 * PARALLEL_QUESTION_SETTLE_MS * parallels.length;
   for (const parallel of parallels) {
     const joins = transitionArms(parallel.state.onDone).length;
@@ -6819,9 +6830,15 @@ export function fsmCoverageTestTimeout(
     guardProbeCalls +=
       joins *
       (branches * nodes.length * (1 + entryArmCount) +
-        joinAttempts * (2 + maxConcurrentInvocations) * maxNodeCandidates);
+        budget.maxAttempts *
+          (2 + maxConcurrentInvocations) *
+          maxNodeCandidates);
     parallelSettles +=
-      joins * joinAttempts * 2 * budget.maxInvocations * PARALLEL_SETTLE_MS;
+      joins *
+      budget.maxAttempts *
+      2 *
+      budget.maxInvocations *
+      PARALLEL_SETTLE_MS;
   }
   // Each charged replay contains at most the selected invocation count and
   // one fewer parked question waits, plus two target/reply settles and
