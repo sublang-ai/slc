@@ -14,6 +14,7 @@ export async function isolatedCheck(
   args: unknown[],
   signal?: AbortSignal,
   recordControllerEvidence?: (evidence: string) => void,
+  onAdvisory?: (finding: string) => void,
 ): Promise<string[]> {
   signal?.throwIfAborted();
   if (!process.allowedNodeEnvironmentFlags.has('--allow-net'))
@@ -139,6 +140,8 @@ export async function isolatedCheck(
           value.status !== 'completed' ||
           !Array.isArray(value.findings) ||
           !value.findings.every((finding) => typeof finding === 'string') ||
+          !Array.isArray(value.information) ||
+          !value.information.every((finding) => typeof finding === 'string') ||
           !Array.isArray(value.observations)
         ) {
           if (++foreignMessages > 64)
@@ -150,6 +153,7 @@ export async function isolatedCheck(
           return;
         }
         const findings = value.findings as string[];
+        const information = value.information as string[];
         if (
           lifecycle &&
           !findings.length &&
@@ -170,10 +174,12 @@ export async function isolatedCheck(
         signal?.removeEventListener('abort', abort);
         void auditEvent('checker-report', {
           job,
+          information,
           observations: value.observations,
         })
           .then(() => {
             settled = false;
+            for (const finding of information) onAdvisory?.(finding);
             if (
               !findings.length &&
               typeof value.controllerEvidence === 'string'

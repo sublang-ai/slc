@@ -23,6 +23,8 @@ export async function auditPhaseCheck(
   try {
     const changes = await unchanged?.();
     if (changes?.length) return { reasons: changes, category: 'artifact' };
+    if (refusal === undefined && signal?.aborted)
+      return { reasons: [messageOf(signal.reason)], category: 'canceled' };
     return refusal;
   } catch (error) {
     // This error came from host filesystem observation.

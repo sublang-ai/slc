@@ -915,6 +915,8 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
       'verify.d.ts',
       'verify-coverage.js',
       'verify-coverage.d.ts',
+      'verify-literal-child.js',
+      'verify-literal-child.d.ts',
     ]) {
       const path = join(artDir, '.slc-verify', support);
       expect(await exists(path)).toBe(true);
@@ -1410,15 +1412,22 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
 
     expect(repeated).toMatchObject({ ok: true, outcome: 'up-to-date' });
     expect(prompts).toEqual([]);
-    for (const suffix of ['gears-fsm.test.ts', 'fsm.coverage.test.ts']) {
-      const test = await readFile(join(artDir, `code.${suffix}`), 'utf8');
-      expect(test).toContain(
-        '"maxInvocations":8,"maxAttempts":64,"maxDurationMs":900000',
-      );
-      expect(test).toContain(
-        'fsmCoverageTestTimeout(fsm, coverage, controllerCompletionContract)',
-      );
-    }
+    const conformance = await readFile(
+      join(artDir, 'code.gears-fsm.test.ts'),
+      'utf8',
+    );
+    expect(conformance).toContain('information: [finding]');
+    expect(conformance).not.toContain('fsmCoverageTestTimeout');
+    const coverage = await readFile(
+      join(artDir, 'code.fsm.coverage.test.ts'),
+      'utf8',
+    );
+    expect(coverage).toContain(
+      '"maxInvocations":8,"maxAttempts":64,"maxDurationMs":900000',
+    );
+    expect(coverage).toContain(
+      'fsmCoverageTestTimeout(fsm, coverage, controllerCompletionContract)',
+    );
     expect(await readFile(latest, 'utf8')).toBe(historyBefore);
     expect(
       (

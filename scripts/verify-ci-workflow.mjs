@@ -283,6 +283,7 @@ try {
     conformance: [],
     composition: [],
     coverage: [],
+    information: ['synthetic unproved child relay'],
     fidelity: [],
   };
   let fidelityVerdict = () => ({
@@ -329,7 +330,9 @@ try {
     enumerateCaptainStates: () => actorKinds.map((actor) => ({ actor })),
     checkGearsFsmArtifact: async (gears, value, options) => {
       observed.artifactCalls++;
-      observed.artifact = { gears, fsm: value, options };
+      const { onAdvisory, ...checkerOptions } = options;
+      observed.artifact = { gears, fsm: value, options: checkerOptions };
+      for (const finding of injectedFindings.information) onAdvisory(finding);
       return [...injectedFindings.conformance, ...injectedFindings.coverage];
     },
     pinIntrospection: () => ({
@@ -434,8 +437,15 @@ try {
     passed: false,
   });
   assert.equal(logs.at(-1), 'FAIL: 1 finding(s)');
+  const expectedInformation = JSON.stringify({
+    information: injectedFindings.information,
+  });
+  assert.ok(logs.includes(expectedInformation));
 
   injectedFindings.schema = [];
+  logs.length = 0;
+  assert.deepEqual(await review(), { findings: [], passed: true });
+  assert.ok(logs.includes(expectedInformation));
   for (const [kind, message, expected] of [
     ['conformance', 'synthetic conformance drift', 'conformance'],
     ['fidelity', 'synthetic compiled-execution drift', 'fidelity'],

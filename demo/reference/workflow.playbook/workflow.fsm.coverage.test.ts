@@ -13,6 +13,13 @@ import {
 } from './.slc-verify/verify.js';
 import * as fsm from './workflow.fsm.js';
 
+// Use the maintained review-loop budget in ../check.mjs.
+const coverage = {
+  maxInvocations: 64,
+  maxAttempts: 1024,
+  maxDurationMs: 900_000,
+};
+
 describe('workflow: FSM coverage', () => {
   it(
     'reaches every declared transition',
@@ -21,8 +28,8 @@ describe('workflow: FSM coverage', () => {
         fileURLToPath(new URL('./workflow.fsm.ts', import.meta.url)),
         'utf8',
       );
-      expect(await checkFsmCoverage(fsm, { sourceText })).toEqual([]);
+      expect(await checkFsmCoverage(fsm, { sourceText, coverage })).toEqual([]);
     },
-    fsmCoverageTestTimeout(fsm),
+    fsmCoverageTestTimeout(fsm, coverage),
   );
 });

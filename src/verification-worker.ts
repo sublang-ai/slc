@@ -11,6 +11,8 @@ import { messageOf } from './errors.js';
 import type { CoverageBudget } from './verify-coverage.js';
 
 let controllerEvidence: string | undefined;
+const information: string[] = [];
+const onAdvisory = (finding: string) => information.push(finding);
 const observations: Record<string, unknown>[] = [];
 const observe = (operation: string, status: string, detail?: unknown) =>
   observations.push({
@@ -71,6 +73,7 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
           {
             definitionsDir,
             fresh,
+            onAdvisory,
             record(evidence) {
               controllerEvidence = evidence;
             },
@@ -78,10 +81,11 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
         );
   }
   if (job === 'continuation') {
-    const [source, target, coverage, definitionsDir] = args as [
+    const [source, target, coverage, definitionsDir, gears] = args as [
       string,
       string | undefined,
       CoverageBudget,
+      string | undefined,
       string | undefined,
     ];
     return fsmContinuationFindings(
@@ -90,6 +94,8 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
       undefined,
       coverage,
       definitionsDir,
+      gears,
+      onAdvisory,
     );
   }
   if (job === 'linked') {
@@ -264,6 +270,7 @@ if (sendReport) {
           token,
           status: 'completed',
           findings,
+          information,
           observations,
           controllerEvidence,
         });
