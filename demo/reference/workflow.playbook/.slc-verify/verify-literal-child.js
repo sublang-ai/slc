@@ -1301,8 +1301,8 @@ function permissibleText(value) {
   if (value === null || typeof value !== 'object')
     return [{ text: String(value), quotedOnly: false }];
   const encoded = encodeJson(value, true);
-  const forms =
-    encoded === undefined ? [] : [{ text: encoded, quotedOnly: true }];
+  if (encoded === undefined) return [];
+  const forms = [{ text: encoded, quotedOnly: true }];
   if (isStringList(value))
     forms.push({ text: listText(value, ', '), quotedOnly: false });
   return forms;
@@ -1416,20 +1416,19 @@ export function checkLiteralChildText(prompt, actual) {
     if (ambiguous.has(token)) continue;
     const observations = occurrences.map((slot) => {
       const location = first[slot.index];
+      const value = operandAt(location);
       return {
         slot,
-        location,
         text:
           location === 'omitted'
             ? undefined
             : actual.bytes.slice(location.start, location.end),
-        value: operandAt(location),
+        forms: value === undefined ? undefined : permissibleText(value),
       };
     });
-    const known = observations.flatMap(({ value }) =>
-      value === undefined ? [] : [value],
+    const known = observations.flatMap(({ forms }) =>
+      forms === undefined ? [] : [forms],
     );
-    const value = known[0];
     const copies =
       rawCopies.has(token) ||
       (closed &&
@@ -1438,7 +1437,7 @@ export function checkLiteralChildText(prompt, actual) {
         ));
     if (copies && !rawCopies.has(token))
       findings.push(`leaves quoted child-input relay ${token} unresolved`);
-    if (value === undefined) {
+    if (known.length === 0) {
       if (
         !copies &&
         observations.some(
@@ -1448,30 +1447,29 @@ export function checkLiteralChildText(prompt, actual) {
         unknown.add(token);
       continue;
     }
-    const canonical = encodeJson(value, true);
-    const keys = known.map((other) => encodeJson(other, true));
-    if (canonical === undefined || keys.includes(undefined)) {
+    if (known.some((forms) => forms.length === 0)) {
       unknown.add(token);
       continue;
     }
-    if (keys.some((key) => key !== canonical)) {
-      findings.push(`uses inconsistent substitutions for ${token}`);
+    const matches = ({ slot, text: actual }, forms) =>
+      forms.some(({ text, quotedOnly }) => {
+        if (actual === undefined) return text === '';
+        if (slot.kind === 'inline') return !quotedOnly && actual === text;
+        return quotedTextMatches(text, actual);
+      });
+    // One value must explain the whole token, even when different operand
+    // types render alike. It cannot excuse another operand's bad rendering.
+    const common = known.find((forms) =>
+      observations.every((observation) => matches(observation, forms)),
+    );
+    if (!common || observations.some((o) => o.forms && !matches(o, o.forms))) {
+      if (!copies) findings.push(`${drift} at relay ${token}`);
       continue;
     }
-    const forms = permissibleText(value);
-    const exact = observations.every((observation) =>
-      forms.some(({ text, quotedOnly }) => {
-        if (observation.location === 'omitted') return text === '';
-        if (observation.slot.kind === 'inline')
-          return !quotedOnly && observation.text === text;
-        return quotedTextMatches(text, observation.text);
-      }),
-    );
-    if (!exact && !copies) findings.push(`${drift} at relay ${token}`);
-    if (exact && forms.some(({ text }) => text === '')) {
+    if (common.some(({ text }) => text === '')) {
       for (const observation of observations) {
         if (observation.slot.kind !== 'labelled') continue;
-        if (observation.location === 'omitted') omittedEmptyLabel = true;
+        if (observation.text === undefined) omittedEmptyLabel = true;
         else if (observation.text === '') keptEmptyLabel = true;
       }
     }

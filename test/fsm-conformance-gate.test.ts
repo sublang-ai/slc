@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
 
+import type { ChildProcess } from 'node:child_process';
+import { channel } from 'node:diagnostics_channel';
+import { appendFileSync } from 'node:fs';
 import {
   mkdir,
   mkdtemp,
@@ -580,7 +583,6 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
 
   it.each([
     ['source', 'clean'],
-    ['source', 'information'],
     ['source', 'finding'],
     ['source', 'throw'],
     ['definition', 'clean'],
@@ -618,21 +620,7 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
             : protectedKind === 'link target'
               ? runtime
               : input;
-      if (outcome === 'information') {
-        await writeFile(source, relayGears('information'));
-        await writeFile(input, relayFsm('information'));
-        const control = await runSlc(
-          ['flow.fsm2output', input],
-          deps(writing('export const output = true;')),
-        );
-        expect(control.ok, control.diagnostics.join('\n')).toBe(true);
-        expect(control.coverageInformation).toEqual([
-          { fsm: input, finding: expect.stringContaining('RELAY-1:') },
-        ]);
-        expect(calls).toHaveLength(1);
-        calls.length = 0;
-      }
-      const content = `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(changed)}, '\\n// changed during preflight import\\n');\n${outcome === 'throw' ? "throw new Error('import failed after mutation');\n" : ''}${outcome === 'information' ? relayFsm('information') : outcome === 'finding' ? fsm(false, true) : 'export const machine = {config:{states:{}}};\n'}`;
+      const content = `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(changed)}, '\\n// changed during preflight import\\n');\n${outcome === 'throw' ? "throw new Error('import failed after mutation');\n" : ''}${outcome === 'finding' ? fsm(false, true) : 'export const machine = {config:{states:{}}};\n'}`;
       await writeFile(input, content);
       const original = await readFile(changed, 'utf8');
       let selections = 0;
@@ -655,6 +643,73 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
       expect(await readFile(changed, 'utf8')).toBe(original);
     },
   );
+
+  it('prioritizes an external definition mutation during informational supplied-FSM preflight', async () => {
+    const input = join(root, 'task.fsm.ts');
+    const consumerDefinition = join(pipeline, 'fsm2output.md');
+    const originalDefinition = await readFile(consumerDefinition, 'utf8');
+    await writeFile(source, relayGears('information'));
+    const content = relayFsm('information');
+    await writeFile(input, content);
+    const mutation = '\n// changed externally during preflight\n';
+    let informationalReports = 0;
+    const listeners = new Map<ChildProcess, (report: unknown) => void>();
+    const onChild = (message: unknown) => {
+      const child = (message as { process: ChildProcess }).process;
+      const onReport = (report: unknown) => {
+        const value = report as {
+          job?: string;
+          findings?: unknown[];
+          information?: string[];
+        };
+        if (
+          value.job !== 'continuation' ||
+          value.findings?.length !== 0 ||
+          !value.information?.some((finding) => finding.includes('RELAY-1:'))
+        )
+          return;
+        informationalReports++;
+        // The diagnostic subscriber runs before the runner registers its IPC
+        // listener. Mutate in this process after the real information-only
+        // report arrives, before the runner can audit its protected inputs.
+        appendFileSync(consumerDefinition, mutation);
+      };
+      listeners.set(child, onReport);
+      child.on('message', onReport);
+    };
+    const children = channel('child_process');
+    children.subscribe(onChild);
+    let selections = 0;
+    try {
+      const result = await runSlc(['flow.fsm2output', input], {
+        cwd: root,
+        resolver: () => [pipeline],
+        get executor() {
+          selections++;
+          throw new Error('must not select consumer after preflight mutation');
+        },
+      });
+      expect(informationalReports).toBe(1);
+      expect(result.coverageInformation).toEqual([
+        { fsm: input, finding: expect.stringContaining('RELAY-1:') },
+      ]);
+      expect(result.ok).toBe(false);
+      expect(selections).toBe(0);
+      expect(result.diagnostics[0]).toContain(
+        `protected path "${consumerDefinition}" changed during the run`,
+      );
+      expect(result.diagnostics.join('\n')).not.toContain(
+        'forbidden verification side effect',
+      );
+      expect(await readFile(consumerDefinition, 'utf8')).toBe(
+        originalDefinition + mutation,
+      );
+      expect(await readFile(input, 'utf8')).toBe(content);
+    } finally {
+      children.unsubscribe(onChild);
+      for (const [child, listener] of listeners) child.off('message', listener);
+    }
+  });
 
   it.each(['source', 'definition'])(
     'fails generic protection after a correction mutates the %s',
