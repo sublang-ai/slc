@@ -86,9 +86,11 @@ When a prepared commit is audited, the audit shall assert the commit follows thi
 When the integration suite runs the commit-message check against a temporary Git repository, it shall assert these outcomes:
 
 - Messages with no credits pass [[git-9](#git-9)], as do multiple exact credits with versioned names such as `gpt-6.3-astra`, `Claude Fable 5.2` and `Claude-Opus-4.8[1m]` or a role alone [[git-4](#git-4)].
-- The listed aliases and placeholders, `opus[1m]`, invalid roles or addresses [[git-4](#git-4)], human co-author credits and malformed credit lines even outside the trailer block fail [[git-7](#git-7)].
-- Prose such as `This is prose: it explains why.` passes, while a final `Note: text` paragraph, `Signed-off-by`, `Claude-Session` and continued credits fail even with a different configured trailer separator [[git-7](#git-7)].
+- The listed aliases and placeholders, `opus[1m]`, invalid roles and wrong addresses fail [[git-4](#git-4)].
+- Human co-author credits and malformed credits fail even outside the trailer block, including otherwise valid credits with `Co-Authored-By:` or leading whitespace [[git-7](#git-7)].
+- Prose such as `This is prose: it explains why.` passes, while a final `Note: text` paragraph, `Signed-off-by`, `Claude-Session`, `(cherry picked from commit …)` and continued credits fail even with a different configured trailer separator [[git-7](#git-7)].
 - A lone `feat:` title on a two-parent GitHub pull-request merge passes, while the same message on a single-parent commit or a merge with an added `Signed-off-by` trailer fails [[git-7](#git-7)].
-- Every recognized session route fails, covering subjects, prose, trailers and merge titles, while bare prefixes, repository paths containing `/session/` or `/sessions/` and documentation links with session query parameters pass [[git-8](#git-8)].
+- Every recognized session route fails, covering subjects, prose, trailers and merge titles, including mixed-case links, subdomains and URLs with user information and a numeric port [[git-8](#git-8)].
+- Route prefixes at the end of a line or immediately followed by an excluded character such as `)` pass, as do repository paths containing `/session/` or `/sessions/` and documentation links with session query parameters [[git-8](#git-8)].
 - Two bad commits, one reachable only through a second parent, produce every offending hash and line on standard error and exit 1 [[git-9](#git-9)].
 - Clean and empty ranges exit 0 despite violations in the base history, while invalid arguments, missing revisions, shallow history and Git failures produce diagnostics and exit 2 [[git-9](#git-9)].

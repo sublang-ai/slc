@@ -47,7 +47,9 @@ Commits made on GitHub bypass the local pre-push check.
   The job needs full history to distinguish the commits a pull request adds from those already in its base.
   Contributors must correct offending commits on their branch, including any with human co-author trailers or sign-offs.
   Earlier violations in the base history stay outside the check.
-- `continuous-integration` states the merge rule, the run per head, the pre-push check and the suites' determinism.
+- `git` defines the credit, trailer and session-link rules and the shared check over a commit range.
+- `continuous-integration` scopes CI to pushes to `main` and pull requests, with one run per pull-request head.
+  It defines the merge rule, the pre-push check, the pull-request commit-message gate and the suites' determinism.
   Its merge-gate audit covers the triggers, cancellation, the one required job, conflict markers and both paths through the commit-message check.
 - A branch pushed without a pull request, and a tag, no longer run CI; the release workflow still finds the run of the push to `main` that carried the tagged commit.
 - The repository's branch protection — the up-to-date requirement turned off — and its auto-merge setting are the operator's to set; the record names them so a person can check them against the specs.
