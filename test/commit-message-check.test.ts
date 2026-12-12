@@ -243,6 +243,7 @@ describe('commit message check (git-10)', () => {
       'HTTPS://APP.CLAUDE.AI/CHAT/abc',
       'https://user@claude.ai:443/code/abc',
       'http://chatgpt.com/c/abc',
+      'https://user@chatgpt.com:8443/c/abc',
       'https://app.chatgpt.com/codex/abc',
       'HTTP://APP.CHAT.OPENAI.COM/SHARE/abc',
       'CODEX://THREADS/abc',
@@ -366,5 +367,18 @@ describe('commit message check (git-10)', () => {
 
   it('reports a Git failure outside a repository', () => {
     expectError(check(directory(), 'HEAD', 'HEAD'));
+  });
+
+  it('reports a failed history walk even when both endpoints resolve', () => {
+    const repo = repository();
+    const middle = repo.commit('chore: Middle', [repo.base]);
+    const head = repo.commit('chore: Head', [middle]);
+    expect(repo.check(head).status).toBe(0);
+
+    // Remove only the parent that Git needs to traverse the range.
+    rmSync(
+      join(repo.dir, '.git', 'objects', middle.slice(0, 2), middle.slice(2)),
+    );
+    expectError(repo.check(head));
   });
 });
