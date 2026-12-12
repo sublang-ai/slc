@@ -1,3 +1,10 @@
+import type { Node } from '@babel/types';
+type ChildFunction = Extract<
+  Node,
+  {
+    type: 'ArrowFunctionExpression' | 'FunctionExpression' | 'ObjectMethod';
+  }
+>;
 type Json =
   | null
   | boolean
@@ -16,6 +23,10 @@ type ClosedText = {
   pieces?: readonly Piece[];
 };
 export declare function ownChildData(value: unknown, key: string): unknown;
+export declare function unwrapLiteralExpression(node: Node): Node;
+export declare function inspectLoadedFunction(
+  input: unknown,
+): ChildFunction | undefined;
 export declare function createChildInputInspector(
   sourceText: string | undefined,
 ): (
@@ -23,6 +34,22 @@ export declare function createChildInputInspector(
   path: readonly string[],
   index: number,
 ) => InspectedChildInput;
+interface CoverageInput {
+  result?: Record<string, string>;
+  role?: string;
+  player?: string;
+  delegated?: boolean;
+}
+/** Recover only fields fixed at the exact loaded invocation binding. */
+export declare function createCoverageInputInspector(sourceText?: string): {
+  (
+    input: unknown,
+    actor: 'captain' | 'player' | 'script',
+    path: readonly string[],
+    index: number,
+  ): CoverageInput;
+  allowsUndefined: (fn: ChildFunction) => boolean;
+};
 export interface InspectedChildInput {
   fields: Record<string, unknown>;
   unknown: ReadonlySet<string>;

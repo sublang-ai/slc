@@ -1,34 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
-/**
- * FSM transition-coverage verification for a compiled `playbook` artifact
- * (verification-6; DR-009).
- *
- * {@link checkFsmCoverage} drives the artifact's machine with scripted Captain
- * and nested-playbook actors and returns findings when a declared transition
- * is not reachable: every ordinary Captain result key must fire a transition
- * out (with `needsBossReply` suspending in the Boss-reply wait state and
- * resuming on `BOSS_REPLY`), every controller action must return to its session
- * hub or shutdown final without a wait, nested calls must transition on success
- * and failure, every `onError` arm must land on its target, every
- * `BOSS_INTERRUPT` target must be enterable, and guard-free root entry events
- * must transition.
- * Context-dependent `onDone` arms that a jumped-in actor cannot satisfy are
- * covered by deterministic guard-satisfiability probing — candidate values
- * mined from the guard's own source — so an unsatisfiable arm is still flagged.
- * The checker needs only the artifact and `xstate`; the emitted per-artifact
- * test runs it beside the artifacts. See specs/packages/verification.md.
- */
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { isDeepStrictEqual, types as utilTypes } from 'node:util';
-import { createActor, fromPromise } from 'xstate';
+import { types as utilTypes } from 'node:util';
 import {
   CONTROLLER_COMPLETION_V1,
   resolveControllerCompletionContract,
 } from './controller-contract-value.js';
+import {
+  createCoverageInputInspector,
+  inspectLoadedFunction,
+  ownChildData,
+  unwrapLiteralExpression as unwrap,
+} from './verify-literal-child.js';
 import {
   AWAIT_BOSS_REPLY_STATE,
   BOSS_REPLY_EVENT,
@@ -36,22 +21,13 @@ import {
   NEEDS_BOSS_REPLY,
   VERIFY_MODULE,
   controllerDecisionNearMiss,
-  enumerateCaptainStates,
-  childTargetsForCoverage,
-  enumerateScriptStates,
-  initialStateTarget,
-  isControllerDecisionResult,
-  isControllerMachine,
-  loadFsmModule,
-  normalizeArms,
-  prepareGearsFsmConformance,
   findConcurrentRoleSets,
-  resolveArtifactSchemaForVerification,
-  usesKeyedBossQuestionContext,
+  isControllerDecisionResult,
+  loadFsmModule,
+  prepareGearsFsmConformance,
 } from './verify.js';
-/** The `gears2fsm`-mandated captain actor name a machine declares. */
+/** The direct-Captain actor name in a compiled Playbook. */
 export const CAPTAIN_ACTOR = 'captain';
-/** Validate before artifact access and return an independent immutable policy. */
 export function resolveCoverageBudget(value = {}) {
   if (value === null || typeof value !== 'object' || Array.isArray(value))
     throw new TypeError('coverage must be an object');
@@ -71,5731 +47,86 @@ export function resolveCoverageBudget(value = {}) {
     ['maxInvocations', maxInvocations, 64],
     ['maxAttempts', maxAttempts, 1024],
     ['maxDurationMs', maxDurationMs, 1_800_000],
-  ]) {
+  ])
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > cap)
       throw new RangeError(
         `coverage.${key} must be an integer from 1 to ${cap}`,
       );
-  }
   return Object.freeze({ maxInvocations, maxAttempts, maxDurationMs });
 }
-// Each check owns its resources, including concurrent checks and async actor
-// callbacks. No current-run variable is shared between invocations.
-const coverageRuns = new AsyncLocalStorage();
-/** Incomplete coverage is not an unsatisfiable transition or Source question. */
 export class FsmCoverageDeadlineError extends Error {
-  constructor(controllerCase) {
-    super(
-      controllerCase === undefined
-        ? 'FSM transition coverage incomplete: cooperative deadline exceeded'
-        : `${controllerCase} unverified: cooperative deadline exceeded (maxDurationMs)`,
-    );
+  constructor() {
+    super('FSM coverage exceeded its caller deadline');
     this.name = 'FsmCoverageDeadlineError';
   }
 }
-function coverageCheckpoint() {
-  const run = coverageRuns.getStore();
-  run?.signal?.throwIfAborted();
-  if (run !== undefined && performance.now() >= run.deadline)
-    throw new FsmCoverageDeadlineError(run.controllerCase);
-}
-/** Deliver pending cancellation between bounded blocks of synchronous work. */
-async function coverageYield(force = false) {
-  coverageCheckpoint();
-  const run = coverageRuns.getStore();
-  if (run !== undefined && (force || performance.now() - run.lastYield >= 8)) {
-    try {
-      await delay(0, undefined, { signal: run.signal });
-    } finally {
-      coverageCheckpoint();
-    }
-    run.lastYield = performance.now();
-  }
-}
-function trackCoverageActor(actor) {
-  const run = coverageRuns.getStore();
-  if (run !== undefined) {
-    run.actors.add(actor);
-    const stop = actor.stop.bind(actor);
-    actor.stop = () => {
-      try {
-        return stop();
-      } finally {
-        run.actors.delete(actor);
-      }
-    };
-  }
-  return actor;
-}
-/** Release every actor without replacing an already propagating failure. */
-function stopCoverageActors(actors, preserveFailure) {
-  let failed = false;
-  let firstError;
-  for (const actor of actors) {
-    try {
-      actor.stop();
-    } catch (error) {
-      if (!failed) firstError = error;
-      failed = true;
-    }
-  }
-  if (failed && !preserveFailure) throw firstError;
-}
-function stateRefKey(ref) {
-  return ref.path.join('\u0000');
-}
-function sameStateRef(left, right) {
-  return (
-    left !== undefined &&
-    right !== undefined &&
-    stateRefKey(left) === stateRefKey(right)
-  );
-}
-function captainPublicStateId(captain) {
-  return captain.binding.stateId || captain.ref.stableId;
-}
-/** The public interrupt id that enters a leaf's complete structured region. */
-function interruptTargetForRef(ref, fallback) {
-  let ancestor = ref.parent;
-  while (ancestor !== undefined) {
-    if (ancestor.state.type === 'parallel') return ancestor.stableId;
-    ancestor = ancestor.parent;
-  }
-  return fallback;
-}
-function captainInterruptTarget(captain) {
-  return interruptTargetForRef(captain.ref, captainPublicStateId(captain));
-}
-function invokeGuard(guard, args, ...params) {
-  coverageCheckpoint();
-  try {
-    return guard(args, ...params);
-  } finally {
-    coverageCheckpoint();
-  }
-}
-/** Scalar values carried by a parameterized XState guard descriptor. */
-function descriptorValues(value, seen = new Set()) {
-  if (
-    typeof value === 'string' ||
-    typeof value === 'number' ||
-    typeof value === 'boolean'
-  ) {
-    return [value];
-  }
-  if (typeof value !== 'object' || value === null || seen.has(value)) return [];
-  seen.add(value);
-  return Object.values(value).flatMap((item) => descriptorValues(item, seen));
-}
-/** Resolves inline, named, and parameterized named XState guards. */
-function resolveGuard(machine, guard) {
-  if (typeof guard === 'function') {
-    const implementation = guard;
-    return {
-      run: (args) => invokeGuard(implementation, args),
-      probeValues: minedLiterals(implementation),
-      predicates: [{ implementation }],
-    };
-  }
-  const descriptor =
-    typeof guard === 'string'
-      ? { type: guard, params: undefined }
-      : typeof guard === 'object' && guard !== null && 'type' in guard
-        ? guard
-        : undefined;
-  if (typeof descriptor?.type !== 'string') return undefined;
-  const candidate = machine.implementations?.guards?.[descriptor.type];
-  if (typeof candidate !== 'function') return undefined;
-  const implementation = candidate;
-  const params = descriptor.params;
-  return {
-    run: (args) =>
-      invokeGuard(
-        implementation,
-        args,
-        typeof params === 'function' ? params(args) : params,
-      ),
-    probeValues: [
-      ...minedLiterals(implementation),
-      ...(typeof params === 'function' ? minedLiterals(params) : []),
-      ...descriptorValues(params),
-    ],
-    predicates: [{ implementation, params }],
-  };
-}
-function guardLabel(guard) {
-  if (typeof guard === 'string') return guard;
-  try {
-    return JSON.stringify(guard) ?? String(guard);
-  } catch {
-    coverageCheckpoint();
-    return String(guard);
-  }
-}
-/**
- * Finds the XState machine an `fsm` module exports — the export carrying a
- * `.config.states` and a `.provide` — so the coverage driver can supply the
- * scripted captain.
- *
- * @throws when the module exports no such machine.
- */
 export function findMachine(fsmModule) {
   if (typeof fsmModule === 'object' && fsmModule !== null) {
-    for (const value of Object.values(fsmModule)) {
+    for (const key of Object.keys(fsmModule)) {
+      // Inspect exports lazily. In particular, unused legacy metadata is not
+      // part of the machine declaration.
+      if (key === 'coverageWitnesses') continue;
+      const value = fsmModule[key];
       if (
         typeof value === 'object' &&
         value !== null &&
-        'config' in value &&
+        'root' in value &&
         'provide' in value &&
-        typeof value.provide === 'function'
-      ) {
-        const config = value.config;
-        if (
-          typeof config === 'object' &&
-          config !== null &&
-          'states' in config
-        ) {
-          return value;
-        }
-      }
+        typeof value.provide === 'function' &&
+        'config' in value &&
+        typeof value.config === 'object' &&
+        value.config !== null &&
+        'states' in value.config
+      )
+        return value;
     }
   }
   throw new Error(
     'fsm module exports no providable XState machine with a `.config.states`',
   );
 }
-/** How long a driven actor may take to settle; transitions resolve in microtasks. */
-const SETTLE_MS = 1_000;
-/** Bounded structured-machine probes use these shorter settle windows. */
-const PARALLEL_SETTLE_MS = 250;
-const PARALLEL_QUESTION_SETTLE_MS = 500;
-/** Stable values shared by machine input, result output, and guard probing. */
-const COVERAGE_PLAYBOOK_ID = 'coverage-child-playbook';
-const COVERAGE_PLAYBOOK_INPUT = 'coverage: complete the child request';
-const COVERAGE_FINAL_RESPONSE = 'coverage: completed response';
-const COVERAGE_ENABLED_PLAYBOOKS = [
-  {
-    id: COVERAGE_PLAYBOOK_ID,
-    command: '/coverage-child',
-    intent: 'Exercise a nested playbook transition.',
-  },
-];
-/**
- * Supplies the required Captain-session catalog without assuming that every
- * artifact consumes these input fields. XState ignores unused machine input.
- */
-const COVERAGE_MACHINE_INPUT = {
-  stateId: 'coverage-root-playbook',
-  selfPlaybookId: 'coverage-root-playbook',
-  bossIntent: 'Exercise the compiled playbook transitions.',
-  enabledPlaybooks: COVERAGE_ENABLED_PLAYBOOKS,
-};
-/** Literal bindings, not arbitrary guard literals, declare extra child ids. */
-function coverageMachineInput(machine) {
-  const cached = coverageRuns.getStore()?.machineInputs.get(machine.config);
-  if (cached !== undefined) return freshMachineInput(cached);
-  const enabledPlaybooks = [...COVERAGE_ENABLED_PLAYBOOKS];
-  const ids = new Set(enabledPlaybooks.map((entry) => entry.id));
-  for (const id of childTargetsForCoverage(machine.config)) {
-    if (ids.has(id)) continue;
-    ids.add(id);
-    enabledPlaybooks.push({
-      id,
-      command: `/${id}`,
-      intent: 'Exercise a declared literal child transition.',
-    });
-  }
-  const input = { ...COVERAGE_MACHINE_INPUT, enabledPlaybooks };
-  coverageRuns.getStore()?.machineInputs.set(machine.config, input);
-  return freshMachineInput(input);
-}
-/** Cached templates are never passed to artifact code, including seed actors. */
-function freshMachineInput(template) {
-  const caller = coverageRuns.getStore()?.machineInput;
-  return {
-    ...(caller === undefined ? {} : snapshotCallerMachineInput(caller)),
-    ...template,
-    enabledPlaybooks: template.enabledPlaybooks.map((entry) => ({ ...entry })),
-  };
-}
-/**
- * A valid Captain context for direct guard evaluation. Dynamic call fields use
- * the same id as the catalog entry, preserving exact catalog-membership guards.
- */
-function coverageGuardContext(dynamic, input = COVERAGE_MACHINE_INPUT) {
-  return {
-    ...input,
-    remainingPlan: [],
-    completedCallResults: [
-      {
-        playbookId: COVERAGE_PLAYBOOK_ID,
-        status: 'ok',
-        output: { response: 'coverage: prior child result' },
-      },
-    ],
-    completedCallSignatures: [],
-    nextPlaybookId: COVERAGE_PLAYBOOK_ID,
-    nextPlaybookInput: COVERAGE_PLAYBOOK_INPUT,
-    finalResponse: COVERAGE_FINAL_RESPONSE,
-    ...(dynamic === undefined
-      ? {}
-      : {
-          [dynamic.playbookIdContext]: COVERAGE_PLAYBOOK_ID,
-          [dynamic.textContext]: COVERAGE_PLAYBOOK_INPUT,
-        }),
-  };
-}
-/** Context produced by the machine's real initializer for the coverage input. */
-function initializedMachineContext(machine) {
-  let actor;
-  let failed = false;
-  try {
-    actor = trackCoverageActor(
-      createActor(machine, { input: coverageMachineInput(machine) }),
-    );
-    return actor.getSnapshot().context;
-  } catch {
-    failed = true;
-    coverageCheckpoint();
-    return {};
-  } finally {
-    stopCoverageActors(actor === undefined ? [] : [actor], failed);
-  }
-}
-/** Real initialized fields plus deterministic values needed by guard probes. */
-function initializedCoverageContext(machine, dynamic) {
-  return {
-    ...initializedMachineContext(machine),
-    ...coverageGuardContext(dynamic, coverageMachineInput(machine)),
-  };
-}
-/** The `Output shall include` clause a result description declares. */
-const OUTPUT_CLAUSE = /(?:Output shall include|输出应包含)\s*(.*)$/s;
-/** Every plain or annotated backticked identifier field inside that clause. */
-const REQUIRED_FIELD = /`([A-Za-z_$][A-Za-z0-9_$]*)(?::[^`]*)?`/g;
-/** Structured fields named by the generic Captain result contracts. */
-const STRUCTURED_RESULT_FIELD =
-  /\b(response|question|remainingPlan|nextPlaybookId|nextPlaybookInput)\b/g;
-function requiredFields(description) {
-  const clause = OUTPUT_CLAUSE.exec(description)?.[1];
-  // An explicit clause owns the payload schema. Generic Captain words in the
-  // preceding outcome prose must not invent extra fields in a closed record.
-  // Preserve older Captain descriptions that predate explicit output clauses.
-  return [
-    ...new Set(
-      [
-        ...(clause ?? description).matchAll(
-          clause === undefined ? STRUCTURED_RESULT_FIELD : REQUIRED_FIELD,
-        ),
-      ].map((match) => match[1]),
-    ),
-  ];
-}
-function controllerSettlement(status) {
-  return { status, facts: [], unresolvedEffects: [] };
-}
-function controllerSettlementStatuses(state, key, contract) {
-  if (
-    contract !== CONTROLLER_COMPLETION_V1 ||
-    state.actor !== 'captain' ||
-    key === NEEDS_BOSS_REPLY ||
-    !Object.hasOwn(state.result, key) ||
-    state.bindingFindings?.includes(
-      'invoke.input.result is not a string-valued object',
-    ) ||
-    !isControllerDecisionResult(state.result)
-  ) {
-    return [undefined];
-  }
-  return key === 'respond' ? ['ok'] : ['ok', 'rejected', 'failed'];
-}
-const COVERAGE_ATTACHMENT_ID = `sha256:${'0'.repeat(64)}`;
-function synthesizedFieldValue(field) {
-  switch (field) {
-    case 'text':
-      return COVERAGE_FINAL_RESPONSE;
-    case 'playbookId':
-      return COVERAGE_PLAYBOOK_ID;
-    case 'input':
-      return COVERAGE_PLAYBOOK_INPUT;
-    case 'actionId':
-      return 'coverage-runtime-action';
-    case 'question':
-      return 'What should happen next?';
-    case 'remainingPlan':
-      return [];
-    case 'nextPlaybookId':
-      return COVERAGE_PLAYBOOK_ID;
-    case 'nextPlaybookInput':
-      return COVERAGE_PLAYBOOK_INPUT;
-    case 'response':
-      return COVERAGE_FINAL_RESPONSE;
-    default:
-      return `coverage:${field}`;
-  }
-}
-/** Synthesizes a captain output that selects `key` under the state's contract. */
-function synthOutput(state, key, settlementStatus) {
-  if (state.actor === 'script') {
-    return {
-      guard: key,
-      exitStatus: Object.keys(state.result)[0] === key ? 0 : 1,
-    };
-  }
-  const output = { guard: key };
-  for (const field of requiredFields(state.result[key] ?? '')) {
-    if (field === 'guard') continue;
-    if (settlementStatus !== undefined) {
-      if (field === 'settlement' || field === 'action') {
-        continue;
-      }
-      if (field === 'attachmentIds') {
-        if (key === 'start' || key === 'switch' || key === 'deliver') {
-          output.attachmentIds = [COVERAGE_ATTACHMENT_ID];
-        }
-        continue;
-      }
-    }
-    Object.defineProperty(output, field, {
-      value: synthesizedFieldValue(field),
-      enumerable: true,
-      configurable: true,
-      writable: true,
-    });
-  }
-  if (settlementStatus !== undefined) {
-    output.settlement = controllerSettlement(settlementStatus);
-  }
-  return output;
-}
-function needsDeclaredResultReplay(state) {
-  return (
-    state.actor !== 'script' &&
-    Object.values(state.result).some((description) =>
-      requiredFields(description).some(
-        (field) =>
-          field !== 'guard' &&
-          synthesizedFieldValue(field) === `coverage:${field}`,
-      ),
-    )
-  );
-}
-const CONTROLLER_ACTING_PAYLOAD = {
-  resume: ['playbookId'],
-  start: ['playbookId', 'input'],
-  switch: ['playbookId', 'input'],
-  dismiss: [],
-  deliver: [],
-  runtime: ['actionId'],
-  recover: [],
-};
-function copyControllerAttachmentIds(value) {
-  if (
-    utilTypes.isProxy(value) ||
-    !Array.isArray(value) ||
-    Object.getPrototypeOf(value) !== Array.prototype ||
-    Reflect.ownKeys(value).length !== value.length + 1
-  )
-    return undefined;
-  const ids = new Set();
-  for (let index = 0; index < value.length; index++) {
-    const entry = Object.getOwnPropertyDescriptor(value, index);
-    if (!entry?.enumerable || !('value' in entry)) return undefined;
-    const id = entry.value;
-    if (
-      typeof id !== 'string' ||
-      !/^sha256:[0-9a-f]{64}$/.test(id) ||
-      ids.has(id)
-    )
-      return undefined;
-    ids.add(id);
-  }
-  return [...ids];
-}
-/** Project the supplied acting selection without synthesizing its payload. */
-function injectedControllerOutput(state, decision, status, machineInput) {
-  if (
-    decision === null ||
-    typeof decision !== 'object' ||
-    utilTypes.isProxy(decision)
-  )
-    return undefined;
-  const prototype = Object.getPrototypeOf(decision);
-  if (prototype !== Object.prototype && prototype !== null) return undefined;
-  const action = Object.getOwnPropertyDescriptor(decision, 'action');
-  if (!action?.enumerable || !('value' in action)) return undefined;
-  const guard = action.value;
-  if (
-    typeof guard !== 'string' ||
-    !Object.hasOwn(CONTROLLER_ACTING_PAYLOAD, guard) ||
-    !Object.hasOwn(state.result, guard)
-  )
-    return undefined;
-  const fields = CONTROLLER_ACTING_PAYLOAD[guard];
-  const description = state.result[guard];
-  if (
-    fields.some((field) => !Object.hasOwn(decision, field)) ||
-    (OUTPUT_CLAUSE.test(description) &&
-      requiredFields(description).some(
-        (field) => !Object.hasOwn(decision, field),
-      ))
-  )
-    return undefined;
-  const output = { guard };
-  for (const key of Reflect.ownKeys(decision)) {
-    if (key === 'action') continue;
-    if (typeof key !== 'string') return undefined;
-    const entry = Object.getOwnPropertyDescriptor(decision, key);
-    if (!entry?.enumerable || !('value' in entry)) return undefined;
-    const value = entry.value;
-    if (
-      key === 'attachmentIds' &&
-      (guard === 'start' || guard === 'switch' || guard === 'deliver')
-    ) {
-      const ids = copyControllerAttachmentIds(value);
-      if (ids === undefined) return undefined;
-      output.attachmentIds = ids;
-      continue;
-    }
-    if (
-      !fields.includes(key) ||
-      typeof value !== 'string' ||
-      value.trim().length === 0
-    )
-      return undefined;
-    if (
-      key === 'playbookId' &&
-      (value === machineInput.selfPlaybookId ||
-        !machineInput.enabledPlaybooks.some(
-          (playbook) => playbook.id === value,
-        ))
-    )
-      return undefined;
-    output[key] = value;
-  }
-  output.settlement = controllerSettlement(status);
-  return output;
-}
-/** Concrete predecessor outputs from the same contract used at the target. */
-function* controllerOutputs(state, contract, requiredKey) {
-  for (const key of requiredKey === undefined
-    ? Object.keys(state.result)
-    : [requiredKey]) {
-    for (const status of controllerSettlementStatuses(state, key, contract))
-      yield synthOutput(state, key, status);
-  }
-}
-/** Status constants local to the guard, including its parameter descriptor. */
-function scriptGuardStatuses(guard) {
-  if (!guard) return [];
-  const constants = guard.predicates.flatMap(({ implementation, params }) =>
-    [implementation, params].flatMap((fn) =>
-      typeof fn === 'function'
-        ? numericLiterals(Function.prototype.toString.call(fn))
-        : [],
-    ),
-  );
-  return [...guard.probeValues, ...constants].filter(isNonzeroStatus);
-}
-function isNonzeroStatus(value) {
-  return typeof value === 'number' && Number.isInteger(value) && value > 0;
-}
-/** One bounded completion seed order for acceptance, arm checks and replay. */
-function resultOutputCandidates(state, key, selectedGuard, orderedGuard) {
-  const output = synthOutput(state, key);
-  if (state.actor !== 'script' || output.exitStatus === 0) return [output];
-  const { declaredResultValues } = coverageRuns.getStore();
-  const selectedStatuses = new Set([1, ...scriptGuardStatuses(selectedGuard)]);
-  const armStatuses = new Set([
-    ...selectedStatuses,
-    ...scriptGuardStatuses(orderedGuard),
-  ]);
-  const minedStatuses = new Set(
-    declaredResultValues
-      .filter(isNonzeroStatus)
-      .filter((value) => !armStatuses.has(value)),
-  );
-  // An earlier arm can supply the boundary that lets this arm run. Keep
-  // those values ahead of the shared pool, reserving one slot for a distinct
-  // mined value if earlier-arm constants would otherwise crowd them all out.
-  const armLimit =
-    minedStatuses.size === 0
-      ? MAX_SCRIPT_EXIT_STATUSES
-      : Math.max(selectedStatuses.size, MAX_SCRIPT_EXIT_STATUSES - 1);
-  const prioritized = [...armStatuses].slice(0, armLimit);
-  return [...prioritized, ...minedStatuses]
-    .slice(0, MAX_SCRIPT_EXIT_STATUSES)
-    .map((exitStatus) => ({ guard: key, exitStatus }));
-}
-function invocations(state) {
-  if (Array.isArray(state.invoke)) return state.invoke;
-  return state.invoke === undefined ? [] : [state.invoke];
-}
-function invocationSource(src) {
-  if (typeof src === 'string') return src;
-  if (
-    typeof src === 'object' &&
-    src !== null &&
-    'type' in src &&
-    typeof src.type === 'string'
-  ) {
-    return src.type;
-  }
-  return undefined;
-}
-/** Walks every state node in declaration order while retaining its ancestry. */
-function stateRefs(config) {
-  const out = [];
-  const visit = (states, parent) => {
-    for (const [key, state] of Object.entries(states)) {
-      const path = [...(parent?.path ?? []), key];
-      const ref = {
-        key,
-        path,
-        ...(typeof state.id === 'string' ? { configId: state.id } : {}),
-        stableId:
-          typeof state.meta?.playbook?.stateId === 'string'
-            ? state.meta.playbook.stateId
-            : typeof state.id === 'string'
-              ? state.id
-              : path.join('.'),
-        state,
-        ...(parent === undefined ? {} : { parent }),
-      };
-      out.push(ref);
-      if (state.states !== undefined) visit(state.states, ref);
-    }
-  };
-  visit(config.states ?? {});
-  return out;
-}
-/** States entered by default, including every active parallel region. */
-function enteredStateRefs(state, refs, parent) {
-  const active = [];
-  const initial = initialStateTarget(state.initial);
-  const keys =
-    state.type === 'parallel'
-      ? Object.keys(state.states ?? {})
-      : initial !== undefined
-        ? [initial]
-        : [];
-  for (const key of keys) {
-    const path = [...(parent?.path ?? []), key];
-    const ref = refs.find(
-      (candidate) => candidate.path.join('\u0000') === path.join('\u0000'),
-    );
-    if (ref === undefined) continue;
-    active.push(ref, ...enteredStateRefs(ref.state, refs, ref));
-  }
-  return active;
-}
-function initialActiveRefs(config, refs) {
-  return enteredStateRefs(config, refs);
-}
-/** A target enters itself and only its default active descendants. */
-function targetEntersRef(refs, target, invocation) {
-  return (
-    target !== undefined &&
-    (sameStateRef(target, invocation) ||
-      enteredStateRefs(target.state, refs, target).some((ref) =>
-        sameStateRef(ref, invocation),
-      ))
-  );
-}
-/** Captain bindings paired with the nested state node that owns the invoke. */
-function captainRefs(config) {
-  const out = [];
-  const refs = stateRefs(config);
-  const used = new Set();
-  // Script states drive like other work states: the scripted actor resolves
-  // one of the two declared exit-status guards (DR-013).
-  const workBindings = [
-    ...enumerateCaptainStates(config),
-    ...enumerateScriptStates(config).map((state) => ({
-      stateId: state.stateId,
-      sourceItem: state.sourceItem,
-      actor: 'script',
-      player: '',
-      prompt: state.command,
-      result: state.result,
-      ...(state.statePath === undefined ? {} : { statePath: state.statePath }),
-    })),
-  ];
-  for (const binding of workBindings) {
-    const statePath = binding.statePath;
-    const ref =
-      (statePath === undefined
-        ? undefined
-        : refs.find((candidate) => candidate.path.join('.') === statePath)) ??
-      refs.find(
-        (candidate) =>
-          candidate.stableId === binding.stateId ||
-          (candidate.path.length === 1 && candidate.key === binding.stateId),
-      );
-    if (ref === undefined) continue;
-    const choices = invocations(ref.state);
-    const invocationIndex = choices.findIndex((invocation) => {
-      if (used.has(invocation)) return false;
-      const source = invocationSource(invocation.src);
-      const matchingActor =
-        source === binding.actor ||
-        // Playbook 0.9 represented delegated work as a `captain` invoke with
-        // an input.player field. Retain that immutable bundle until the atomic
-        // Playbook 1.0 refresh while driving new `player` invokes distinctly.
-        (binding.actor === 'player' && source === 'captain');
-      if (
-        (!matchingActor && source !== undefined) ||
-        typeof invocation.input !== 'function'
-      ) {
-        return matchingActor && binding.sourceItem === '';
-      }
-      try {
-        const input = invocation.input({ context: coverageGuardContext() });
-        if (
-          typeof input !== 'object' ||
-          input === null ||
-          Array.isArray(input)
-        ) {
-          return matchingActor && binding.sourceItem === '';
-        }
-        const sourceItem = input.sourceItem;
-        if (binding.sourceItem !== '') return sourceItem === binding.sourceItem;
-        return matchingActor;
-      } catch {
-        coverageCheckpoint();
-        return matchingActor && binding.sourceItem === '';
-      }
-    });
-    // A malformed explicit work invoke can lack a distinguishable input;
-    // retain declaration order rather than silently dropping coverage.
-    const selected =
-      invocationIndex >= 0
-        ? invocationIndex
-        : choices.findIndex(
-            (invocation) =>
-              !used.has(invocation) &&
-              (invocationSource(invocation.src) === binding.actor ||
-                (binding.actor === 'player' &&
-                  invocationSource(invocation.src) === 'captain')),
-          );
-    if (selected < 0) continue;
-    used.add(choices[selected]);
-    out.push({
-      binding,
-      invocation: choices[selected],
-      invocationIndex: selected,
-      ref,
-    });
-  }
-  return out;
-}
-function playbookRefs(config) {
-  return stateRefs(config).flatMap((ref) =>
-    invocations(ref.state).flatMap((invocation, invocationIndex) =>
-      invocationSource(invocation.src) === 'playbook'
-        ? [{ invocation, invocationIndex, ref }]
-        : [],
-    ),
-  );
-}
-// Local copy: this module is copied verbatim beside the artifact (verification-12),
-// so it may not import a sibling module.
-function coverageErrorMessage(error) {
-  try {
-    if (
-      error instanceof Error &&
-      'code' in error &&
-      error.code === 'ERR_ACCESS_DENIED'
-    ) {
-      const detail = error;
-      return `artifact: forbidden verification side effect (${String(detail.permission)} at ${String(detail.resource)}): ${error.message}`;
-    }
-    return error instanceof Error ? error.message : String(error);
-  } catch {
-    coverageCheckpoint();
-    return 'unknown error';
-  }
-}
-/** Dynamic target/text context names declared by a nested playbook input. */
-function dynamicPlaybookFields(playbook) {
-  if (typeof playbook.invocation.input !== 'function') return undefined;
-  let input;
-  try {
-    input = playbook.invocation.input({ context: coverageGuardContext() });
-  } catch {
-    coverageCheckpoint();
-    return undefined;
-  }
-  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
-    return undefined;
-  }
-  const playbookIdContext = input.playbookIdContext;
-  const textContext = input.textContext;
-  return typeof playbookIdContext === 'string' &&
-    typeof textContext === 'string'
-    ? { playbookIdContext, textContext }
-    : undefined;
-}
-function tagsOf(state) {
-  if (typeof state.tags === 'string') return [state.tags];
-  return Array.isArray(state.tags) ? state.tags : [];
-}
-/** XState's built-in actions that send the machine an event by themselves. */
-const EVENT_RAISING_ACTION_TYPES = new Set([
-  'xstate.raise',
-  'xstate.sendTo',
-  'xstate.enqueueActions',
-]);
-/**
- * Whether an `entry` or `exit` action list can move the machine without an
- * external event: a built-in raise, send, or enqueue, written inline or behind
- * a `setup()`-registered name. An action that only assigns keeps a parked leaf
- * inert (DR-053).
- */
-function raisesEvent(machine, actions) {
-  const typeOf = (action) => {
-    if (typeof action === 'string') return action;
-    if (
-      (typeof action === 'object' && action !== null) ||
-      typeof action === 'function'
-    ) {
-      const type = action.type;
-      return typeof type === 'string' ? type : undefined;
-    }
-    return undefined;
-  };
-  const list =
-    actions === undefined ? [] : Array.isArray(actions) ? actions : [actions];
-  return list.some((action) => {
-    const type = typeOf(action);
-    if (type === undefined) return false;
-    if (EVENT_RAISING_ACTION_TYPES.has(type)) return true;
-    const named = typeOf(machine.implementations?.actions?.[type]);
-    return named !== undefined && EVENT_RAISING_ACTION_TYPES.has(named);
-  });
-}
-function stateRefForTarget(refs, target, source) {
-  const absolute = target.startsWith('#');
-  const normalized = absolute
-    ? target.slice(1)
-    : target.startsWith('.')
-      ? target.slice(1)
-      : target;
-  if (!absolute && source?.parent !== undefined) {
-    const siblingPath = [...source.parent.path, normalized].join('.');
-    const sibling = refs.find((ref) => ref.path.join('.') === siblingPath);
-    if (sibling !== undefined) return sibling;
-  }
-  const byStableId = refs.find(
-    (ref) => ref.stableId === normalized || ref.configId === normalized,
-  );
-  if (byStableId !== undefined) return byStableId;
-  const byPath = refs.find((ref) => ref.path.join('.') === normalized);
-  if (byPath !== undefined) return byPath;
-  const byKey = refs.filter((ref) => ref.key === normalized);
-  return byKey.length === 1 ? byKey[0] : undefined;
-}
-function resolvedStateNode(machine, ref) {
-  let node = machine.root;
-  for (const key of ref.path) {
-    node = node?.states?.[key];
-    if (node === undefined) return undefined;
-  }
-  return node;
-}
-function makeActor(
-  machine,
-  script,
-  playbookScript = () => null,
-  observeTransition,
-  publicInput,
-) {
-  coverageCheckpoint();
-  const coverageInputs = new Map();
-  const coverageErrors = [];
-  const coverageTransitions = [];
-  const workActor = fromPromise(async ({ input, self }) => {
-    coverageInputs.set(self.id, {
-      stateId: input?.stateId,
-      sourceItem: input?.sourceItem,
-      role: input?.role,
-    });
-    const output = await script(input ?? {}, self.id);
-    if (output === null) return new Promise(() => {});
-    if (output instanceof Error) throw output;
-    return output;
-  });
-  const provided = machine.provide({
-    actors: {
-      [CAPTAIN_ACTOR]: workActor,
-      player: workActor,
-      script: workActor,
-      // A child script is opt-in. All unrelated child invocations hang until
-      // the driven actor is stopped, preserving Captain and parallel probes.
-      playbook: fromPromise(async ({ input, self }) => {
-        const output = await playbookScript(input ?? {}, self.id);
-        if (output === null) return new Promise(() => {});
-        if (output instanceof Error) throw output;
-        return output;
-      }),
-    },
-  });
-  const actor = trackCoverageActor(
-    createActor(provided, {
-      input: { ...coverageMachineInput(machine), ...publicInput },
-      inspect: (inspection) => {
-        if (
-          typeof inspection !== 'object' ||
-          inspection === null ||
-          !('event' in inspection)
-        ) {
-          return;
-        }
-        const inspectedTransitions = inspection._transitions;
-        if (
-          inspection.type === '@xstate.microstep' &&
-          Array.isArray(inspectedTransitions)
-        ) {
-          for (const transition of inspectedTransitions) {
-            if (typeof transition !== 'object' || transition === null) {
-              continue;
-            }
-            const source = transition.source;
-            const target = transition.target;
-            const event = inspection.event;
-            const activeNodes = inspection.snapshot?._nodes;
-            const arms = source?.transitions?.get(
-              typeof event === 'object' && event !== null
-                ? String(event.type)
-                : '',
-            );
-            const observed = {
-              root: source === provided.root,
-              reenter: transition.reenter === true,
-              ...(typeof event === 'object' && event !== null
-                ? { event: event }
-                : {}),
-              ...(arms === undefined
-                ? {}
-                : { armIndex: arms.indexOf(transition) }),
-              ...(typeof source === 'object' &&
-              source !== null &&
-              typeof source.id === 'string'
-                ? { sourceId: source.id }
-                : {}),
-              targetIds: Array.isArray(target)
-                ? target.flatMap((candidate) =>
-                    typeof candidate === 'object' &&
-                    candidate !== null &&
-                    typeof candidate.id === 'string'
-                      ? [candidate.id]
-                      : [],
-                  )
-                : [],
-              ...(Array.isArray(target) && activeNodes !== undefined
-                ? {
-                    enteredFinalIds: target.flatMap((candidate) =>
-                      candidate?.type === 'final' &&
-                      typeof candidate.id === 'string' &&
-                      activeNodes.includes(candidate)
-                        ? [candidate.id]
-                        : [],
-                    ),
-                  }
-                : {}),
-            };
-            coverageTransitions.push(observed);
-            observeTransition?.(observed);
-          }
-        }
-        const event = inspection.event;
-        if (typeof event !== 'object' || event === null) return;
-        const eventType = event.type;
-        if (
-          typeof eventType === 'string' &&
-          eventType.startsWith('xstate.error.actor.')
-        ) {
-          coverageErrors.push({
-            eventType,
-            error: event.error,
-          });
-        }
-      },
-    }),
-  );
-  Object.defineProperty(actor, 'coverageInputs', { value: coverageInputs });
-  Object.defineProperty(actor, 'coverageErrors', {
-    value: coverageErrors,
-  });
-  Object.defineProperty(actor, 'coverageTransitions', {
-    value: coverageTransitions,
-  });
-  actor.subscribe({ error: () => {} });
-  actor.start();
-  coverageCheckpoint();
-  return actor;
-}
-/** A script that rejects the captain invocation for the given source item. */
-function throwingScript(sourceItem, gate) {
-  return (input) => {
-    if (!gate.armed || input.sourceItem !== sourceItem) return null;
-    return new Error('coverage: forced captain failure');
-  };
-}
-/** A script that resolves `output` once for the given source item, then hangs. */
-function onceScript(sourceItem, output, gate) {
-  let used = false;
-  return (input) => {
-    if (!gate.armed || used || input.sourceItem !== sourceItem) return null;
-    used = true;
-    return output;
-  };
-}
-/** Waits until the actor's snapshot satisfies `predicate`, or times out. */
-function settle(actor, predicate, ms = SETTLE_MS) {
-  coverageCheckpoint();
-  const run = coverageRuns.getStore();
-  return new Promise((resolveSettled, reject) => {
-    let subscription = undefined;
-    let settled = false;
-    const finish = (outcome) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      subscription?.unsubscribe();
-      run?.signal?.removeEventListener('abort', aborted);
-      try {
-        coverageCheckpoint();
-        resolveSettled(outcome);
-      } catch (error) {
-        reject(error);
-      }
-    };
-    const aborted = () => finish(false);
-    const remaining =
-      run === undefined ? ms : Math.max(0, run.deadline - performance.now());
-    const timer = setTimeout(
-      () => finish(predicate(actor.getSnapshot())),
-      Math.min(ms, Math.ceil(remaining)),
-    );
-    run?.signal?.addEventListener('abort', aborted, { once: true });
-    subscription = actor.subscribe({
-      next: (snapshot) => {
-        if (predicate(snapshot)) finish(true);
-      },
-      // XState reports an actor failure as unhandled when any observer lacks
-      // an error listener. A failed transition is a false settle result; its
-      // owning probe records the actionable coverage finding.
-      error: () => finish(false),
-    });
-    if (settled) subscription.unsubscribe();
-    if (predicate(actor.getSnapshot())) finish(true);
-    if (run?.signal?.aborted) aborted();
-  });
-}
-/** Lets XState process an event whose correct outcome is no transition. */
-async function settleNoTransition() {
-  coverageCheckpoint();
-  const run = coverageRuns.getStore();
-  try {
-    await delay(
-      Math.min(
-        10,
-        run === undefined
-          ? 10
-          : Math.max(0, Math.ceil(run.deadline - performance.now())),
-      ),
-      undefined,
-      { signal: run?.signal },
-    );
-  } finally {
-    coverageCheckpoint();
-  }
-}
-function activeStateIds(snapshot) {
-  const ids = new Set();
-  if (typeof snapshot.getMeta === 'function') {
-    for (const [nodeId, raw] of Object.entries(snapshot.getMeta())) {
-      if (typeof raw !== 'object' || raw === null) continue;
-      const playbook = raw.playbook;
-      if (typeof playbook !== 'object' || playbook === null) continue;
-      const stateId = playbook.stateId;
-      if (typeof stateId === 'string') ids.add(stateId);
-      // XState's metadata map keys are public state-node ids. Retain them as
-      // an additional compatibility surface for authored metadata that omits
-      // playbook.stateId.
-      ids.add(nodeId.startsWith('#') ? nodeId.slice(1) : nodeId);
-    }
-  }
-  const walkValue = (value, prefix = []) => {
-    if (typeof value === 'string') {
-      ids.add(value);
-      ids.add([...prefix, value].join('.'));
-      return;
-    }
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-      return;
-    }
-    for (const [key, nested] of Object.entries(value)) {
-      ids.add([...prefix, key].join('.'));
-      walkValue(nested, [...prefix, key]);
-    }
-  };
-  walkValue(snapshot.value);
-  return ids;
-}
-const atState = (ref) => (snapshot) => {
-  const active = activeStateIds(snapshot);
-  return (
-    active.has(ref.stableId) ||
-    active.has(ref.path.join('.')) ||
-    (ref.path.length === 1 && active.has(ref.key))
-  );
-};
-const leftState = (ref) => (snapshot) => !atState(ref)(snapshot);
-/** The actor id XState actually uses for a declared invocation. */
-function invocationActorId(machine, invocation) {
-  const resolved = resolvedStateNode(machine, invocation.ref)?.invoke?.[
-    invocation.invocationIndex
-  ]?.id;
-  if (typeof resolved === 'string') return resolved;
-  const declared = invocation.invocation.id;
-  if (typeof declared === 'string') return declared;
-  if (typeof invocation.ref.state.id === 'string') {
-    return `0.${invocation.ref.state.id}`;
-  }
-  return `0.${typeof machine.config.id === 'string' ? machine.config.id : '(machine)'}.${invocation.ref.path.join('.')}`;
-}
-function invocationEvent(machine, captain, kind) {
-  const actorId = invocationActorId(machine, captain);
-  return { type: `xstate.${kind}.actor.${actorId}`, actorId };
-}
-function transitionArms(raw) {
-  return Array.isArray(raw) ? raw : raw === undefined ? [] : [raw];
-}
-function rawArmTarget(arm) {
-  if (typeof arm === 'string') return arm;
-  if (typeof arm !== 'object' || arm === null) return undefined;
-  const target = arm.target;
-  return typeof target === 'string' ? target : undefined;
-}
-function armGuard(arm) {
-  return typeof arm === 'object' && arm !== null ? arm.guard : undefined;
-}
-/** The first transition arm XState selects for one concrete actor event. */
-function directlySelectedEventArm(
-  machine,
-  arms,
-  event,
-  context = coverageGuardContext(),
-) {
-  for (const [index, arm] of arms.entries()) {
-    const rawGuard = armGuard(arm);
-    if (rawGuard === undefined) return index;
-    const guard = resolveGuard(machine, rawGuard);
-    if (guard === undefined) return undefined;
-    try {
-      if (guard.run({ context, event })) return index;
-    } catch {
-      coverageCheckpoint();
-      return undefined;
-    } finally {
-      coverageCheckpoint();
-    }
-  }
-  return undefined;
-}
-/**
- * Builds the predicate that selects one ordered XState transition arm: every
- * preceding guarded arm must reject and the selected arm must accept (or be
- * the unguarded fallback). An earlier unguarded arm shadows all later arms.
- */
-function orderedArmPredicate(machine, arms, selected) {
-  const prior = [];
-  for (let index = 0; index <= selected; index++) {
-    const rawGuard = armGuard(arms[index]);
-    if (rawGuard === undefined) {
-      if (index < selected) {
-        return { run: () => false, probeValues: [], predicates: [] };
-      }
-      return {
-        run: (args) => prior.every((guard) => !guard.run(args)),
-        probeValues: prior.flatMap((guard) => guard.probeValues),
-        predicates: prior.flatMap((guard) => guard.predicates),
-      };
-    }
-    const guard = resolveGuard(machine, rawGuard);
-    if (guard === undefined) return undefined;
-    if (index === selected) {
-      return {
-        run: (args) =>
-          prior.every((candidate) => !candidate.run(args)) && guard.run(args),
-        probeValues: [
-          ...prior.flatMap((candidate) => candidate.probeValues),
-          ...guard.probeValues,
-        ],
-        predicates: [...prior, guard].flatMap((guard) => guard.predicates),
-      };
-    }
-    prior.push(guard);
-  }
-  return undefined;
-}
-/** A bounded satisfying context/event pair for one authored interrupt arm. */
-function interruptDriveForRef(
-  machine,
-  refs,
-  target,
-  targetId,
-  extraValues = [],
-  selectedArmIndex,
-  reachedContext,
-) {
-  const arms = transitionArms((machine.config.on ?? {})[INTERRUPT_EVENT]);
-  const armIndex =
-    selectedArmIndex ??
-    arms.findIndex((arm) => {
-      const rawTarget = rawArmTarget(arm);
-      if (rawTarget === undefined) return false;
-      const resolvedTarget = stateRefForTarget(refs, rawTarget);
-      return (
-        targetEntersRef(refs, resolvedTarget, target) ||
-        resolvedTarget?.stableId === targetId
-      );
-    });
-  const rawTarget = rawArmTarget(arms[armIndex]);
-  const entryTarget =
-    rawTarget === undefined ? undefined : stateRefForTarget(refs, rawTarget);
-  const base = {
-    type: INTERRUPT_EVENT,
-    targetId:
-      entryTarget !== undefined && !sameStateRef(entryTarget, target)
-        ? entryTarget.stableId
-        : targetId,
-  };
-  const initialContext = reachedContext ?? initializedMachineContext(machine);
-  if (armIndex < 0 || armIndex >= arms.length) {
-    return { event: base, satisfiable: false };
-  }
-  const guard = orderedArmPredicate(machine, arms, armIndex);
-  if (guard === undefined) {
-    return { event: base, satisfiable: false };
-  }
-  const assignment = probeGuardAssignment(
-    guard.run,
-    {},
-    [{ tag: 'e:', base }],
-    [
-      ...guard.probeValues,
-      ...refs.flatMap((ref) => [
-        ref.key,
-        ref.stableId,
-        ...(ref.configId === undefined ? [] : [ref.configId]),
-      ]),
-      ...extraValues,
-    ],
-    {
-      initialContext,
-      assignContext: false,
-    },
-  );
-  return assignment === undefined
-    ? { event: base, satisfiable: false }
-    : {
-        event: assignedPayload(base, assignment, 'e:'),
-        satisfiable: true,
-      };
-}
-/** The existing first satisfying event remains unchanged for direct callers. */
-function entryDriveForRef(
-  machine,
-  refs,
-  target,
-  extraValues = [],
-  initialContext = initializedMachineContext(machine),
-) {
-  const first = entryDrivesForRef(
-    machine,
-    refs,
-    target,
-    extraValues,
-    initialContext,
-  ).next();
-  return first.done ? undefined : first.value;
-}
-/** Lazy one-field public events, never new context or an unguarded entry. */
-function* entryDrivesForRef(
-  machine,
-  refs,
-  target,
-  extraValues = [],
-  initialContext = initializedMachineContext(machine),
-) {
-  const initialPath = initialActiveRefs(machine.config, refs);
-  const surfaces = [
-    ...initialPath
-      .slice()
-      .reverse()
-      .map((source) => ({ source, events: source.state.on ?? {} })),
-    { source: undefined, events: machine.config.on ?? {} },
-  ];
-  for (const { source, events } of surfaces) {
-    for (const [eventType, raw] of Object.entries(events)) {
-      if (eventType === INTERRUPT_EVENT) continue;
-      const arms = transitionArms(raw);
-      for (const [armIndex, arm] of arms.entries()) {
-        const rawTarget = rawArmTarget(arm);
-        if (
-          rawTarget === undefined ||
-          !targetEntersRef(
-            refs,
-            stateRefForTarget(refs, rawTarget, source),
-            target,
-          )
-        ) {
-          continue;
-        }
-        const guard = orderedArmPredicate(machine, arms, armIndex);
-        if (guard === undefined) continue;
-        const base = { type: eventType };
-        const values = [
-          ...guard.probeValues,
-          ...refs.flatMap((ref) => [
-            ref.key,
-            ref.stableId,
-            ...(ref.configId === undefined ? [] : [ref.configId]),
-          ]),
-          ...extraValues,
-        ];
-        const probeBudget = { probes: 0 };
-        const assignment = probeGuardAssignment(
-          guard.run,
-          {},
-          [{ tag: 'e:', base }],
-          values,
-          {
-            initialContext,
-            assignContext: false,
-            probeBudget,
-          },
-        );
-        if (assignment !== undefined) {
-          const event = assignedPayload(base, assignment, 'e:');
-          yield { event, satisfiable: true };
-          const entryFields = Object.keys(assignment.payloads['e:'] ?? {});
-          // A guard-free START may copy its task into context only in an
-          // action. Observe those event reads during a real, stopped entry;
-          // never infer context keys or alter a private actor snapshot.
-          if (
-            entryFields.length === 0 &&
-            armGuard(arm) === undefined &&
-            typeof arm === 'object' &&
-            arm !== null &&
-            'actions' in arm
-          ) {
-            const reads = new Set();
-            const observed = new Proxy(
-              { ...event },
-              {
-                get(value, key, receiver) {
-                  if (
-                    typeof key === 'string' &&
-                    key !== 'type' &&
-                    !Reflect.has(value, key) &&
-                    reads.size < 5
-                  )
-                    reads.add(key);
-                  return Reflect.get(value, key, receiver);
-                },
-              },
-            );
-            const actor = makeActor(
-              machine,
-              () => null,
-              () => null,
-            );
-            try {
-              if (++probeBudget.probes > MAX_PROBES) return;
-              actor.send(observed);
-            } finally {
-              actor.stop();
-            }
-            if (reads.size <= 4) entryFields.push(...reads);
-          }
-          const fields = entryFields
-            .filter((field) => field !== 'type')
-            .map((field) => ({ field, cursor: 0 }));
-          const candidates = [
-            ...new Set([
-              ...minedLiterals(guard.run),
-              ...values,
-              ...GENERIC_VALUES,
-            ]),
-          ];
-          // Scan each field to its next admitted value before returning to a
-          // permissive sibling field. Only accepted variants consume replays.
-          while (fields.some((field) => field.cursor < candidates.length)) {
-            for (const field of fields) {
-              while (field.cursor < candidates.length) {
-                coverageCheckpoint();
-                const value = candidates[field.cursor++];
-                if (Object.is(value, event[field.field])) continue;
-                if (++probeBudget.probes > MAX_PROBES) return;
-                const nextEvent = { ...event, [field.field]: value };
-                let accepted = false;
-                try {
-                  accepted = Boolean(
-                    guard.run({
-                      context: assignment.context,
-                      event: nextEvent,
-                    }),
-                  );
-                } catch {
-                  coverageCheckpoint();
-                } finally {
-                  coverageCheckpoint();
-                }
-                if (!accepted) continue;
-                yield {
-                  event: nextEvent,
-                  satisfiable: true,
-                };
-                break;
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-  return;
-}
-/** The arm XState selects for one concrete invocation output and context. */
-function directlySelectedArm(
-  machine,
-  captain,
-  output,
-  context = coverageGuardContext(),
-) {
-  const event = {
-    ...invocationEvent(machine, captain, 'done'),
-    output,
-  };
-  return directlySelectedEventArm(
-    machine,
-    transitionArms(captain.invocation.onDone),
-    event,
-    context,
-  );
-}
-function directTargetRef(
-  machine,
-  refs,
-  captain,
-  output,
-  context = coverageGuardContext(),
-) {
-  const arms = transitionArms(captain.invocation.onDone);
-  const selected = directlySelectedArm(machine, captain, output, context);
-  if (selected === undefined) return undefined;
-  const target = rawArmTarget(arms[selected]);
-  return target === undefined
-    ? undefined
-    : stateRefForTarget(refs, target, captain.ref);
-}
-/*
- * Guard-satisfiability probing: a jumped-in actor carries the initial context,
- * so an arm guarded on accumulated state (e.g. a routing field set by an
- * earlier transition) cannot fire in the driven run. Such arms are checked
- * deterministically instead: candidate context/event values are mined from the
- * guard function's own source literals, and the arm is flagged only when no
- * bounded assignment satisfies it.
- */
-const GENERIC_VALUES = [
-  'coverage',
-  true,
-  false,
-  1,
-  ['coverage'],
-  COVERAGE_ENABLED_PLAYBOOKS,
-];
-const MAX_PROBES = 30_000;
-const MAX_SCRIPT_EXIT_STATUSES = 8;
-const PROBES_PER_TIMEOUT_MILLISECOND = 50;
-const COVERAGE_TIMEOUT_MARGIN_MS = 5_000;
-const MIN_COVERAGE_TEST_TIMEOUT_MS = 10_000;
-function minedLiterals(fn) {
-  let source;
-  try {
-    source = String(fn);
-  } catch {
-    coverageCheckpoint();
-    return [];
-  }
-  const literals = source.match(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g) ?? [];
-  return [...new Set(literals.map((literal) => literal.slice(1, -1)))];
-}
-// Routing-field values (e.g. a change origin or review subject) are bound at
-// helper call sites, invisible in the guard closures themselves; the module's
-// identifier-like string literals recover them without dragging prompt prose
-// into the candidate pool.
-const IDENTIFIER_LITERAL = /^[A-Za-z][A-Za-z0-9_-]*$/;
-// Bound comparisons (cycle limits, retry counters, exit statuses) route on
-// integers that neither the string miner nor the generic value pool supplies:
-// GENERIC_VALUES carries only 1, and minedLiterals matches quoted text alone. A
-// machine gating on `>= 2` or `=== 0` is therefore reported unsatisfiable purely
-// for want of a candidate. Mining the artifact's own integers recovers exactly
-// the bounds it routes on.
-function numericLiterals(sourceText) {
-  return [
-    ...new Set(
-      (sourceText.match(/(?<![\w.$])\d+(?![\w.$])/g) ?? []).map(Number),
-    ),
-  ];
-}
-/** Mines identifier-like string literals from an artifact's source text. */
-export function identifierLiterals(sourceText) {
-  const literals =
-    sourceText.match(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/g) ?? [];
-  return [
-    ...new Set(
-      literals
-        .map((literal) => literal.slice(1, -1))
-        .filter((literal) => IDENTIFIER_LITERAL.test(literal)),
-    ),
-  ];
-}
-/**
- * Reports whether a bounded search finds a context/output assignment under
- * which the guard passes, seeding candidate values from the guard's source and
- * the caller's extra candidates (typically the machine's state keys and the
- * artifact's identifier literals, since typed routing fields hold values that
- * guards compare against helper-bound constants).
- *
- * A conjunctive guard short-circuits, so each probe pass reveals at most one
- * new field read; the search deepens iteratively — assign a discovered field
- * each candidate value, re-probe for the next read — within a global probe
- * budget, and an exhausted budget reports unsatisfiable ("under probing").
- */
-export function guardSatisfiable(guard, baseOutput, extraValues = []) {
-  return (
-    probeGuardAssignment(
-      guard,
-      {},
-      [{ eventField: 'output', tag: 'o:', base: baseOutput }],
-      extraValues,
-    ) !== undefined
-  );
-}
-/**
- * Bound which slots of the concrete context can reach a guard. A closed arrow
- * binding can omit context completely or only read named slots. Scan every
- * mention independently, including comments: an ambiguous mention widens the
- * dependency to the whole record. This is only a cache eligibility test. The
- * guard still receives the original arguments during search and real replay.
- */
-function declaredContextSlots(fn) {
-  const source = Function.prototype.toString.call(fn);
-  const binding =
-    /^\s*\(\s*\{\s*((?:event|context)(?:\s*,\s*(?:event|context))?)\s*,?\s*\}\s*\)\s*=>/.exec(
-      source,
-    );
-  if (!binding) return undefined;
-  if (!binding[1].includes('context')) return [];
-  if (source.length > 65_536) return undefined;
-  const body = source.slice(binding[0].length);
-  if (/[^\p{ASCII}]|\\|\beval\b|\bdelete\b/u.test(body)) return undefined;
-  const keys = new Set();
-  for (const use of body.matchAll(/\bcontext\b/g)) {
-    const field = /^(?:\?\.|\.)([A-Za-z_$][\w$]*)/.exec(
-      body.slice(use.index + use[0].length),
-    );
-    if (!field) return undefined;
-    keys.add(field[1]);
-    if (keys.size > 128) return undefined;
-  }
-  return [...keys];
-}
-/** Capture fresh descriptors, preserving absence, flags, scalar types and order. */
-function declaredMissContext(predicates, context) {
-  if (utilTypes.isProxy(context)) return undefined;
-  const prototype = Object.getPrototypeOf(context);
-  if (prototype !== null && prototype !== Object.prototype) return undefined;
-  const namedKeys = new Set();
-  let wholeRecord = false;
-  for (const { implementation, params } of predicates) {
-    // The ordinary XState guard is a pure predicate of its inputs. A proxy
-    // implementation, computed parameters or an object parameter can carry
-    // dependencies this snapshot does not track.
-    if (
-      utilTypes.isProxy(implementation) ||
-      (params !== null &&
-        (typeof params === 'object' || typeof params === 'function'))
-    )
-      return undefined;
-    const fields = declaredContextSlots(implementation);
-    if (fields === undefined) wholeRecord = true;
-    else for (const field of fields) namedKeys.add(field);
-  }
-  // Whole-record observations include enumeration order even if another
-  // predicate in the same ordered arm also names one of the keys directly.
-  const keys = wholeRecord
-    ? new Set([...Reflect.ownKeys(context), ...namedKeys])
-    : namedKeys;
-  if (keys.size > 128) return undefined;
-  const slots = [];
-  for (const key of keys) {
-    const descriptor = Object.getOwnPropertyDescriptor(context, key);
-    if (descriptor === undefined) {
-      if (prototype !== null && key in prototype) return undefined;
-    } else if (
-      !('value' in descriptor) ||
-      (descriptor.value !== null && typeof descriptor.value === 'object') ||
-      typeof descriptor.value === 'function'
-    )
-      return undefined;
-    slots.push([key, descriptor]);
-  }
-  return { context: slots, nullPrototype: prototype === null };
-}
-function probeGuardAssignment(
-  guard,
-  fixedEvent,
-  payloads,
-  extraValues,
-  options = {},
-) {
-  const baseContext =
-    options.declaredResultFields === undefined
-      ? { ...(options.initialContext ?? {}) }
-      : overlaidObject(options.initialContext ?? {}, {});
-  // Guards are predicates over fixed seed objects. Snapshot their descriptors
-  // once within this probe, while keeping every candidate independently mutable
-  // and retaining accessors, prototypes and non-enumerable Error properties.
-  const bases = new WeakMap();
-  const overlay = (base, assigned) => {
-    let shape = bases.get(base);
-    if (shape === undefined) {
-      shape = {
-        prototype: Object.getPrototypeOf(base),
-        descriptors: Object.getOwnPropertyDescriptors(base),
-      };
-      const descriptors = shape.descriptors;
-      if (
-        (shape.prototype === Object.prototype || shape.prototype === null) &&
-        Reflect.ownKeys(descriptors).every((key) => {
-          const descriptor = Reflect.get(descriptors, key);
-          return (
-            'value' in descriptor &&
-            descriptor.enumerable === true &&
-            descriptor.configurable === true &&
-            descriptor.writable === true
-          );
-        })
-      ) {
-        // Define once from descriptors: never read seed getters or assign an
-        // own __proto__ through a setter. Spread only this private data seed.
-        shape.data = Object.create(Object.prototype, descriptors);
-      }
-      bases.set(base, shape);
-    }
-    const copy =
-      shape.data === undefined
-        ? Object.create(shape.prototype, shape.descriptors)
-        : { ...shape.data };
-    if (shape.data !== undefined && shape.prototype === null)
-      Object.setPrototypeOf(copy, null);
-    return Object.assign(copy, assigned);
-  };
-  // Guard-source literals first: the likeliest matches are tried earliest.
-  const values = [
-    ...new Set([...minedLiterals(guard), ...extraValues, ...GENERIC_VALUES]),
-  ];
-  const declaredCandidates = options.declaredResultFields?.length
-    ? [
-        ...new Set([
-          ...extraValues.flatMap((value) =>
-            typeof value === 'string' || Number.isSafeInteger(value)
-              ? [String(value)]
-              : [],
-          ),
-          ...(options.declaredCaptainResult
-            ? extraValues.filter(
-                (value) =>
-                  typeof value === 'boolean' ||
-                  (typeof value === 'number' && Number.isFinite(value)),
-              )
-            : []),
-        ]),
-      ]
-    : [];
-  const reachedContext =
-    (options.discoverPayloadShape === true ||
-      options.declaredResultFields !== undefined) &&
-    options.assignContext === false
-      ? Object.getOwnPropertyDescriptors(options.initialContext ?? {})
-      : undefined;
-  let reachedValues = 0;
-  const reachedCandidates = [];
-  const declaredValues = new Map();
-  const declaredDistinct = new Set();
-  const noteContextRead = (field, declaredField) => {
-    if (reachedContext === undefined || !Object.hasOwn(reachedContext, field))
-      return;
-    const descriptor = reachedContext[field];
-    if (!('value' in descriptor)) return;
-    const value = descriptor.value;
-    if (options.declaredResultFields !== undefined) {
-      // A declared placeholder already has a string shape. Associate only a
-      // following context read with that output field, rather than varying
-      // unrelated fields or spending the budget on initial preconditions.
-      if (
-        declaredField === undefined ||
-        typeof value !== 'string' ||
-        value === ''
-      )
-        return;
-      if (!declaredDistinct.has(value)) {
-        if (reachedValues >= 4) return;
-        reachedValues++;
-        declaredDistinct.add(value);
-      }
-      const candidates = declaredValues.get(declaredField) ?? [];
-      if (!candidates.includes(value)) {
-        candidates.push(value);
-        declaredValues.set(declaredField, candidates);
-      }
-      return;
-    }
-    if (
-      reachedValues >= 4 ||
-      !(
-        value === null ||
-        typeof value === 'string' ||
-        typeof value === 'boolean' ||
-        (typeof value === 'number' && Number.isFinite(value))
-      ) ||
-      values.some((candidate) => Object.is(candidate, value)) ||
-      reachedCandidates.some((candidate) => Object.is(candidate, value))
-    )
-      return;
-    reachedValues++;
-    reachedCandidates.push(value);
-  };
-  function* candidateValues(key, hasBaseline, baseline, deferBaseline = false) {
-    if (hasBaseline && !deferBaseline) yield baseline;
-    const guided = key.startsWith('o:')
-      ? declaredValues.get(key.slice(2))
-      : undefined;
-    if (guided !== undefined) {
-      for (let index = 0; index < guided.length; index++) {
-        if (guided[index] !== baseline) yield guided[index];
-      }
-      if (hasBaseline && deferBaseline) yield baseline;
-      return;
-    }
-    // A deeper failed candidate can reveal a fixed-context value needed by
-    // this field. On every resume, try new bounded hints before the static tail.
-    // Admission keeps the two pools disjoint; Object.is retains signed zero.
-    const triedReached = [];
-    let index = 0;
-    while (true) {
-      const hint = reachedCandidates.findIndex(
-        (value) =>
-          (!hasBaseline || value !== baseline) &&
-          !triedReached.some((tried) => Object.is(tried, value)),
-      );
-      if (hint !== -1) {
-        const value = reachedCandidates[hint];
-        triedReached.push(value);
-        yield value;
-        continue;
-      }
-      if (index === values.length) break;
-      const value = values[index++];
-      if (!hasBaseline || value !== baseline) yield value;
-    }
-    if (hasBaseline && deferBaseline) yield baseline;
-  }
-  const probeBudget = options.probeBudget ?? { probes: 0 };
-  const discovered = new Map();
-  const eventFor = (assignment) => {
-    let event = { ...fixedEvent };
-    for (const payload of payloads) {
-      if (payload.eventField === undefined) {
-        event = overlay(
-          overlay(payload.base, event),
-          assignment.payloads[payload.tag] ?? {},
-        );
-      } else {
-        event[payload.eventField] = overlay(
-          payload.base,
-          assignment.payloads[payload.tag] ?? {},
-        );
-      }
-    }
-    return event;
-  };
-  const passes = (assignment, predicate = guard) => {
-    coverageCheckpoint();
-    probeBudget.probes++;
-    try {
-      return Boolean(
-        predicate({ context: assignment.context, event: eventFor(assignment) }),
-      );
-    } catch {
-      coverageCheckpoint();
-      return false;
-    } finally {
-      coverageCheckpoint();
-    }
-  };
-  // Records the unassigned fields the guard reads under the given assignment.
-  const readsUnder = (
-    assignment,
-    discoverShape = false,
-    collectDeclared = false,
-  ) => {
-    coverageCheckpoint();
-    const reads = new Set();
-    // Enumeration also queries descriptors. Prefer semantic property reads so
-    // those incidental queries cannot starve the existing bounded search.
-    let descriptorRead;
-    const enumerated = new Set();
-    let declaredField;
-    const contextRead = (field) => {
-      noteContextRead(field, declaredField);
-      if (declaredField !== undefined && declaredValues.has(declaredField))
-        reads.add(`o:${declaredField}`);
-    };
-    // An earlier arm's fields cannot satisfy a false selected guard. Once that
-    // guard accepts, ordered reads can discover how to exclude the earlier arm.
-    // This concrete guidance check shares the existing acceptance-probe budget.
-    const selectedPending =
-      !discoverShape &&
-      options.discoverPayloadShape === true &&
-      options.payloadShapeGuard !== undefined &&
-      !passes(assignment, options.payloadShapeGuard);
-    if (probeBudget.probes > MAX_PROBES) return [];
-    let shapeTag;
-    let shapeWidth = 0;
-    const noteShapeField = (tag, field) => {
-      if (!discoverShape || tag !== shapeTag) return;
-      const fields = discovered.get(tag) ?? new Set();
-      fields.add(field);
-      discovered.set(tag, fields);
-    };
-    const recording = (base, assigned, tag, varyExisting = false) => {
-      const target = overlay(base, assigned);
-      if (tag === shapeTag) {
-        // These placeholders only expose reads behind a key-count predicate.
-        // They never enter an assignment or the real guard/replay evaluation.
-        let index = 0;
-        while (Object.keys(target).length < shapeWidth) {
-          const key = `__slc_probe_${index++}`;
-          if (!Object.hasOwn(target, key)) {
-            Object.defineProperty(target, key, {
-              value: null,
-              enumerable: true,
-              configurable: true,
-              writable: true,
-            });
-          }
-        }
-      }
-      return new Proxy(target, {
-        ownKeys(target) {
-          enumerated.add(tag);
-          return Reflect.ownKeys(target);
-        },
-        getOwnPropertyDescriptor(target, prop) {
-          const descriptor = Reflect.getOwnPropertyDescriptor(target, prop);
-          if (tag === 'c:' && typeof prop === 'string') contextRead(prop);
-          if (
-            tag !== 'c:' &&
-            typeof prop === 'string' &&
-            descriptor === undefined
-          ) {
-            // Ordinary descriptor reads guide values without inventing one.
-            reads.add(`${tag}${prop}`);
-            enumerated.add(tag);
-            noteShapeField(tag, prop);
-            // Discovery can follow a chain of Object.hasOwn checks without
-            // choosing semantic values. Only concrete evaluation may accept
-            // the resulting named shape; this descriptor never reaches replay.
-            if (discoverShape && tag === shapeTag) {
-              return {
-                value: null,
-                enumerable: true,
-                configurable: true,
-                writable: true,
-              };
-            }
-          }
-          if (
-            tag !== 'c:' &&
-            typeof prop === 'string' &&
-            descriptor !== undefined &&
-            'value' in descriptor &&
-            !discoverShape &&
-            shapeTag === undefined
-          ) {
-            if (
-              tag === 'o:' &&
-              options.declaredResultFields?.includes(prop) &&
-              !Object.hasOwn(assigned, prop)
-            ) {
-              declaredField = prop;
-              if (collectDeclared) descriptorRead = `o:${prop}`;
-            }
-            const payload = payloads.find((item) => item.tag === tag);
-            // An assigned field cannot guide another choice, but reading it
-            // must not erase an earlier unresolved descriptor-value hint.
-            if (
-              (varyExisting ||
-                payload?.varyExisting === true ||
-                payload?.shapeFields?.includes(prop)) &&
-              !Object.hasOwn(assigned, prop)
-            )
-              descriptorRead = `${tag}${prop}`;
-          }
-          return descriptor;
-        },
-        get(target, prop) {
-          if (typeof prop !== 'string') return undefined;
-          if (
-            tag !== 'c:' &&
-            (tag !== 'o:' || options.declaredResultFields === undefined) &&
-            !discoverShape &&
-            shapeTag === undefined
-          )
-            descriptorRead = undefined;
-          if (tag === 'c:') contextRead(prop);
-          else if (
-            tag === 'o:' &&
-            options.declaredResultFields?.includes(prop) &&
-            !Object.hasOwn(assigned, prop)
-          ) {
-            // An ordinary unassigned value read takes over the context hint.
-            // Fixed or assigned fields leave the latest unresolved field in place.
-            declaredField = prop;
-            if (collectDeclared) reads.add(`o:${prop}`);
-          }
-          if (prop in target) {
-            const payload = payloads.find((item) => item.tag === tag);
-            if (
-              (varyExisting ||
-                payload?.varyExisting === true ||
-                payload?.shapeFields?.includes(prop)) &&
-              !(prop in assigned)
-            ) {
-              reads.add(`${tag}${prop}`);
-            }
-            return target[prop];
-          }
-          reads.add(`${tag}${prop}`);
-          noteShapeField(tag, prop);
-          return undefined;
-        },
-        has(target, prop) {
-          if (typeof prop === 'string' && !(prop in target)) {
-            reads.add(`${tag}${prop}`);
-          }
-          return prop in target;
-        },
-      });
-    };
-    const trace = () => {
-      try {
-        let event = { ...fixedEvent };
-        for (const payload of payloads) {
-          if (payload.eventField === undefined) {
-            event = recording(
-              overlay(payload.base, event),
-              assignment.payloads[payload.tag] ?? {},
-              payload.tag,
-            );
-          } else {
-            event[payload.eventField] = recording(
-              payload.base,
-              assignment.payloads[payload.tag] ?? {},
-              payload.tag,
-            );
-          }
-        }
-        (discoverShape || shapeTag !== undefined || selectedPending
-          ? (options.payloadShapeGuard ?? guard)
-          : guard)({
-          context: recording(
-            baseContext,
-            assignment.contextOverrides,
-            'c:',
-            options.varyExistingContext === true,
-          ),
-          event,
-        });
-      } catch {
-        coverageCheckpoint();
-        // Reads observed before the throw still guide the search.
-      } finally {
-        coverageCheckpoint();
-      }
-    };
-    trace();
-    // Exact cardinality may short-circuit before any named property is read.
-    // Fixed-context reads cannot guide values, so they do not suppress padding.
-    // Explore only an observed payload enumeration, within the same four-field
-    // assignment bound. Context and fixed event fields remain unchanged.
-    if (
-      options.discoverPayloadShape === true &&
-      (discoverShape ||
-        ![...reads].some(
-          (key) =>
-            !key.startsWith('c:') ||
-            (options.assignContext !== false &&
-              !options.fixedContextFields?.includes(key.slice(2))),
-        ))
-    ) {
-      for (const payload of payloads) {
-        if (!enumerated.has(payload.tag)) continue;
-        shapeTag = payload.tag;
-        // Overriding existing default data keys preserves their enumerable set.
-        // New keys can encounter inherited setters; keep the original trials
-        // for those, event-level merges and descriptor-backed seeds.
-        const data = bases.get(payload.base)?.data;
-        const assigned = assignment.payloads[payload.tag] ?? {};
-        const unpaddedWidth =
-          payload.eventField !== undefined &&
-          data !== undefined &&
-          !Object.hasOwn(assigned, '__proto__') &&
-          Object.keys(assigned).every((key) => Object.hasOwn(data, key))
-            ? Object.keys(data).length
-            : undefined;
-        let previousWidth;
-        for (shapeWidth = 1; shapeWidth <= 4; shapeWidth++) {
-          coverageCheckpoint();
-          if (++probeBudget.probes > MAX_PROBES) return [...reads];
-          // Keep every logical trial's charge, but evaluate an identical
-          // guidance-only padding shape once within this payload/read pass.
-          // The first selected-shape trace remains separate from trace() above.
-          const width =
-            unpaddedWidth === undefined
-              ? undefined
-              : Math.max(unpaddedWidth, shapeWidth);
-          if (width !== undefined && width === previousWidth) continue;
-          previousWidth = width;
-          trace();
-        }
-      }
-    }
-    // An explicit assignable read is the next useful constraint. Descriptor
-    // queries made by enumeration are fallback guidance only when none remains.
-    return [
-      ...reads,
-      ...([...reads].some(
-        (key) =>
-          !key.startsWith('c:') ||
-          (options.assignContext !== false &&
-            !options.fixedContextFields?.includes(key.slice(2))),
-      )
-        ? []
-        : descriptorRead === undefined
-          ? []
-          : [descriptorRead]),
-    ];
-  };
-  const initial = {
-    context: baseContext,
-    contextOverrides: {},
-    payloads: {},
-  };
-  if (options.discoverPayloadShape === true) {
-    // Enrichment must not add an optional field to an already valid seed.
-    if (passes(initial)) return initial;
-    // Exact own-field tests may hide every semantic read. Learn their names
-    // once, then let ordinary value reads guide the same bounded search over
-    // a fresh JSON-safe shape rather than exhausting unrelated combinations.
-    readsUnder(initial, true);
-    payloads = payloads.map((payload) => {
-      const fields = discovered.get(payload.tag);
-      if (fields === undefined || fields.size > 4) return payload;
-      const shapeFields = [...fields].filter(
-        (field) => !Object.hasOwn(payload.base, field),
-      );
-      const base = overlay(payload.base, {});
-      for (const field of shapeFields) {
-        Object.defineProperty(base, field, {
-          value: null,
-          enumerable: true,
-          configurable: true,
-          writable: true,
-        });
-      }
-      return {
-        ...payload,
-        base,
-        shapeFields,
-      };
-    });
-  }
-  function* search(assignment, depth, deferred, declaredDepth) {
-    // Resume before evaluation so the other traversal shares every probe charge.
-    yield;
-    coverageCheckpoint();
-    if (probeBudget.probes >= MAX_PROBES) return undefined;
-    if (declaredDepth === undefined || depth === declaredDepth) {
-      if (passes(assignment)) return assignment;
-    }
-    if (depth >= (declaredDepth ?? 4)) return undefined;
-    // Each declared-output trace runs the original predicate for guidance.
-    // It shares the allowance with concrete evaluations across all depths.
-    if (
-      options.declaredResultFields !== undefined &&
-      ++probeBudget.probes > MAX_PROBES
-    )
-      return undefined;
-    for (const key of readsUnder(
-      assignment,
-      false,
-      declaredDepth !== undefined,
-    )) {
-      const tag = key.slice(0, 2);
-      const field = key.slice(2);
-      if (
-        options.declaredResultFields !== undefined &&
-        (tag !== 'o:' || !options.declaredResultFields.includes(field))
-      )
-        continue;
-      if (
-        tag === 'c:' &&
-        (options.assignContext === false ||
-          options.fixedContextFields?.includes(field))
-      )
-        continue;
-      const assigned =
-        tag === 'c:'
-          ? assignment.contextOverrides
-          : (assignment.payloads[tag] ?? {});
-      const payload = payloads.find((item) => item.tag === tag);
-      if (
-        payload?.shapeFields !== undefined &&
-        discovered.get(tag)?.has(field) &&
-        !payload.shapeFields.includes(field)
-      )
-        continue;
-      if (
-        payload?.shapeFields !== undefined &&
-        new Set([...payload.shapeFields, ...Object.keys(assigned), field])
-          .size > 4
-      )
-        continue;
-      const base = tag === 'c:' ? baseContext : payload?.base;
-      const hasBaseline =
-        base !== undefined && Object.prototype.hasOwnProperty.call(base, field);
-      const baseline = hasBaseline ? base[field] : undefined;
-      const candidates =
-        declaredDepth === undefined
-          ? candidateValues(
-              key,
-              hasBaseline,
-              baseline,
-              deferred &&
-                payload?.shapeFields?.includes(field) === true &&
-                baseline === null,
-            )
-          : new Set([
-              ...(declaredValues.get(field) ?? []),
-              ...declaredCandidates,
-            ]);
-      for (const value of candidates) {
-        coverageCheckpoint();
-        if (probeBudget.probes >= MAX_PROBES) return undefined;
-        if (declaredDepth !== undefined && value === baseline) continue;
-        const nextDepth = depth + (hasBaseline && value === baseline ? 0 : 1);
-        const next =
-          tag === 'c:'
-            ? {
-                ...assignment,
-                context: { ...assignment.context, [field]: value },
-                contextOverrides: { ...assigned, [field]: value },
-              }
-            : {
-                ...assignment,
-                payloads: {
-                  ...assignment.payloads,
-                  [tag]: {
-                    ...(assignment.payloads[tag] ?? {}),
-                    [field]: value,
-                  },
-                },
-              };
-        const found = yield* search(next, nextDepth, deferred, declaredDepth);
-        if (found !== undefined) return found;
-      }
-    }
-    return undefined;
-  }
-  if (options.declaredResultFields !== undefined) {
-    const arm = options.declaredArm;
-    const cache = coverageRuns.getStore()?.declaredMisses;
-    const predicates = arm?.guard.predicates;
-    const context =
-      cache && predicates && options.declaredResultFields.length > 0
-        ? declaredMissContext(predicates, options.initialContext ?? {})
-        : undefined;
-    // coverageArmResults constructs the fixed event and complete data seed.
-    // An object-valued field would share mutable data with the predicate.
-    const seed = Object.entries(payloads[0].base);
-    const evidence =
-      context &&
-      predicates &&
-      seed.every(([, value]) => typeof value === 'string')
-        ? {
-            predicates,
-            event: fixedEvent,
-            seed,
-            fields: options.declaredResultFields,
-            values: declaredCandidates,
-            allowance: MAX_PROBES - probeBudget.probes,
-            ...context,
-          }
-        : undefined;
-    const byArm = arm && cache?.get(arm.invocation);
-    const misses = arm && byArm?.get(arm.index);
-    coverageCheckpoint();
-    if (evidence && misses?.some((entry) => isDeepStrictEqual(entry, evidence)))
-      return undefined;
-    // The complete seed and the existing reached-string guidance go first.
-    // Then deepen one changed placeholder at a time under the same budget.
-    for (const limit of [undefined, 1, 2, 3, 4]) {
-      if (limit !== undefined && limit > options.declaredResultFields.length)
-        break;
-      const traversal = search(initial, 0, false, limit);
-      let step = traversal.next();
-      while (!step.done) step = traversal.next();
-      if (step.value !== undefined) return step.value;
-      if (probeBudget.probes >= MAX_PROBES) break;
-    }
-    coverageCheckpoint();
-    if (evidence && cache && arm) {
-      if (misses) misses.push(evidence);
-      else if (byArm) byArm.set(arm.index, [evidence]);
-      else cache.set(arm.invocation, new Map([[arm.index, [evidence]]]));
-    }
-    return undefined;
-  }
-  const shapes = payloads;
-  const slots = shapes.flatMap((payload, index) =>
-    (payload.shapeFields ?? []).map((field) => ({ index, field })),
-  );
-  if (slots.length > 4) return undefined;
-  // An observed own-field read may be an optional branch discriminator.
-  // Try at most sixteen concrete shapes, sharing the same probe budget.
-  for (
-    let mask = 0;
-    mask < 1 << slots.length && probeBudget.probes <= MAX_PROBES;
-    mask++
-  ) {
-    payloads = shapes.map((payload, index) => {
-      if (payload.shapeFields === undefined) return payload;
-      const fields = slots
-        .filter(
-          (slot, bit) => slot.index === index && (mask & (1 << bit)) !== 0,
-        )
-        .map((slot) => slot.field);
-      const base = overlay(payload.base, {});
-      for (const field of payload.shapeFields) {
-        if (!fields.includes(field)) delete base[field];
-      }
-      return { ...payload, base, shapeFields: fields };
-    });
-    const paired = payloads.some(
-      (payload) => (payload.shapeFields?.length ?? 0) > 0,
-    );
-    const continuations = [
-      search(initial, 0, false),
-      ...(paired ? [search(initial, 0, true)] : []),
-    ];
-    const active = continuations.map(() => true);
-    let found;
-    try {
-      while (active.some(Boolean) && found === undefined) {
-        for (let index = 0; index < continuations.length; index++) {
-          if (!active[index]) continue;
-          const step = continuations[index].next();
-          if (step.done) {
-            active[index] = false;
-            if (step.value !== undefined) {
-              found = step.value;
-              break;
-            }
-          }
-        }
-      }
-    } finally {
-      // Neither continuation may retain a suspended read across presence masks.
-      for (const continuation of continuations) continuation.return(undefined);
-    }
-    if (found === undefined) continue;
-    for (const payload of payloads) {
-      if (payload.shapeFields === undefined) continue;
-      found.payloads[payload.tag] = {
-        ...Object.fromEntries(
-          payload.shapeFields.map((field) => [field, null]),
-        ),
-        ...found.payloads[payload.tag],
-      };
-    }
-    return found;
-  }
-  return undefined;
-}
-function probeGuardSatisfiable(
-  guard,
-  fixedEvent,
-  payloads,
-  extraValues,
-  initialContext,
-) {
-  return (
-    probeGuardAssignment(guard, fixedEvent, payloads, extraValues, {
-      initialContext,
-      varyExistingContext: true,
-      fixedContextFields: ['enabledPlaybooks'],
-    }) !== undefined
-  );
-}
-function overlaidObject(base, assigned) {
-  const copy = Object.create(Object.getPrototypeOf(base));
-  Object.defineProperties(copy, Object.getOwnPropertyDescriptors(base));
-  Object.assign(copy, assigned);
-  return copy;
-}
-/**
- * Bounded guard probing with a fixed, real event surface. Only context and the
- * named nested payloads are assignable; event-level fields such as `type` and
- * `actorId` remain the values XState actually supplies.
- */
-function doneGuardSatisfiable(
-  guard,
-  event,
-  output,
-  extraValues,
-  fixedOutput = false,
-  initialContext,
-) {
-  return probeGuardSatisfiable(
-    guard.run,
-    fixedOutput ? { ...event, output } : event,
-    fixedOutput ? [] : [{ eventField: 'output', tag: 'o:', base: output }],
-    [...guard.probeValues, ...extraValues],
-    initialContext,
-  );
-}
-/** A concrete initialized-context/output assignment selecting one done arm. */
-function controllerDoneGuardAssignment(
-  guard,
-  event,
-  output,
-  extraValues,
-  initialContext,
-) {
-  return probeGuardAssignment(
-    guard.run,
-    event,
-    [{ eventField: 'output', tag: 'o:', base: output }],
-    [...guard.probeValues, ...extraValues],
-    { initialContext, varyExistingContext: true },
-  );
-}
-function errorGuardSatisfiable(
-  guard,
-  event,
-  error,
-  extraValues,
-  initialContext,
-) {
-  return probeGuardSatisfiable(
-    guard.run,
-    event,
-    [{ eventField: 'error', tag: 'r:', base: error, varyExisting: true }],
-    [...guard.probeValues, ...extraValues],
-    initialContext,
-  );
-}
-function isDescendantOf(ref, ancestor) {
-  return (
-    ref.path.length > ancestor.path.length &&
-    ancestor.path.every((part, index) => ref.path[index] === part)
-  );
-}
-/** Picks the initially active Captain leaf from each immediate parallel region. */
-function parallelBranchCaptains(parallel, refs, captains) {
-  const regions = refs.filter((ref) => ref.parent === parallel);
-  const selected = [];
-  for (const region of regions) {
-    const captain = captains.find((candidate) =>
-      targetEntersRef(refs, region, candidate.ref),
-    );
-    if (captain !== undefined) selected.push(captain);
-  }
-  return selected;
-}
-function repeatedParallelRoleFindings(refs, captains) {
-  const findings = [];
-  for (const parallel of refs.filter((ref) => ref.state.type === 'parallel')) {
-    const regions = refs.filter((ref) => ref.parent === parallel);
-    const priorRoles = new Set();
-    for (const region of regions) {
-      // Sequential appearances inside one region are never concurrent. Fold
-      // the complete descendant region to a set, then compare across siblings;
-      // nested parallel descendants are therefore visible to their ancestors
-      // and are also checked independently at their own parallel boundary.
-      const regionRoles = new Set(
-        captains.flatMap((captain) => {
-          if (
-            captain.binding.actor !== 'player' ||
-            (!sameStateRef(captain.ref, region) &&
-              !isDescendantOf(captain.ref, region))
-          ) {
-            return [];
-          }
-          const role = captain.binding.role?.trim().toLowerCase();
-          return role === undefined || role === '' ? [] : [role];
-        }),
-      );
-      for (const role of regionRoles) {
-        if (priorRoles.has(role)) {
-          findings.push(
-            `parallel state ${parallel.stableId} repeats canonical role ${role}`,
-          );
-        }
-      }
-      for (const role of regionRoles) priorRoles.add(role);
-    }
-  }
-  return [...new Set(findings)];
-}
-function scriptedOutputs(entries) {
-  const calls = new Map();
-  const byState = new Map(
-    entries.map(({ captain, output }) => [
-      captainPublicStateId(captain),
-      output,
-    ]),
-  );
-  const bySource = new Map(
-    entries.map(({ captain, output }) => [captain.binding.sourceItem, output]),
-  );
-  return {
-    calls,
-    script: (input) => {
-      const stateId =
-        typeof input.stateId === 'string' ? input.stateId : undefined;
-      const sourceItem =
-        typeof input.sourceItem === 'string' ? input.sourceItem : undefined;
-      const key = stateId ?? sourceItem;
-      const output =
-        (stateId === undefined ? undefined : byState.get(stateId)) ??
-        (sourceItem === undefined ? undefined : bySource.get(sourceItem));
-      if (key === undefined || output === undefined) return null;
-      const count = (calls.get(key) ?? 0) + 1;
-      calls.set(key, count);
-      return count === 1 ? output : null;
-    },
-  };
-}
-function callCount(calls, captain) {
-  return (
-    calls.get(captainPublicStateId(captain)) ??
-    calls.get(captain.binding.sourceItem) ??
-    0
-  );
-}
-/** One public drive or the actual initialized state, never a private jump. */
-function childCoverageDrive(machine, refs, ref, targetId, candidates) {
-  const interrupt = interruptDriveForRef(
-    machine,
-    refs,
-    ref,
-    targetId,
-    candidates,
-  );
-  const alternatives = entryDrivesForRef(
-    machine,
-    refs,
-    ref,
-    candidates,
-    initializedMachineContext(machine),
-  );
-  // A valid interrupt need not preserve every public entry's reached context.
-  if (interrupt.satisfiable) return { drive: interrupt, alternatives };
-  const entry = alternatives.next();
-  if (!entry.done) return { drive: entry.value, alternatives };
-  return initialActiveRefs(machine.config, refs).some((active) =>
-    sameStateRef(active, ref),
-  )
-    ? {}
-    : undefined;
-}
-function regionFinished(region, refs, snapshot) {
-  if (region.state.type === 'final') return atState(region)(snapshot);
-  const children = refs.filter((ref) => ref.parent === region);
-  return region.state.type === 'parallel'
-    ? children.length > 0 &&
-        children.every((child) => regionFinished(child, refs, snapshot))
-    : children.some(
-        (child) => child.state.type === 'final' && atState(child)(snapshot),
-      );
-}
-/** A scheduling hint only: unsupported data never compares equal or loses a path. */
-function questionProgressSnapshot(context) {
-  let visits = 0;
-  let textSize = 0;
-  const active = new Set();
-  const copies = new Map();
-  const unsupported = Symbol('unsupported');
-  const copy = (value, depth) => {
-    if (++visits > 128 || depth > 8) throw unsupported;
-    if (typeof value === 'string') {
-      textSize += value.length;
-      if (textSize > 65536) throw unsupported;
-    }
-    if (
-      value === null ||
-      ['undefined', 'boolean', 'number', 'string', 'bigint'].includes(
-        typeof value,
-      )
-    )
-      return value;
-    if (
-      typeof value !== 'object' ||
-      utilTypes.isProxy(value) ||
-      active.has(value)
-    )
-      throw unsupported;
-    const previous = copies.get(value);
-    if (previous !== undefined) return previous;
-    const prototype = Object.getPrototypeOf(value);
-    if (
-      prototype !== Object.prototype &&
-      prototype !== null &&
-      prototype !== Array.prototype
-    )
-      throw unsupported;
-    const keys = Reflect.ownKeys(value);
-    if (keys.length > 128) throw unsupported;
-    if (
-      Array.isArray(value) &&
-      (value.length > 127 || keys.length !== value.length + 1)
-    )
-      throw unsupported;
-    const result = Array.isArray(value) ? [] : Object.create(prototype);
-    copies.set(value, result);
-    active.add(value);
-    for (const key of keys) {
-      if (typeof key !== 'string') throw unsupported;
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
-      if (descriptor === undefined || !('value' in descriptor))
-        throw unsupported;
-      Object.defineProperty(result, key, {
-        ...descriptor,
-        value: copy(descriptor.value, depth + 1),
-      });
-    }
-    active.delete(value);
-    return result;
-  };
-  try {
-    return { value: copy(context, 0) };
-  } catch {
-    return undefined;
-  }
-}
-/** The source region when the two invocations can be active concurrently. */
-function parallelSiblingRegion(machine, source, other) {
-  for (let region = source; region; region = region.parent) {
-    const parent = region.parent;
-    if (
-      (parent?.state ?? machine.config).type === 'parallel' &&
-      (parent === undefined || isDescendantOf(other, parent)) &&
-      !sameStateRef(other, region) &&
-      !isDescendantOf(other, region)
-    )
-      return region;
-  }
-  return undefined;
-}
-function coverageNodeKey(node) {
-  return `${stateRefKey(node.value.ref)}:${node.value.invocationIndex}`;
-}
-function coverageNodes(captains, playbooks) {
-  return [
-    ...captains.map((value) => ({ kind: 'acting', value })),
-    ...playbooks.map((value) => ({ kind: 'child', value })),
-  ];
-}
-function observedTransition(
-  machine,
-  transitions,
-  source,
-  eventType,
-  armIndex,
-  target,
-) {
-  const sourceId = resolvedStateNode(machine, source)?.id;
-  const targetId = resolvedStateNode(machine, target)?.id;
-  return sourceId === undefined || targetId === undefined
-    ? undefined
-    : transitions.find(
-        (transition) =>
-          transition.sourceId === sourceId &&
-          transition.event?.type === eventType &&
-          transition.armIndex === armIndex &&
-          transition.targetIds.includes(targetId),
-      );
-}
-/** Require the indicated final entry and the subsequent ordered parent join. */
-async function completeParallelJoin(machine, actor, pending, result, join) {
-  const { parallel, final, target, armIndex, completion } = join;
-  const parallelId = resolvedStateNode(machine, parallel)?.id;
-  const finalId = resolvedStateNode(machine, final)?.id;
-  if (parallelId === undefined || finalId === undefined) return false;
-  const before = actor.coverageTransitions.length;
-  pending.complete(result);
-  const finished = await settle(
-    actor,
-    () =>
-      actor.coverageTransitions
-        .slice(before)
-        .some((transition) => transition.event?.type === completion.eventType),
-    PARALLEL_SETTLE_MS,
-  );
-  if (!finished || actor.getSnapshot().status === 'error') return false;
-  const observed = actor.coverageTransitions.slice(before);
-  const entered = observedTransition(
-    machine,
-    observed,
-    pending.node.value.ref,
-    completion.eventType,
-    completion.armIndex,
-    final,
-  );
-  return (
-    entered?.enteredFinalIds?.includes(finalId) === true &&
-    observedTransition(
-      machine,
-      observed.slice(observed.indexOf(entered) + 1),
-      parallel,
-      `xstate.done.state.${parallelId}`,
-      armIndex,
-      target,
-    ) !== undefined
-  );
-}
-/** The exact ordered output candidates used both for entry and target arms. */
-function coverageArmResults(
-  machine,
-  node,
-  outcome,
-  armIndex,
-  context,
-  input,
-  candidates,
-  dynamicTarget,
-  requiredResult,
-  includeBare = false,
-  firstOnly = false,
-) {
-  const arms = transitionArms(node.value.invocation[outcome]);
-  const guard = orderedArmPredicate(machine, arms, armIndex);
-  if (guard === undefined) return [];
-  const { declaredResultValues, controllerMachine } = coverageRuns.getStore();
-  const declaredCaptainResult =
-    node.kind === 'acting' &&
-    node.value.binding.actor === 'captain' &&
-    !controllerMachine;
-  const selectedGuard = resolveGuard(machine, armGuard(arms[armIndex]));
-  const shapeGuard =
-    node.kind === 'child' && outcome === 'onDone'
-      ? selectedGuard?.run
-      : undefined;
-  const childValues =
-    node.kind === 'child' && outcome === 'onDone'
-      ? [{ name: 'Error', message: 'coverage: child failure' }]
-      : [];
-  const actorId = invocationActorId(machine, node.value);
-  const event = {
-    type: `xstate.${outcome === 'onDone' ? 'done' : 'error'}.actor.${actorId}`,
-    actorId,
-  };
-  const bases =
-    outcome === 'onError'
-      ? node.kind === 'child'
-        ? [
-            nestedFailure(
-              typeof input.playbookId === 'string'
-                ? input.playbookId
-                : COVERAGE_PLAYBOOK_ID,
-            ),
-            nestedAborted(
-              typeof input.playbookId === 'string'
-                ? input.playbookId
-                : COVERAGE_PLAYBOOK_ID,
-            ),
-            nestedFailureTerminal(
-              typeof input.playbookId === 'string'
-                ? input.playbookId
-                : COVERAGE_PLAYBOOK_ID,
-            ),
-            new Error('coverage: generic nested playbook failure'),
-          ]
-        : [new Error('coverage: forced captain failure')]
-      : node.kind === 'child'
-        ? [{}, nestedSuccessOutput(), { invalidCoverageOutput: undefined }]
-        : (requiredResult === undefined
-            ? Object.keys(node.value.binding.result)
-            : [requiredResult]
-          ).flatMap((key) =>
-            resultOutputCandidates(
-              node.value.binding,
-              key,
-              selectedGuard,
-              guard,
-            ).map((output) => ({
-              ...output,
-              ...(dynamicTarget === undefined ||
-              node.value.binding.actor === 'script'
-                ? {}
-                : {
-                    [dynamicTarget.playbookIdContext]: COVERAGE_PLAYBOOK_ID,
-                    [dynamicTarget.textContext]: COVERAGE_PLAYBOOK_INPUT,
-                  }),
-            })),
-          );
-  if (
-    includeBare &&
-    node.kind === 'acting' &&
-    node.value.binding.actor !== 'script' &&
-    outcome === 'onDone'
-  ) {
-    bases.push(
-      ...Object.keys(node.value.binding.result).map((guard) => ({ guard })),
-    );
-  }
-  const results = [];
-  for (const base of bases) {
-    coverageCheckpoint();
-    if (
-      node.kind === 'acting' &&
-      node.value.binding.actor === 'script' &&
-      outcome === 'onDone'
-    ) {
-      if (
-        directlySelectedEventArm(
-          machine,
-          arms,
-          { ...event, output: base },
-          context,
-        ) === armIndex
-      ) {
-        results.push(base);
-        if (firstOnly) return results;
-      }
-      continue;
-    }
-    const output = base;
-    const description =
-      node.kind === 'acting' && outcome === 'onDone'
-        ? node.value.binding.result[String(output.guard)]
-        : undefined;
-    // The separate bare question seed audits malformed completions at a
-    // defensive arm. It never drives a declared result or a predecessor.
-    const bareQuestion =
-      includeBare &&
-      output.guard === NEEDS_BOSS_REPLY &&
-      !Object.hasOwn(output, 'question');
-    const fields =
-      !bareQuestion &&
-      description !== undefined &&
-      OUTPUT_CLAUSE.test(description)
-        ? requiredFields(description).filter(
-            (field) =>
-              field !== 'guard' && output[field] === `coverage:${field}`,
-          )
-        : undefined;
-    const assignment = probeGuardAssignment(
-      guard.run,
-      event,
-      [
-        {
-          eventField: outcome === 'onDone' ? 'output' : 'error',
-          tag: outcome === 'onDone' ? 'o:' : 'r:',
-          base,
-          ...(outcome === 'onError' ? { varyExisting: true } : {}),
-        },
-      ],
-      fields?.length
-        ? [
-            ...(selectedGuard?.probeValues ?? []),
-            ...guard.probeValues,
-            ...GENERIC_VALUES,
-            ...declaredResultValues,
-          ]
-        : [
-            ...guard.probeValues,
-            ...GENERIC_VALUES,
-            ...candidates,
-            ...childValues,
-          ],
-      {
-        initialContext: context,
-        assignContext: false,
-        discoverPayloadShape: node.kind === 'child' && outcome === 'onDone',
-        declaredResultFields: fields,
-        declaredCaptainResult,
-        declaredArm: {
-          invocation: node.value.invocation,
-          index: armIndex,
-          guard,
-        },
-        ...(shapeGuard === undefined ? {} : { payloadShapeGuard: shapeGuard }),
-      },
-    );
-    if (assignment !== undefined) {
-      results.push(
-        assignedPayload(base, assignment, outcome === 'onDone' ? 'o:' : 'r:'),
-      );
-      if (firstOnly) return results;
-    }
-  }
-  // The public successful child envelope may omit output entirely. Probe that
-  // one concrete value without object synthesis or mutable reached context.
-  if (
-    node.kind === 'child' &&
-    outcome === 'onDone' &&
-    probeGuardAssignment(guard.run, { ...event, output: undefined }, [], [], {
-      initialContext: context,
-      assignContext: false,
-    }) !== undefined
-  )
-    results.push(undefined);
-  return results;
-}
-/** Replay every prefix transition; no persisted private-state restoration. */
-async function replayCoveragePath(machine, nodes, path, controllerRoute) {
-  const gate = { armed: path.drive === undefined };
-  let expected = path.root;
-  let downstream;
-  const pending = new Map();
-  const questionContexts = new Map();
-  const script = (input, actorId) => {
-    if (downstream !== undefined) return downstream(input, actorId);
-    const node = nodes.find(
-      (candidate) => invocationActorId(machine, candidate.value) === actorId,
-    );
-    if (
-      !gate.armed ||
-      node === undefined ||
-      (coverageNodeKey(node) !== coverageNodeKey(expected) &&
-        (controllerRoute !== undefined ||
-          parallelSiblingRegion(machine, node.value.ref, expected.value.ref) ===
-            undefined))
-    )
-      return null;
-    const stateId =
-      node.kind === 'acting'
-        ? captainPublicStateId(node.value)
-        : node.value.ref.stableId;
-    // A flat acting binding may use its node id instead of an input stateId.
-    const flatBinding =
-      controllerRoute === undefined &&
-      node.kind === 'acting' &&
-      node.value.binding.actor !== 'script' &&
-      node.value.ref.path.length === 1 &&
-      input.stateId === undefined &&
-      input.sourceItem === node.value.binding.sourceItem;
-    if (
-      (input.stateId !== stateId && !flatBinding) ||
-      (controllerRoute && input.parsedDecision !== undefined)
-    )
-      return null;
-    return new Promise((complete) => {
-      pending.set(coverageNodeKey(node), { node, input, complete });
-    });
-  };
-  const actor = controllerRoute
-    ? makeControllerActor(controllerRoute, script, path.witness?.input)
-    : makeActor(machine, script, script, undefined, path.witness?.input);
-  gate.armed = true;
-  if (path.drive !== undefined) actor.send(path.drive.event);
-  for (const event of path.witness?.events ?? []) {
-    coverageCheckpoint();
-    pending.clear();
-    actor.send(event);
-    await coverageYield(true);
-  }
-  const currentInvocation = () => pending.get(coverageNodeKey(expected));
-  const wait = () =>
-    settle(
-      actor,
-      (snapshot) =>
-        (currentInvocation() !== undefined &&
-          atState(expected.value.ref)(snapshot)) ||
-        snapshot.status === 'done' ||
-        snapshot.status === 'error',
-      PARALLEL_SETTLE_MS,
-    );
-  let completedPrefix = true;
-  for (const step of path.steps) {
-    await coverageYield();
-    await wait();
-    const current = pending.get(coverageNodeKey(step.node));
-    if (
-      current === undefined ||
-      !atState(step.node.value.ref)(actor.getSnapshot())
-    ) {
-      completedPrefix = false;
-      break;
-    }
-    const questionContext =
-      step.questionWait === undefined
-        ? undefined
-        : questionProgressSnapshot(actor.getSnapshot().context);
-    pending.delete(coverageNodeKey(step.node));
-    expected = step.next;
-    if (step.siblingCompletion !== undefined) {
-      const { target, eventType, armIndex } = step.siblingCompletion;
-      const before = actor.coverageTransitions.length;
-      const continuing = currentInvocation();
-      current.complete(step.result);
-      if (
-        continuing === undefined ||
-        !(await settle(
-          actor,
-          (snapshot) =>
-            currentInvocation() === continuing &&
-            atState(expected.value.ref)(snapshot) &&
-            atState(target)(snapshot) &&
-            observedTransition(
-              machine,
-              actor.coverageTransitions.slice(before),
-              step.node.value.ref,
-              eventType,
-              armIndex,
-              target,
-            ) !== undefined,
-          PARALLEL_SETTLE_MS,
-        ))
-      ) {
-        completedPrefix = false;
-        break;
-      }
-    } else if (step.interrupt !== undefined) {
-      const before = actor.coverageTransitions.length;
-      actor.send(step.interrupt.event);
-      if (
-        !actor.coverageTransitions
-          .slice(before)
-          .some(
-            (transition) =>
-              transition.root &&
-              transition.armIndex === step.interrupt.armIndex &&
-              transition.event === step.interrupt.event &&
-              transition.targetIds.includes(step.interrupt.targetId),
-          )
-      ) {
-        completedPrefix = false;
-        break;
-      }
-    } else if (step.join !== undefined) {
-      if (
-        !(await completeParallelJoin(
-          machine,
-          actor,
-          current,
-          step.result,
-          step.join,
-        ))
-      ) {
-        completedPrefix = false;
-        break;
-      }
-    } else
-      current.complete(
-        controllerRoute ? structuredClone(step.result) : step.result,
-      );
-    if (step.questionWait !== undefined) {
-      if (
-        !(await settle(actor, atState(step.questionWait), PARALLEL_SETTLE_MS))
-      ) {
-        completedPrefix = false;
-        break;
-      }
-      const questioning = step.node.value;
-      if (
-        reachedBossQuestionFinding(machine, questioning, actor, step.result) !==
-        undefined
-      ) {
-        completedPrefix = false;
-        break;
-      }
-      questionContexts.set(coverageNodeKey(step.next), questionContext);
-      actor.send({
-        type: BOSS_REPLY_EVENT,
-        questionId: captainPublicStateId(questioning),
-        answer: 'Proceed as planned.',
-      });
-    }
-  }
-  await wait();
-  const snapshot = actor.getSnapshot();
-  const arrived = currentInvocation();
-  const failure = actor.coverageErrors.find(
-    ({ eventType }) =>
-      eventType ===
-      `xstate.error.actor.${invocationActorId(machine, expected.value)}`,
-  );
-  const inputError = failure !== undefined ? failure.error : snapshot.error;
-  return {
-    actor,
-    questionContexts,
-    siblingInvocations: completedPrefix
-      ? [...pending.values()].filter(
-          (invocation) =>
-            invocation !== arrived &&
-            atState(invocation.node.value.ref)(snapshot),
-        )
-      : [],
-    continueWith(script) {
-      downstream = script;
-    },
-    ...(!completedPrefix ||
-    arrived === undefined ||
-    !atState(expected.value.ref)(snapshot)
-      ? {}
-      : { pending: arrived }),
-    ...(failure !== undefined || snapshot.status === 'error'
-      ? { inputFailure: coverageErrorMessage(inputError) }
-      : {}),
-  };
-}
-/** Distances order admitted paths; only a replay can establish an edge. */
-function predecessorDistances(incoming, target, tried) {
-  const distance = new Map([[target, 0]]);
-  for (const [next, depth] of distance) {
-    for (const predecessor of incoming.get(next) ?? []) {
-      if (next === target && tried.has(predecessor)) continue;
-      if (!distance.has(predecessor)) distance.set(predecessor, depth + 1);
-    }
-  }
-  return distance;
-}
-/** Keep the rotation and budget shared by every path, including lazy entries. */
-class CoverageFrontier {
-  target;
-  distances;
-  families;
-  cursor = 0;
-  constructor(roots, target, distances) {
-    this.target = target;
-    this.distances = distances;
-    const families = new Map();
-    for (const root of roots) {
-      const key = coverageNodeKey(root.root);
-      const family = families.get(key) ?? {
-        paths: [],
-        tried: new Set(),
-      };
-      family.paths.push(root);
-      families.set(key, family);
-    }
-    this.families = [...families.values()];
-  }
-  priority(path, family) {
-    const last = path.steps.at(-1);
-    if (!last || path.fifoOnly) return Infinity;
-    const next = coverageNodeKey(last.next);
-    const source = coverageNodeKey(last.node);
-    if (next === this.target) {
-      if (last.questionWait || !family.tried.has(source)) return -1;
-      return this.distances.size + 1;
-    }
-    if (family.distances) {
-      const to = family.distances.get(next) ?? Infinity;
-      if (to < (family.distances.get(source) ?? Infinity)) return to;
-    }
-    return Infinity;
-  }
-  take() {
-    for (let scanned = 0; scanned < this.families.length; scanned++) {
-      const family = this.families[this.cursor];
-      this.cursor = (this.cursor + 1) % this.families.length;
-      let best = -1;
-      let bestPriority = Infinity;
-      for (const [index, path] of family.paths.entries()) {
-        const priority = this.priority(path, family);
-        if (best < 0 || priority < bestPriority) {
-          best = index;
-          bestPriority = priority;
-        }
-      }
-      if (best >= 0) return { family, path: family.paths.splice(best, 1)[0] };
-    }
-    return undefined;
-  }
-}
-/** Finite path replay, including bounded canonical question/reply revisits. */
-async function searchCoverageEntry(
-  machine,
-  target,
-  refs,
-  captains,
-  playbooks,
-  candidates,
-  check,
-  controller,
-  parallelJoin,
-) {
-  const runBudget = coverageRuns.getStore().coverage;
-  const budget = {
-    ...runBudget,
-    maxAttempts: parallelJoin?.maxAttempts ?? runBudget.maxAttempts,
-  };
-  const nodes = coverageNodes(captains, playbooks);
-  const nodesForTarget = (raw, source) => {
-    const targetName = rawArmTarget(raw);
-    const targetRef =
-      targetName === undefined
-        ? undefined
-        : stateRefForTarget(refs, targetName, source);
-    return nodes.filter((node) =>
-      targetEntersRef(refs, targetRef, node.value.ref),
-    );
-  };
-  const successorsForCompletion = (node, outcome, arm, armIndex) => {
-    const source = node.value.ref;
-    const successors = nodesForTarget(arm, source).map((next) => ({ next }));
-    const rawTarget = rawArmTarget(arm);
-    const final =
-      rawTarget === undefined
-        ? undefined
-        : stateRefForTarget(refs, rawTarget, source);
-    const parallel = final?.parent?.parent;
-    if (final?.state.type !== 'final' || parallel?.state.type !== 'parallel')
-      return successors;
-    const eventType = `xstate.${outcome === 'onDone' ? 'done' : 'error'}.actor.${invocationActorId(machine, node.value)}`;
-    for (const [index, joinArm] of transitionArms(
-      parallel.state.onDone,
-    ).entries()) {
-      const name = rawArmTarget(joinArm);
-      const target =
-        name === undefined
-          ? undefined
-          : stateRefForTarget(refs, name, parallel);
-      if (target === undefined) continue;
-      for (const next of nodesForTarget(joinArm, parallel))
-        successors.push({
-          next,
-          join: {
-            parallel,
-            final,
-            target,
-            armIndex: index,
-            completion: { eventType, armIndex },
-          },
-        });
-    }
-    return successors;
-  };
-  const targetKey = coverageNodeKey(target);
-  const incoming = new Map();
-  for (const node of nodes) {
-    for (const outcome of ['onDone', 'onError']) {
-      for (const [index, arm] of transitionArms(
-        node.value.invocation[outcome],
-      ).entries()) {
-        for (const { next } of successorsForCompletion(
-          node,
-          outcome,
-          arm,
-          index,
-        )) {
-          const key = coverageNodeKey(next);
-          if (!incoming.has(key)) incoming.set(key, new Set());
-          incoming.get(key).add(coverageNodeKey(node));
-        }
-      }
-    }
-  }
-  const distance = predecessorDistances(incoming, targetKey, new Set());
-  const rootInterruptArms = transitionArms(
-    (machine.config.on ?? {})[INTERRUPT_EVENT],
-  );
-  const canInterrupt = rootInterruptArms.some((arm) =>
-    nodesForTarget(arm, target.value.ref).some((next) =>
-      distance.has(coverageNodeKey(next)),
-    ),
-  );
-  const reachable = canInterrupt
-    ? new Set(nodes.map(coverageNodeKey))
-    : distance;
-  const terminalJoinPath =
-    parallelJoin !== undefined &&
-    rootInterruptArms.length === 0 &&
-    !(
-      target.kind === 'acting' &&
-      Object.hasOwn(target.value.binding.result, NEEDS_BOSS_REPLY)
-    ) &&
-    ![...incoming].some(
-      ([next, sources]) => reachable.has(next) && sources.has(targetKey),
-    );
-  const roots = [];
-  for (const node of [
-    target,
-    ...nodes.filter(
-      (node) => coverageNodeKey(node) !== coverageNodeKey(target),
-    ),
-  ]) {
-    if (!reachable.has(coverageNodeKey(node))) continue;
-    const entry = childCoverageDrive(
-      machine,
-      refs,
-      node.value.ref,
-      node.kind === 'acting'
-        ? captainInterruptTarget(node.value)
-        : interruptTargetForRef(node.value.ref, node.value.ref.stableId),
-      candidates,
-    );
-    if (entry !== undefined) roots.push({ root: node, ...entry, steps: [] });
-  }
-  for (const node of nodes) {
-    if (!reachable.has(coverageNodeKey(node))) continue;
-    for (const witness of coverageRuns.getStore()?.witnesses ?? []) {
-      if (
-        controller !== undefined &&
-        witness.events.some(isControllerInjection)
-      )
-        continue;
-      if (witness.events.length <= budget.maxInvocations)
-        roots.unshift({ root: node, steps: [], witness });
-    }
-  }
-  const frontier = new CoverageFrontier(roots, targetKey, distance);
-  const attempts = controller?.attempts ??
-    parallelJoin?.attempts ?? { used: 0 };
-  const depthLimit = `exhausted ${budget.maxInvocations}-invocation path depth`;
-  const attemptLimit = `exhausted ${budget.maxAttempts}-attempt path budget`;
-  let entered = false;
-  let covered = false;
-  const limitations = new Set();
-  let unsupportedSiblingCompletion = false;
-  let inputFailure;
-  while (attempts.used < budget.maxAttempts) {
-    await coverageYield();
-    const selected = frontier.take();
-    if (!selected) break;
-    const { path, family } = selected;
-    attempts.used++;
-    let replay = await replayCoveragePath(
-      machine,
-      nodes,
-      path,
-      controller?.route,
-    );
-    try {
-      if (replay.inputFailure !== undefined) inputFailure = replay.inputFailure;
-      if (
-        replay.pending !== undefined &&
-        coverageNodeKey(replay.pending.node) === targetKey &&
-        (parallelJoin?.ready(replay.actor.getSnapshot()) ?? true)
-      ) {
-        entered = true;
-        const depth =
-          path.steps.length + (path.witness?.events.length ?? 0) + 1;
-        if (parallelJoin !== undefined && depth > budget.maxInvocations) {
-          limitations.add(depthLimit);
-          continue;
-        }
-        if (
-          await check(replay.actor, replay.pending, {
-            depth,
-            continueWith: replay.continueWith,
-            retry: async () => {
-              if (attempts.used >= budget.maxAttempts) return undefined;
-              replay.actor.stop();
-              attempts.used++;
-              replay = await replayCoveragePath(
-                machine,
-                nodes,
-                path,
-                controller?.route,
-              );
-              return replay.pending === undefined
-                ? undefined
-                : { actor: replay.actor, pending: replay.pending };
-            },
-          })
-        ) {
-          covered = true;
-          return { covered, entered };
-        } else {
-          const last = path.steps.at(-1);
-          if (
-            last &&
-            !last.questionWait &&
-            !last.interrupt &&
-            !last.siblingCompletion
-          ) {
-            const predecessor = coverageNodeKey(last.node);
-            if (!family.tried.has(predecessor)) {
-              family.tried.add(predecessor);
-              family.distances = predecessorDistances(
-                incoming,
-                targetKey,
-                family.tried,
-              );
-            }
-          }
-        }
-        // No re-entry is needed if the last branch has no way back to
-        // this join and no other pending invocation can change its context.
-        if (terminalJoinPath && replay.siblingInvocations.length === 0)
-          continue;
-        // A target check may have completed its actor. Re-enter the same
-        // authored prefix before considering successors, charging that replay
-        // against the same attempt limit.
-        replay.actor.stop();
-        if (attempts.used >= budget.maxAttempts) {
-          if (parallelJoin === undefined) limitations.add(attemptLimit);
-          break;
-        }
-        attempts.used++;
-        replay = await replayCoveragePath(
-          machine,
-          nodes,
-          path,
-          controller?.route,
-        );
-      }
-      const pending = replay.pending;
-      if (pending === undefined) {
-        family.distances ??= distance;
-        continue;
-      }
-      const node = pending.node;
-      const snapshot = replay.actor.getSnapshot();
-      const context = snapshot.context;
-      const nextSteps = [];
-      for (const [armIndex, arm] of rootInterruptArms.entries()) {
-        for (const next of nodesForTarget(arm, node.value.ref)) {
-          if (coverageNodeKey(next) !== coverageNodeKey(target)) continue;
-          if (!reachable.has(coverageNodeKey(next))) continue;
-          const drive = interruptDriveForRef(
-            machine,
-            refs,
-            next.value.ref,
-            next.kind === 'acting'
-              ? captainInterruptTarget(next.value)
-              : interruptTargetForRef(next.value.ref, next.value.ref.stableId),
-            candidates,
-            armIndex,
-            context,
-          );
-          if (!drive.satisfiable) continue;
-          const rawTarget = rawArmTarget(arm);
-          const targetRef =
-            rawTarget === undefined
-              ? undefined
-              : stateRefForTarget(refs, rawTarget);
-          const targetId =
-            targetRef === undefined
-              ? undefined
-              : resolvedStateNode(machine, targetRef)?.id;
-          if (targetId !== undefined)
-            nextSteps.push({
-              node,
-              result: undefined,
-              next,
-              interrupt: { event: drive.event, armIndex, targetId },
-            });
-        }
-      }
-      for (const outcome of ['onDone', 'onError']) {
-        if (controller !== undefined && outcome === 'onError') continue;
-        for (const [index, arm] of transitionArms(
-          node.value.invocation[outcome],
-        ).entries()) {
-          for (const { next, join } of successorsForCompletion(
-            node,
-            outcome,
-            arm,
-            index,
-          )) {
-            if (!reachable.has(coverageNodeKey(next))) continue;
-            if (
-              join !== undefined &&
-              refs.some(
-                (ref) =>
-                  ref.parent === join.parallel &&
-                  ref !== join.final.parent &&
-                  !regionFinished(ref, refs, snapshot),
-              )
-            )
-              continue;
-            const dynamic =
-              next.kind === 'child'
-                ? dynamicPlaybookFields(next.value)
-                : undefined;
-            const results =
-              controller !== undefined && node.kind === 'acting'
-                ? [
-                    ...controllerOutputs(
-                      node.value.binding,
-                      CONTROLLER_COMPLETION_V1,
-                    ),
-                  ].filter(
-                    (output) =>
-                      directlySelectedArm(
-                        machine,
-                        node.value,
-                        output,
-                        context,
-                      ) === index,
-                  )
-                : coverageArmResults(
-                    machine,
-                    node,
-                    outcome,
-                    index,
-                    context,
-                    pending.input,
-                    candidates,
-                    dynamic,
-                  );
-            const representatives = new Map();
-            for (const result of results) {
-              const step = {
-                node,
-                result,
-                next,
-                ...(join === undefined ? {} : { join }),
-              };
-              if (
-                node.kind === 'acting' &&
-                node.value.binding.actor === 'script' &&
-                outcome === 'onDone' &&
-                result &&
-                !(result instanceof Error) &&
-                typeof result.guard === 'string'
-              ) {
-                const first = representatives.get(result.guard);
-                if (first) {
-                  (first.statuses ??= []).push(result);
-                  continue;
-                }
-                representatives.set(result.guard, step);
-              }
-              nextSteps.push(step);
-            }
-          }
-        }
-      }
-      // Other regions can establish context while the audited invocation
-      // remains pending. Only offer completions of live sibling invocations
-      // whose original arm stays within that sibling's region.
-      for (const sibling of replay.siblingInvocations) {
-        const source = sibling.node.value.ref;
-        const region = parallelSiblingRegion(machine, source, node.value.ref);
-        if (region === undefined) continue;
-        for (const outcome of ['onDone', 'onError']) {
-          const eventType = `xstate.${outcome === 'onDone' ? 'done' : 'error'}.actor.${invocationActorId(machine, sibling.node.value)}`;
-          for (const [armIndex, arm] of transitionArms(
-            sibling.node.value.invocation[outcome],
-          ).entries()) {
-            const rawTarget = rawArmTarget(arm);
-            if (
-              rawTarget === undefined &&
-              typeof arm === 'object' &&
-              arm !== null &&
-              'actions' in arm &&
-              (!('target' in arm) || arm.target === undefined) &&
-              coverageArmResults(
-                machine,
-                sibling.node,
-                outcome,
-                armIndex,
-                context,
-                sibling.input,
-                candidates,
-                undefined,
-                undefined,
-                false,
-                true,
-              ).length > 0
-            ) {
-              unsupportedSiblingCompletion = true;
-            }
-            const siblingTarget =
-              rawTarget === undefined
-                ? undefined
-                : stateRefForTarget(refs, rawTarget, source);
-            if (
-              siblingTarget === undefined ||
-              (!sameStateRef(siblingTarget, region) &&
-                !isDescendantOf(siblingTarget, region))
-            )
-              continue;
-            for (const result of coverageArmResults(
-              machine,
-              sibling.node,
-              outcome,
-              armIndex,
-              context,
-              sibling.input,
-              candidates,
-            )) {
-              if (
-                result &&
-                !(result instanceof Error) &&
-                result.guard === NEEDS_BOSS_REPLY
-              )
-                continue;
-              nextSteps.push({
-                node: sibling.node,
-                result,
-                next: node,
-                siblingCompletion: {
-                  target: siblingTarget,
-                  eventType,
-                  armIndex,
-                },
-              });
-            }
-          }
-        }
-      }
-      if (
-        node.kind === 'acting' &&
-        Object.hasOwn(node.value.binding.result, NEEDS_BOSS_REPLY)
-      ) {
-        for (const [index, arm] of transitionArms(
-          node.value.invocation.onDone,
-        ).entries()) {
-          const rawTarget = rawArmTarget(arm);
-          const waitRef =
-            rawTarget === undefined
-              ? undefined
-              : stateRefForTarget(refs, rawTarget, node.value.ref);
-          if (
-            waitRef === undefined ||
-            (waitRef.stableId !== AWAIT_BOSS_REPLY_STATE &&
-              !tagsOf(waitRef.state).includes('playbook.parked'))
-          )
-            continue;
-          for (const result of coverageArmResults(
-            machine,
-            node,
-            'onDone',
-            index,
-            context,
-            pending.input,
-            candidates,
-            undefined,
-            NEEDS_BOSS_REPLY,
-          )) {
-            // A malformed question can legitimately reach a parked failure;
-            // ordinary arm coverage owns it, not a question/reply prefix.
-            if (
-              result === undefined ||
-              result instanceof Error ||
-              typeof result.question !== 'string'
-            )
-              continue;
-            nextSteps.push({
-              node,
-              result,
-              next: node,
-              questionWait: waitRef,
-            });
-          }
-        }
-      }
-      // A genuine dead end can guide later work. A canonical question still
-      // offers a continuation even when it returns to the same invocation.
-      if (nextSteps.length === 0) family.distances ??= distance;
-      const continuations = [];
-      for (const { statuses, ...step } of nextSteps) {
-        if (
-          path.steps.length + (path.witness?.events.length ?? 0) + 1 >=
-          budget.maxInvocations
-        ) {
-          limitations.add(depthLimit);
-          continue;
-        }
-        const successor = {
-          root: path.root,
-          drive: path.drive,
-          witness: path.witness,
-          steps: [...path.steps, step],
-        };
-        // Both visits must come from this actor's replay. A fresh value set
-        // at entry can differ across replays without changing on reply.
-        const previousQuestion =
-          step.questionWait === undefined
-            ? undefined
-            : replay.questionContexts.get(coverageNodeKey(step.next));
-        const questionContext =
-          previousQuestion === undefined
-            ? undefined
-            : questionProgressSnapshot(context);
-        const repeatedQuestion =
-          questionContext !== undefined &&
-          previousQuestion !== undefined &&
-          isDeepStrictEqual(questionContext.value, previousQuestion.value);
-        successor.fifoOnly = step.interrupt !== undefined || repeatedQuestion;
-        if (statuses) successor.remainingStatuses = statuses;
-        if (coverageNodeKey(step.next) === targetKey && !successor.fifoOnly)
-          continuations.push(successor);
-        else family.paths.push(successor);
-      }
-      // Replay a discovered target, including its canonical question continuation,
-      // before unrelated prefixes in its family; retain candidate order and budgets.
-      family.paths.unshift(...continuations);
-    } finally {
-      replay.actor.stop();
-      // Admit one more status only after a replay of its representative.
-      // It takes a new turn at the tail of this family under the same budget.
-      if (path.remainingStatuses?.length) {
-        const [result, ...remainingStatuses] = path.remainingStatuses;
-        const steps = path.steps.slice();
-        steps[steps.length - 1] = { ...steps[steps.length - 1], result };
-        family.paths.push({
-          ...path,
-          steps,
-          remainingStatuses,
-          fifoOnly: true,
-        });
-      }
-      if (
-        !covered &&
-        path.alternatives !== undefined &&
-        attempts.used < budget.maxAttempts
-      ) {
-        const next = path.alternatives.next();
-        if (!next.done)
-          family.paths.push({
-            root: path.root,
-            drive: next.value,
-            steps: [],
-            alternatives: path.alternatives,
-          });
-      }
-    }
-  }
-  if (parallelJoin === undefined && attempts.used >= budget.maxAttempts)
-    limitations.add(attemptLimit);
-  if (unsupportedSiblingCompletion)
-    limitations.add(
-      'unsupported sibling completion ordering through an action-only arm',
-    );
-  const limitation =
-    limitations.size === 0 ? undefined : [...limitations].join('; ');
-  return {
-    covered,
-    entered,
-    ...(limitation === undefined ? {} : { limitation }),
-    ...(inputFailure === undefined ? {} : { inputFailure }),
-  };
-}
-/**
- * The value the bridge resolves a completed child with: a child that reached
- * a success terminal, or an older child that published no terminal kind,
- * resolves with its own output and reaches `onDone`.
- */
-function nestedSuccessOutput() {
-  return {
-    outcome: 'terminal',
-    state: { value: 'done', context: {} },
-    output: { response: 'coverage: nested playbook completed' },
-    response: 'coverage: nested playbook completed',
-  };
-}
-function nestedFailure(playbookId) {
-  const error = new Error('coverage: forced nested playbook failure');
-  Object.defineProperty(error, 'result', {
-    configurable: true,
-    enumerable: true,
-    writable: true,
-    value: {
-      status: 'error',
-      playbookId,
-      error: {
-        name: 'Error',
-        message: 'coverage: forced nested playbook failure',
-      },
-    },
-  });
-  return error;
-}
-/** A public aborted result may omit both child-session and error data. */
-function nestedAborted(playbookId) {
-  const error = new Error(`Child playbook ${playbookId} aborted`);
-  error.name = 'NestedPlaybookCallError';
-  Object.defineProperty(error, 'result', {
-    configurable: true,
-    enumerable: true,
-    writable: true,
-    value: { status: 'aborted', playbookId },
-  });
-  return error;
-}
-/**
- * A child that completed at its own authored failure terminal. The bridge
- * rejects the call with that exact `ok` result, so a recovering first
- * `onError` arm written for it is satisfiable under probing.
- */
-function nestedFailureTerminal(playbookId) {
-  const terminal = {
-    stateId: 'coverageFailureTerminal',
-    kind: 'failure',
-    description: 'coverage: the child reported its own failure terminal',
-  };
-  const error = new Error(
-    `Child playbook ${playbookId} reached failure terminal ${terminal.stateId}`,
-  );
-  error.name = 'NestedPlaybookCallError';
-  Object.defineProperty(error, 'result', {
-    configurable: true,
-    enumerable: true,
-    writable: true,
-    value: {
-      status: 'ok',
-      playbookId,
-      childSessionId: 'coverage-child-session',
-      output: { response: 'coverage: nested playbook failure terminal' },
-      terminal,
-    },
-  });
-  return error;
-}
-function assignedPayload(base, assignment, tag) {
-  return overlaidObject(base, assignment.payloads[tag] ?? {});
-}
-/**
- * Finds a valid Captain result that populates a dynamic call's target and text
- * before entering it. This exercises the authored assignment and exact catalog
- * guard instead of jumping into the call with impossible empty context.
- */
-function playbookEntryPlan(machine, playbook, refs, captains, dynamic) {
-  const context = initializedCoverageContext(machine, dynamic);
-  for (const captain of captains) {
-    const arms = transitionArms(captain.invocation.onDone);
-    for (const [armIndex, arm] of arms.entries()) {
-      const rawTarget = rawArmTarget(arm);
-      if (
-        rawTarget === undefined ||
-        !targetEntersRef(
-          refs,
-          stateRefForTarget(refs, rawTarget, captain.ref),
-          playbook.ref,
-        )
-      ) {
-        continue;
-      }
-      for (const key of Object.keys(captain.binding.result)) {
-        const output = {
-          ...synthOutput(captain.binding, key),
-          [dynamic.playbookIdContext]: COVERAGE_PLAYBOOK_ID,
-          [dynamic.textContext]: COVERAGE_PLAYBOOK_INPUT,
-        };
-        if (
-          directlySelectedArm(machine, captain, output, context) === armIndex
-        ) {
-          return { captain, output };
-        }
-      }
-    }
-  }
-  return undefined;
-}
-/**
- * Finds a child-success path into a Captain state whose public interrupt has
- * valid accumulated-context preconditions (for example Captain reassessment
- * after one child call). The checker then drives the authored predecessor
- * instead of manufacturing context or treating the guarded jump as dead.
- */
-function captainPredecessorPlan(machine, target, playbooks, refs, captains) {
-  const candidateValues = refs.flatMap((ref) => [
-    ref.key,
-    ref.stableId,
-    ...(ref.configId === undefined ? [] : [ref.configId]),
-  ]);
-  for (const playbook of playbooks) {
-    const dynamic = dynamicPlaybookFields(playbook);
-    const entry =
-      dynamic === undefined
-        ? undefined
-        : playbookEntryPlan(machine, playbook, refs, captains, dynamic);
-    if (dynamic !== undefined && entry === undefined) continue;
-    if (entry !== undefined && sameStateRef(entry.captain.ref, target.ref)) {
-      continue;
-    }
-    const actorId = invocationActorId(machine, playbook);
-    const fixedEvent = {
-      type: `xstate.done.actor.${actorId}`,
-      actorId,
-    };
-    const arms = transitionArms(playbook.invocation.onDone);
-    for (const [armIndex, arm] of arms.entries()) {
-      const rawTarget = rawArmTarget(arm);
-      if (
-        rawTarget === undefined ||
-        !targetEntersRef(
-          refs,
-          stateRefForTarget(refs, rawTarget, playbook.ref),
-          target.ref,
-        )
-      ) {
-        continue;
-      }
-      const guard = orderedArmPredicate(machine, arms, armIndex);
-      if (guard === undefined) continue;
-      for (const base of [
-        nestedSuccessOutput(),
-        { invalidCoverageOutput: undefined },
-      ]) {
-        const assignment = probeGuardAssignment(
-          guard.run,
-          fixedEvent,
-          [{ eventField: 'output', tag: 'o:', base }],
-          [...guard.probeValues, ...candidateValues],
-          {
-            initialContext: initializedCoverageContext(machine, dynamic),
-            assignContext: false,
-          },
-        );
-        if (assignment !== undefined) {
-          return {
-            playbook,
-            ...(entry === undefined ? {} : { entry }),
-            childOutput: assignedPayload(base, assignment, 'o:'),
-          };
-        }
-      }
-    }
-  }
-  return undefined;
-}
-/** The direct interrupt required by the retained one-child legacy driver. */
-function captainPredecessorDrive(machine, predecessor, refs, values) {
-  const entryRef = predecessor.entry?.captain.ref ?? predecessor.playbook.ref;
-  const entryId =
-    predecessor.entry === undefined
-      ? interruptTargetForRef(
-          predecessor.playbook.ref,
-          predecessor.playbook.ref.stableId,
-        )
-      : captainInterruptTarget(predecessor.entry.captain);
-  return interruptDriveForRef(machine, refs, entryRef, entryId, values);
-}
-/** Select the same bounded searches for dispatch and timeout accounting. */
-function requiresPathReplay(
-  machine,
-  captain,
-  refs,
-  captains,
-  playbooks,
-  hasInterrupt,
-  values = [],
-) {
-  if (!hasInterrupt) return true;
-  if (
-    captains.some((sibling) =>
-      parallelSiblingRegion(machine, sibling.ref, captain.ref),
-    ) ||
-    playbooks.some((sibling) =>
-      parallelSiblingRegion(machine, sibling.ref, captain.ref),
-    )
-  )
-    return true;
-  const direct = interruptDriveForRef(
-    machine,
-    refs,
-    captain.ref,
-    captainInterruptTarget(captain),
-    values,
-  );
-  if (!direct.satisfiable && captain.binding.actor !== 'script') return true;
-  const predecessor = captainPredecessorPlan(
-    machine,
-    captain,
-    playbooks,
-    refs,
-    captains,
-  );
-  if (predecessor !== undefined)
-    return !captainPredecessorDrive(machine, predecessor, refs, values)
-      .satisfiable;
-  // Keep the single-hop script driver when a public event enters it directly.
-  return (
-    !direct.satisfiable &&
-    entryDriveForRef(machine, refs, captain.ref, values) === undefined
-  );
-}
-/**
- * Finds a controller path from a hub event to an acting state. Controller-only
- * intermediate states are entered through earlier Captain results rather than
- * through the ordinary workflow interrupt surface.
- */
-function controllerCaptainEntryPlan(
-  machine,
-  target,
-  refs,
-  captains,
-  candidates,
-  initialContext,
-) {
-  const queue = [];
-  for (const captain of captains) {
-    const drive = entryDriveForRef(
-      machine,
-      refs,
-      captain.ref,
-      candidates,
-      initialContext,
-    );
-    if (drive?.satisfiable === true) {
-      queue.push({ captain, drive, preceding: [] });
-    }
-  }
-  const visited = new Set();
-  while (queue.length > 0) {
-    const current = queue.shift();
-    if (current === undefined) break;
-    const key = stateRefKey(current.captain.ref);
-    if (visited.has(key)) continue;
-    visited.add(key);
-    if (sameStateRef(current.captain.ref, target.ref)) {
-      return { drive: current.drive, preceding: current.preceding };
-    }
-    for (const resultKey of Object.keys(current.captain.binding.result)) {
-      const output = synthOutput(current.captain.binding, resultKey);
-      const nextRef = directTargetRef(
-        machine,
-        refs,
-        current.captain,
-        output,
-        initialContext,
-      );
-      const nextCaptain = captains.find((candidate) =>
-        targetEntersRef(refs, nextRef, candidate.ref),
-      );
-      if (
-        nextCaptain !== undefined &&
-        !visited.has(stateRefKey(nextCaptain.ref))
-      ) {
-        queue.push({
-          captain: nextCaptain,
-          drive: current.drive,
-          preceding: [
-            ...current.preceding,
-            { captain: current.captain, output },
-          ],
-        });
-      }
-    }
-  }
-  return undefined;
-}
-function controllerCaptainExitPlan(
-  machine,
-  captain,
-  output,
-  refs,
-  captains,
-  hub,
-  initialContext,
-) {
-  const firstTarget = directTargetRef(
-    machine,
-    refs,
-    captain,
-    output,
-    initialContext,
-  );
-  if (firstTarget === undefined) return { following: [], outcome: 'dead' };
-  if (sameStateRef(firstTarget, hub) || firstTarget.state.type === 'final') {
-    return { following: [], outcome: 'planned' };
-  }
-  const firstCaptain = captains.find((candidate) =>
-    targetEntersRef(refs, firstTarget, candidate.ref),
-  );
-  if (firstCaptain === undefined) {
-    return { following: [], outcome: 'runtime' };
-  }
-  const queue = [{ captain: firstCaptain, following: [] }];
-  const visited = new Set();
-  while (queue.length > 0) {
-    const current = queue.shift();
-    if (current === undefined) break;
-    const currentKey = stateRefKey(current.captain.ref);
-    if (visited.has(currentKey)) continue;
-    visited.add(currentKey);
-    for (const nextOutput of controllerOutputs(
-      current.captain.binding,
-      coverageRuns.getStore()?.controllerCompletionContract ?? null,
-    )) {
-      const following = [
-        ...current.following,
-        { captain: current.captain, output: nextOutput },
-      ];
-      const nextRef = directTargetRef(
-        machine,
-        refs,
-        current.captain,
-        nextOutput,
-        initialContext,
-      );
-      if (nextRef === undefined) continue;
-      if (sameStateRef(nextRef, hub) || nextRef.state.type === 'final') {
-        return { following, outcome: 'planned' };
-      }
-      const nextCaptain = captains.find((candidate) =>
-        targetEntersRef(refs, nextRef, candidate.ref),
-      );
-      if (
-        nextCaptain !== undefined &&
-        !visited.has(stateRefKey(nextCaptain.ref))
-      ) {
-        queue.push({ captain: nextCaptain, following });
-      }
-    }
-  }
-  return { following: [], outcome: 'dead' };
-}
-/** Prefer the shortest legal continuation, then drive it in the live actor. */
-function controllerExitOutput(machine, next, refs, captains, hub, nextContext) {
-  let shortest = Infinity;
-  let chosen;
-  for (const candidate of controllerOutputs(
-    next.binding,
-    CONTROLLER_COMPLETION_V1,
-  )) {
-    const exit = controllerCaptainExitPlan(
-      machine,
-      next,
-      candidate,
-      refs,
-      captains,
-      hub,
-      nextContext,
-    );
-    const distance =
-      exit.outcome === 'planned' ? exit.following.length : Infinity;
-    if (
-      distance < shortest ||
-      (chosen === undefined &&
-        directTargetRef(machine, refs, next, candidate, nextContext) !==
-          undefined)
-    ) {
-      shortest = distance;
-      chosen = candidate;
-    }
-    if (distance === 0) break;
-  }
-  return chosen ?? null;
-}
-function passiveParkedLeaf(machine, ref) {
-  const state = ref.state;
-  return (
-    tagsOf(state).includes('playbook.parked') &&
-    state.states === undefined &&
-    state.invoke === undefined &&
-    !Object.hasOwn(state, 'always') &&
-    !Object.hasOwn(state, 'after') &&
-    !raisesEvent(machine, state.entry) &&
-    !raisesEvent(machine, state.exit)
-  );
-}
-/** DR-053 excludes only a last malformed-output arm shared with the error fallback. */
-function defensiveControllerFallback(machine, captain, refs, index) {
-  const rawDoneArms = transitionArms(captain.invocation.onDone);
-  const rawGuard = armGuard(rawDoneArms[index]);
-  const target = rawArmTarget(rawDoneArms[index]);
-  const targetRef =
-    target === undefined
-      ? undefined
-      : stateRefForTarget(refs, target, captain.ref);
-  return (
-    isControllerDecisionResult(captain.binding.result) &&
-    rawGuard === undefined &&
-    index === rawDoneArms.length - 1 &&
-    targetRef !== undefined &&
-    passiveParkedLeaf(machine, targetRef) &&
-    !rawDoneArms
-      .slice(0, index)
-      .some(
-        (otherArm) =>
-          stateRefForTarget(refs, rawArmTarget(otherArm) ?? '', captain.ref) ===
-          targetRef,
-      ) &&
-    transitionArms(captain.invocation.onError).some(
-      (errorArm, errorIndex, errorArms) =>
-        errorIndex === errorArms.length - 1 &&
-        armGuard(errorArm) === undefined &&
-        stateRefForTarget(refs, rawArmTarget(errorArm) ?? '', captain.ref) ===
-          targetRef,
-    )
-  );
-}
-/** Credit only transitions taken on a completion supplied to that invocation. */
-function makeControllerActor(route, script, publicInput) {
-  const completed = new WeakMap();
-  return makeActor(
-    route.machine,
-    async (input, id) => {
-      const output = await script(input, id);
-      if (output && !(output instanceof Error)) {
-        const captain = controllerInvocation(route, input, id);
-        if (captain) completed.set(output, captain);
-      }
-      return output;
-    },
-    undefined,
-    ({ sourceId, armIndex, targetIds, event }) => {
-      const output = event?.output;
-      if (typeof output !== 'object' || output === null) return;
-      const captain = completed.get(output);
-      if (
-        captain &&
-        armIndex !== undefined &&
-        armIndex >= 0 &&
-        targetIds.length > 0 &&
-        sourceId === resolvedStateNode(route.machine, captain.ref)?.id &&
-        event?.type === invocationEvent(route.machine, captain, 'done').type
-      ) {
-        route.observedArms.get(captain).add(armIndex);
-        completed.delete(output);
-      }
-    },
-    publicInput,
-  );
-}
-function declaresReportingInvocation(refs, target, captain) {
-  const done = captain.binding.result.done;
-  return (
-    captain.binding.actor === 'captain' &&
-    typeof done === 'string' &&
-    requiredFields(done).length === 0 &&
-    targetEntersRef(refs, target, captain.ref)
-  );
-}
-/** Observe the decision's actual ordered transition and the end of this turn. */
-async function driveControllerTurn(
-  route,
-  captain,
-  actor,
-  complete,
-  replay,
-  output,
-  injected,
-) {
-  const { machine, refs, captains, hub, shutdown, parkedLeaves } = route;
-  const { maxInvocations } = coverageRuns.getStore().coverage;
-  const exhausted = `unverified: exhausted ${maxInvocations}-invocation path depth`;
-  let depth = replay.depth;
-  if (depth > maxInvocations) return { problem: exhausted };
-  const before = actor.coverageTransitions.length;
-  const sourceId = resolvedStateNode(machine, captain.ref)?.id;
-  const eventType = invocationEvent(machine, captain, 'done').type;
-  const completion = () =>
-    actor.coverageTransitions
-      .slice(before)
-      .find(
-        (transition) =>
-          transition.sourceId === sourceId &&
-          transition.event?.type === eventType &&
-          transition.event?.output === output,
-      );
-  const actionTarget = () => {
-    const index = completion()?.armIndex;
-    const name =
-      index === undefined
-        ? undefined
-        : rawArmTarget(transitionArms(captain.invocation.onDone)[index]);
-    return {
-      name,
-      ref:
-        name === undefined
-          ? undefined
-          : stateRefForTarget(refs, name, captain.ref),
-    };
-  };
-  let reports = 0;
-  let report;
-  replay.continueWith(async (input, actorId) => {
-    if (++depth > maxInvocations) return null;
-    const next = controllerInvocation(route, input, actorId);
-    if (!next || input.parsedDecision !== undefined) return null;
-    // XState publishes the selecting transition and its context before this resumes.
-    await Promise.resolve();
-    if (
-      injected &&
-      declaresReportingInvocation(refs, actionTarget().ref, next)
-    ) {
-      if (++reports !== 1) return null;
-      const output = synthOutput(next.binding, 'done');
-      report = { captain: next, output };
-      return output;
-    }
-    return controllerExitOutput(
-      machine,
-      next,
-      refs,
-      captains,
-      hub,
-      actor.getSnapshot().context,
-    );
-  });
-  const finishedTurn = (snapshot) =>
-    (hub !== undefined && atState(hub)(snapshot)) ||
-    (snapshot.status === 'done' &&
-      shutdown !== undefined &&
-      atState(shutdown)(snapshot));
-  complete(output);
-  await settle(
-    actor,
-    (snapshot) =>
-      depth > maxInvocations ||
-      reports > 1 ||
-      snapshot.status === 'done' ||
-      (completion() !== undefined &&
-        (finishedTurn(snapshot) ||
-          parkedLeaves.some((ref) => atState(ref)(snapshot)))),
-  );
-  const observed = completion();
-  const arm = observed?.armIndex;
-  if (
-    arm === undefined ||
-    arm < 0 ||
-    defensiveControllerFallback(machine, captain, refs, arm)
-  )
-    return { problem: 'has no reachable accepting transition' };
-  const { name: targetName, ref: target } = actionTarget();
-  const targetId =
-    target === undefined ? undefined : resolvedStateNode(machine, target)?.id;
-  if (targetId === undefined || observed?.targetIds.includes(targetId) !== true)
-    return {
-      problem: `did not reach its declared direct action target ${targetName ?? '(none)'}`,
-    };
-  if (depth > maxInvocations) return { arm, problem: exhausted };
-  if (!finishedTurn(actor.getSnapshot()))
-    return {
-      arm,
-      problem: 'reached neither the session hub nor a shutdown final',
-    };
-  if (
-    injected &&
-    captains.some((next) => declaresReportingInvocation(refs, target, next))
-  ) {
-    const closing = report;
-    const reported =
-      reports === 1 &&
-      closing !== undefined &&
-      actor.coverageTransitions
-        .slice(before)
-        .some(
-          (transition) =>
-            transition.sourceId ===
-              resolvedStateNode(machine, closing.captain.ref)?.id &&
-            transition.event?.type ===
-              invocationEvent(machine, closing.captain, 'done').type &&
-            transition.event?.output === closing.output &&
-            transition.targetIds.length > 0,
-        );
-    if (!reported)
-      return {
-        arm,
-        problem:
-          'did not complete exactly one reporting invocation before returning',
-      };
-  }
-  return { arm };
-}
-/** Drive each ordinary completion through a reached, uninjected invocation. */
-async function checkControllerResult(
-  route,
-  captain,
-  key,
-  candidates,
-  resultByArm,
-  proof,
-) {
-  const run = coverageRuns.getStore();
-  const findings = [];
-  for (const status of controllerSettlementStatuses(
-    captain.binding,
-    key,
-    run.controllerCompletionContract,
-  )) {
-    const label = `state ${captain.binding.stateId}: controller result "${key}"${status === undefined ? '' : ` (settlement ${status})`}`;
-    run.controllerCase = label;
-    try {
-      const reached = await searchCoverageEntry(
-        route.machine,
-        { kind: 'acting', value: captain },
-        route.refs,
-        route.captains,
-        [],
-        candidates,
-        async (actor, pending, replay) => {
-          const { arm, problem } = await driveControllerTurn(
-            route,
-            captain,
-            actor,
-            pending.complete,
-            replay,
-            synthOutput(captain.binding, key, status),
-            false,
-          );
-          if (problem !== undefined) findings.push(`${label} ${problem}`);
-          if (arm === undefined) return true;
-          if (isControllerDecisionResult(captain.binding.result)) {
-            const prior = resultByArm.get(arm);
-            if (prior !== undefined && prior !== key)
-              findings.push(
-                `${label} selects direct arm ${arm}, already selected by result "${prior}"`,
-              );
-            else resultByArm.set(arm, key);
-            if (proof.arm !== undefined && proof.arm !== arm)
-              findings.push(
-                `${label} selects direct arm ${arm}, expected ${proof.arm} for this result`,
-              );
-            proof.arm ??= arm;
-          }
-          return true;
-        },
-        { route, attempts: proof },
-      );
-      if (!reached.covered)
-        findings.push(
-          `${label} remains unverified: ${reached.limitation ?? reached.inputFailure ?? 'no reachable uninjected entry'}`,
-        );
-    } finally {
-      delete run.controllerCase;
-    }
-  }
-  return findings;
-}
-function isControllerInjection(event) {
-  return event.type === 'PARSED_ACTION' && Object.hasOwn(event, 'decision');
-}
-function* controllerInjections(witnesses) {
-  for (const [entry, witness] of witnesses.entries()) {
-    // A witness with startup values is refused by witness validation.
-    for (const [index, event] of witness.events.entries()) {
-      if (isControllerInjection(event))
-        yield {
-          entry,
-          events: witness.events,
-          index,
-          decision: event.decision,
-        };
-    }
-  }
-}
-function controllerInvocation(route, input, id) {
-  return route.captains.find(
-    (captain) =>
-      invocationActorId(route.machine, captain) === id &&
-      captainPublicStateId(captain) === input.stateId,
-  );
-}
-/** Start a new actor for this prefix and status. An entry on an earlier event cannot count. */
-async function replayControllerInjection(route, proofs, witness, key, status) {
-  const { machine, refs, hub, captains } = route;
-  const { maxInvocations, maxAttempts } = coverageRuns.getStore().coverage;
-  const depthFinding = `unverified: exhausted ${maxInvocations}-invocation path depth`;
-  if (witness.index + 1 > maxInvocations) return { problem: depthFinding };
-  const machineInput = coverageMachineInput(machine);
-  let depth = 0;
-  let prefixEvent;
-  let prefixProblem;
-  let script = async (input, id) => {
-    if (++depth > maxInvocations) return null;
-    const captain = controllerInvocation(route, input, id);
-    if (!captain) return null;
-    const selected =
-      prefixEvent?.type === 'PARSED_ACTION' ? prefixEvent.decision : undefined;
-    if (
-      selected !== undefined &&
-      isControllerDecisionResult(captain.binding.result)
-    ) {
-      const output = injectedControllerOutput(
-        captain.binding,
-        selected,
-        'ok',
-        machineInput,
-      );
-      if (
-        !output ||
-        !isDeepStrictEqual(
-          output,
-          injectedControllerOutput(
-            captain.binding,
-            input.parsedDecision,
-            'ok',
-            machineInput,
-          ),
-        )
-      ) {
-        prefixProblem =
-          'did not preserve an earlier injected selection on the public prefix';
-        return null;
-      }
-      return output;
-    }
-    if (input.parsedDecision !== undefined) return null;
-    await Promise.resolve();
-    return controllerExitOutput(
-      machine,
-      captain,
-      refs,
-      captains,
-      hub,
-      actor.getSnapshot().context,
-    );
-  };
-  const actor = makeControllerActor(route, (input, id) => script(input, id));
-  try {
-    for (let i = 0; i < witness.index; i++) {
-      prefixEvent = witness.events[i];
-      actor.send(structuredClone(prefixEvent));
-      await coverageYield(true);
-      if (depth > maxInvocations) return { problem: depthFinding };
-      if (prefixProblem) return { problem: prefixProblem };
-    }
-    let pending;
-    script = (input, id) => {
-      depth++;
-      const captain = controllerInvocation(route, input, id);
-      if (!captain || !proofs.has(captain)) return null;
-      return new Promise((complete) => {
-        pending = { captain, input, complete };
-      });
-    };
-    const event = structuredClone(witness.events[witness.index]);
-    const before = actor.coverageTransitions.length;
-    actor.send(event);
-    await coverageYield(true);
-    if (depth > maxInvocations) return { problem: depthFinding };
-    if (!pending || !atState(pending.captain.ref)(actor.getSnapshot()))
-      return {
-        problem: 'public PARSED_ACTION did not enter a decision invocation',
-      };
-    const { captain, input, complete } = pending;
-    const proof = proofs.get(captain)?.get(key);
-    // A compound target may enter the decision through its initial child.
-    const entryTargets = refs
-      .filter((ref) => targetEntersRef(refs, ref, captain.ref))
-      .map((ref) => resolvedStateNode(machine, ref)?.id);
-    const entered = actor.coverageTransitions
-      .slice(before)
-      .some(
-        (transition) =>
-          transition.event === event &&
-          transition.targetIds.some((id) => entryTargets.includes(id)),
-      );
-    if (!entered)
-      return {
-        proof,
-        problem:
-          'did not observe the witnessed PARSED_ACTION entry into the decision invocation',
-      };
-    if (!proof)
-      return { problem: 'is not declared by the reached decision invocation' };
-    if (proof.used >= maxAttempts)
-      return {
-        proof,
-        problem: `unverified: exhausted ${maxAttempts}-attempt path budget`,
-      };
-    const output = injectedControllerOutput(
-      captain.binding,
-      witness.decision,
-      status,
-      machineInput,
-    );
-    if (!output)
-      return {
-        proof,
-        problem:
-          'invalid or incomplete witnessed selection for the declared result',
-      };
-    if (
-      !isDeepStrictEqual(
-        output,
-        injectedControllerOutput(
-          captain.binding,
-          input.parsedDecision,
-          status,
-          machineInput,
-        ),
-      )
-    )
-      return {
-        proof,
-        problem:
-          'decision invocation did not receive the witnessed selection as parsedDecision',
-      };
-    const result = await driveControllerTurn(
-      route,
-      captain,
-      actor,
-      complete,
-      {
-        depth,
-        continueWith(next) {
-          script = next;
-        },
-      },
-      output,
-      true,
-    );
-    if (result.problem) return { proof, problem: result.problem };
-    if (proof.arm === undefined || result.arm !== proof.arm)
-      return {
-        proof,
-        problem: 'did not select the same ordered arm as the uninjected result',
-      };
-    return { proof };
-  } finally {
-    actor.stop();
-  }
-}
-/** Every recorded injection is an obligation, including an ignored public event. */
-async function checkControllerWitnesses(route, proofs) {
-  const run = coverageRuns.getStore();
-  const findings = [];
-  for (const witness of controllerInjections(run.witnesses)) {
-    const action = witness.decision?.action;
-    const key = typeof action === 'string' ? action : '';
-    const label = `witness ${witness.entry + 1} event ${witness.index + 1}: injected controller result ${JSON.stringify(key)}`;
-    const candidates = [...proofs.values()].flatMap(
-      (results) => results.get(key) ?? [],
-    );
-    if (
-      !Object.hasOwn(CONTROLLER_ACTING_PAYLOAD, key) ||
-      candidates.length === 0
-    ) {
-      findings.push(`${label} is not a declared acting selection`);
-      continue;
-    }
-    for (const status of ['ok', 'rejected', 'failed']) {
-      run.controllerCase = `${label} (settlement ${status})`;
-      try {
-        await coverageYield();
-        if (
-          candidates.every((proof) => proof.used >= run.coverage.maxAttempts)
-        ) {
-          findings.push(
-            `${run.controllerCase} unverified: exhausted ${run.coverage.maxAttempts}-attempt path budget`,
-          );
-          continue;
-        }
-        const { proof, problem } = await replayControllerInjection(
-          route,
-          proofs,
-          witness,
-          key,
-          status,
-        );
-        // Once the invocation is known, charge just its result. A missed
-        // public entry spends an attempt to reach each possible target.
-        for (const charged of proof ? [proof] : candidates) charged.used++;
-        if (problem) findings.push(`${run.controllerCase} ${problem}`);
-      } finally {
-        delete run.controllerCase;
-      }
-    }
-  }
-  return findings;
-}
-function controllerCaptainProbeActor(
-  machine,
-  captain,
-  result,
-  gate,
-  refs,
-  captains,
-  candidates,
-  initialContext,
-) {
-  const entry = controllerCaptainEntryPlan(
-    machine,
-    captain,
-    refs,
-    captains,
-    candidates,
-    initialContext,
-  );
-  if (entry === undefined) return undefined;
-  const hub = initialActiveRefs(machine.config, refs).at(-1);
-  const outcomes = [...entry.preceding, { captain, output: result }];
-  let controllerExitPlanned;
-  if (!(result instanceof Error)) {
-    const exit = controllerCaptainExitPlan(
-      machine,
-      captain,
-      result,
-      refs,
-      captains,
-      hub,
-      initialContext,
-    );
-    controllerExitPlanned =
-      exit.outcome === 'runtime' ? undefined : exit.outcome === 'planned';
-    outcomes.push(...exit.following);
-  }
-  const probedOccurrence = entry.preceding.length;
-  let controllerResultConsumed = false;
-  let controllerDirectTransitionTargets;
-  let occurrence = 0;
-  const actor = makeActor(
-    machine,
-    (input) => {
-      if (!gate.armed) return null;
-      const planned = outcomes[occurrence];
-      if (planned === undefined) return null;
-      const stateId =
-        typeof input.stateId === 'string' ? input.stateId : undefined;
-      const sourceItem =
-        typeof input.sourceItem === 'string' ? input.sourceItem : undefined;
-      const matchesState =
-        stateId === undefined ||
-        stateId === captainPublicStateId(planned.captain);
-      const matchesSource =
-        sourceItem === undefined ||
-        sourceItem === planned.captain.binding.sourceItem;
-      if (
-        (stateId === undefined && sourceItem === undefined) ||
-        !matchesState ||
-        !matchesSource
-      ) {
-        return null;
-      }
-      if (occurrence === probedOccurrence) {
-        controllerResultConsumed = true;
-      }
-      occurrence += 1;
-      return planned.output;
-    },
-    () => null,
-    (transition) => {
-      if (
-        controllerResultConsumed &&
-        controllerDirectTransitionTargets === undefined &&
-        transition.sourceId === resolvedStateNode(machine, captain.ref)?.id
-      ) {
-        controllerDirectTransitionTargets = transition.targetIds;
-      }
-    },
-  );
-  return {
-    actor,
-    event: entry.drive.event,
-    controllerDirectTransitionTargets: () => controllerDirectTransitionTargets,
-    ...(controllerExitPlanned === undefined ? {} : { controllerExitPlanned }),
-  };
-}
-function captainProbeActor(
-  machine,
-  captain,
-  result,
-  gate,
-  refs,
-  captains,
-  playbooks,
-  interruptValues,
-  controllerContext,
-) {
-  if (controllerContext !== undefined) {
-    return controllerCaptainProbeActor(
-      machine,
-      captain,
-      result,
-      gate,
-      refs,
-      captains,
-      interruptValues,
-      controllerContext,
-    );
-  }
-  const predecessor = captainPredecessorPlan(
-    machine,
-    captain,
-    playbooks,
-    refs,
-    captains,
-  );
-  if (predecessor === undefined) {
-    // A root BOSS_INTERRUPT makes the interrupt route PREFERRED, not exclusive.
-    // A state legitimately outside the interrupt target set - every script
-    // state, since a script state is not agent-invoking and so cannot receive a
-    // Boss turn - is still entered by its own typed entry event. Falling back to
-    // the entry drive keeps such a state auditable instead of reporting it
-    // unreachable.
-    const interruptDrive =
-      transitionArms((machine.config.on ?? {})[INTERRUPT_EVENT]).length > 0
-        ? interruptDriveForRef(
-            machine,
-            refs,
-            captain.ref,
-            captainInterruptTarget(captain),
-            interruptValues,
-          )
-        : undefined;
-    const drive =
-      interruptDrive?.satisfiable === true
-        ? interruptDrive
-        : entryDriveForRef(machine, refs, captain.ref, interruptValues);
-    if (drive === undefined || !drive.satisfiable) return undefined;
-    return {
-      actor: makeActor(
-        machine,
-        result instanceof Error
-          ? throwingScript(captain.binding.sourceItem, gate)
-          : onceScript(captain.binding.sourceItem, result, gate),
-        () => null,
-      ),
-      event: drive.event,
-    };
-  }
-  let entryUsed = false;
-  let targetUsed = false;
-  let childUsed = false;
-  const actorId = invocationActorId(machine, predecessor.playbook);
-  const dynamic = dynamicPlaybookFields(predecessor.playbook);
-  const drive = captainPredecessorDrive(
-    machine,
-    predecessor,
-    refs,
-    interruptValues,
-  );
-  if (!drive.satisfiable) return undefined;
-  const actor = makeActor(
-    machine,
-    (input) => {
-      if (!gate.armed) return null;
-      if (
-        predecessor.entry !== undefined &&
-        !entryUsed &&
-        input.sourceItem === predecessor.entry.captain.binding.sourceItem
-      ) {
-        entryUsed = true;
-        return predecessor.entry.output;
-      }
-      if (!targetUsed && input.sourceItem === captain.binding.sourceItem) {
-        targetUsed = true;
-        return result;
-      }
-      return null;
-    },
-    (input, invokedActorId) => {
-      if (
-        !gate.armed ||
-        childUsed ||
-        invokedActorId !== actorId ||
-        input.stateId !== predecessor.playbook.ref.stableId ||
-        (dynamic !== undefined &&
-          (input.playbookId !== COVERAGE_PLAYBOOK_ID ||
-            input.text !== COVERAGE_PLAYBOOK_INPUT))
-      ) {
-        return null;
-      }
-      childUsed = true;
-      return predecessor.childOutput;
-    },
-  );
-  return {
-    actor,
-    event: drive.event,
-  };
-}
-/**
- * Drives one nested invocation outcome. Literal calls enter through their
- * public id; dynamic calls first take a valid Captain transition that writes
- * the target/text context. The one-shot child is selected by both its resolved
- * XState actor id and its `PlaybookInput.stateId`; every other child remains
- * parked until actor stop.
- */
-async function probePlaybookOutcome(
-  machine,
-  playbook,
-  refs,
-  captains,
-  outcome,
-  interruptValues,
-) {
-  const rawArms = transitionArms(
-    outcome === 'onDone'
-      ? playbook.invocation.onDone
-      : playbook.invocation.onError,
-  );
-  if (rawArms.length === 0) {
-    return [
-      `state ${playbook.ref.stableId} declares no nested playbook ${outcome} transition`,
-    ];
-  }
-  const node = { kind: 'child', value: playbook };
-  const candidateValues = [
-    ...interruptValues,
-    ...refs.flatMap((ref) => [
-      ref.key,
-      ref.stableId,
-      ...(ref.configId === undefined ? [] : [ref.configId]),
-    ]),
-  ];
-  const findings = [];
-  for (const [armIndex, arm] of rawArms.entries()) {
-    await coverageYield();
-    const rawGuard = armGuard(arm);
-    if (
-      rawGuard !== undefined &&
-      resolveGuard(machine, rawGuard) === undefined
-    ) {
-      findings.push(
-        `state ${playbook.ref.stableId}: nested playbook ${outcome} arm ${armIndex} names an unresolvable guard "${guardLabel(rawGuard)}"`,
-      );
-      continue;
-    }
-    const rawTarget = rawArmTarget(arm);
-    const target =
-      rawTarget === undefined
-        ? undefined
-        : stateRefForTarget(refs, rawTarget, playbook.ref);
-    if (rawTarget === undefined || target === undefined) {
-      findings.push(
-        `state ${playbook.ref.stableId}: nested playbook ${outcome} arm ${armIndex} has no observable target`,
-      );
-      continue;
-    }
-    if (sameStateRef(target, playbook.ref)) {
-      findings.push(
-        `state ${playbook.ref.stableId}: nested playbook ${outcome} arm ${armIndex} does not leave the call state`,
-      );
-      continue;
-    }
-    let satisfiable = false;
-    const result = await searchCoverageEntry(
-      machine,
-      node,
-      refs,
-      captains,
-      playbookRefs(machine.config),
-      candidateValues,
-      async (actor, pending) => {
-        const outputs = coverageArmResults(
-          machine,
-          node,
-          outcome,
-          armIndex,
-          actor.getSnapshot().context,
-          pending.input,
-          candidateValues,
-          undefined,
-          undefined,
-          false,
-          true,
-        );
-        if (outputs.length === 0) return false;
-        satisfiable = true;
-        pending.complete(outputs[0]);
-        return await settle(actor, atState(target), PARALLEL_SETTLE_MS);
-      },
-    );
-    if (result.covered) continue;
-    const label = `state ${playbook.ref.stableId}: nested playbook ${outcome} arm ${armIndex}`;
-    if (result.inputFailure !== undefined && !result.entered)
-      findings.push(
-        `state ${playbook.ref.stableId}: nested playbook actor failed to start during ${outcome} coverage: ${result.inputFailure}`,
-      );
-    else if (!result.entered)
-      findings.push(
-        `${label} has no reachable entry under probing (dead or unsupported entry path)`,
-      );
-    else if (result.limitation === undefined && !satisfiable)
-      findings.push(`${label} remains unverified after bounded probing`);
-    else if (satisfiable)
-      findings.push(`${label} did not reach ${target.stableId}`);
-    if (result.limitation !== undefined)
-      findings.push(`${label}: ${result.limitation}`);
-  }
-  return findings;
-}
-/** Inspect the machine-produced question, never an injected context sentinel. */
-function reachedBossQuestionFinding(machine, captain, actor, output) {
-  if (coverageRuns.getStore()?.artifactSchema !== 3) return undefined;
-  const input = actor.coverageInputs.get(invocationActorId(machine, captain));
-  const context = actor.getSnapshot().context;
-  const keyed = usesKeyedBossQuestionContext(machine.config);
-  const id = captainPublicStateId(captain);
-  const records = context.pendingBossQuestions;
-  const question = keyed
-    ? typeof records === 'object' && records !== null && !Array.isArray(records)
-      ? records[id]
-      : undefined
-    : context.pendingBossQuestion;
-  const record = question;
-  const asker = record?.asker;
-  const expectedRole = input?.role;
-  const askerMatches =
-    typeof asker === 'object' &&
-    asker !== null &&
-    !Array.isArray(asker) &&
-    (captain.binding.actor === 'captain'
-      ? asker.kind === 'captain' && Object.keys(asker).length === 1
-      : typeof expectedRole === 'string' &&
-        asker.kind === 'role' &&
-        asker.roleId === expectedRole &&
-        Object.keys(asker).length === 2);
-  const finding =
-    typeof record === 'object' &&
-    record !== null &&
-    input?.stateId === id &&
-    record.questionId === input.stateId &&
-    record.resumeStateId === input.stateId &&
-    typeof input.sourceItem === 'string' &&
-    record.sourceItem === input.sourceItem &&
-    askerMatches &&
-    output !== undefined &&
-    !(output instanceof Error) &&
-    typeof output.question === 'string' &&
-    record.question === output.question
-      ? undefined
-      : `state ${id}: reached ${NEEDS_BOSS_REPLY} wait has no matching canonical ${keyed ? 'keyed' : 'scalar'} pending Boss question`;
-  if (finding !== undefined)
-    coverageRuns.getStore()?.questionFindings.add(finding);
-  return finding;
-}
-/** Audit outcomes and replies by completing the actual pending invocation. */
-async function probeReachedActor(
-  machine,
-  captain,
-  refs,
-  captains,
-  playbooks,
-  candidates,
-  outcomes = ['onDone', 'onError'],
-) {
-  const node = { kind: 'acting', value: captain };
-  const findings = [];
-  const stateId = captainPublicStateId(captain);
-  const label = `state ${stateId}`;
-  const sourceId = resolvedStateNode(machine, captain.ref)?.id;
-  function completeAtTarget(actor, pending, output, outcome, index, target) {
-    const before = actor.coverageTransitions.length;
-    const targetId = resolvedStateNode(machine, target)?.id;
-    const event = invocationEvent(
-      machine,
-      captain,
-      outcome === 'onDone' ? 'done' : 'error',
-    );
-    const parallelFinal =
-      target.state.type === 'final' && interruptTargetForRef(target, '') !== '';
-    pending.complete(output);
-    return settle(
-      actor,
-      (snapshot) =>
-        actor.coverageTransitions
-          .slice(before)
-          .some(
-            (transition) =>
-              transition.sourceId === sourceId &&
-              transition.event?.type === event.type &&
-              transition.armIndex === index &&
-              targetId !== undefined &&
-              transition.targetIds.includes(targetId) &&
-              (atState(target)(snapshot) ||
-                (parallelFinal &&
-                  transition.enteredFinalIds?.includes(targetId))) &&
-              (!sameStateRef(target, captain.ref) || transition.reenter),
-          ),
-      PARALLEL_SETTLE_MS,
-    );
-  }
-  const search = (check) =>
-    searchCoverageEntry(
-      machine,
-      node,
-      refs,
-      captains,
-      playbooks,
-      candidates,
-      check,
-    );
-  const detail = (result) =>
-    result.limitation ??
-    (result.inputFailure !== undefined
-      ? `actor failed to start: ${result.inputFailure}`
-      : result.entered
-        ? 'no candidate completed at the declared target under reached-context probing'
-        : 'no reachable entry under probing (dead or unsupported entry path)');
-  for (const key of Object.keys(captain.binding.result)) {
-    await coverageYield();
-    let unknownReplyMovedBranch = false;
-    const check = (blankReply) =>
-      search(async (actor, pending) => {
-        for (const [index, arm] of transitionArms(
-          captain.invocation.onDone,
-        ).entries()) {
-          const outputs = coverageArmResults(
-            machine,
-            node,
-            'onDone',
-            index,
-            actor.getSnapshot().context,
-            pending.input,
-            candidates,
-            undefined,
-            key,
-            false,
-            true,
-          );
-          if (outputs.length === 0) continue;
-          const targetName = rawArmTarget(arm);
-          const target =
-            targetName === undefined
-              ? undefined
-              : stateRefForTarget(refs, targetName, captain.ref);
-          if (
-            target === undefined ||
-            (sameStateRef(target, captain.ref) &&
-              (typeof arm !== 'object' ||
-                arm === null ||
-                !('reenter' in arm) ||
-                arm.reenter !== true))
-          )
-            return false;
-          if (
-            !(await completeAtTarget(
-              actor,
-              pending,
-              outputs[0],
-              'onDone',
-              index,
-              target,
-            ))
-          )
-            return false;
-          if (key !== NEEDS_BOSS_REPLY) return true;
-          if (
-            target.stableId !== AWAIT_BOSS_REPLY_STATE &&
-            !tagsOf(target.state).includes('playbook.parked')
-          )
-            return false;
-          const questionFinding = reachedBossQuestionFinding(
-            machine,
-            captain,
-            actor,
-            outputs[0],
-          );
-          if (questionFinding !== undefined) {
-            if (!findings.includes(questionFinding))
-              findings.push(questionFinding);
-            return false;
-          }
-          if (!blankReply && target.stableId !== AWAIT_BOSS_REPLY_STATE) {
-            actor.send({
-              type: BOSS_REPLY_EVENT,
-              questionId: 'coverage-unknown-question',
-              answer: 'This answer belongs to no pending branch.',
-            });
-            await settleNoTransition();
-            if (!atState(target)(actor.getSnapshot())) {
-              unknownReplyMovedBranch = true;
-              return false;
-            }
-          }
-          actor.send({
-            type: BOSS_REPLY_EVENT,
-            questionId: stateId,
-            answer: blankReply ? '   ' : 'Proceed as planned.',
-          });
-          if (blankReply) {
-            await settleNoTransition();
-            return !atState(captain.ref)(actor.getSnapshot());
-          }
-          return await settle(actor, atState(captain.ref), PARALLEL_SETTLE_MS);
-        }
-        return false;
-      });
-    const result = await check(false);
-    if (!result.covered) {
-      if (unknownReplyMovedBranch)
-        findings.push(
-          `${label}: an unknown ${BOSS_REPLY_EVENT} questionId moved the branch`,
-        );
-      findings.push(
-        `${label}: result "${key}" remains unproved: ${detail(result)}`,
-      );
-    }
-    if (key === NEEDS_BOSS_REPLY && result.covered) {
-      const blank = await check(true);
-      if (!blank.covered)
-        findings.push(
-          `${label}: a blank ${BOSS_REPLY_EVENT} answer must not resume the state (${detail(blank)})`,
-        );
-    }
-  }
-  for (const outcome of outcomes) {
-    await coverageYield();
-    const arms = transitionArms(captain.invocation[outcome]);
-    if (outcome === 'onError' && arms.length === 0)
-      findings.push(`${label} declares no onError transition`);
-    for (const [index, arm] of arms.entries()) {
-      await coverageYield();
-      const rawGuard = armGuard(arm);
-      if (outcome === 'onDone' && rawGuard === undefined) continue;
-      if (
-        rawGuard !== undefined &&
-        resolveGuard(machine, rawGuard) === undefined
-      ) {
-        findings.push(
-          `${label}: ${outcome} arm ${index} names an unresolvable guard "${guardLabel(rawGuard)}"`,
-        );
-        continue;
-      }
-      const targetName = rawArmTarget(arm);
-      const target =
-        targetName === undefined
-          ? undefined
-          : stateRefForTarget(refs, targetName, captain.ref);
-      if (
-        target === undefined ||
-        (sameStateRef(target, captain.ref) &&
-          (typeof arm !== 'object' ||
-            arm === null ||
-            !('reenter' in arm) ||
-            arm.reenter !== true))
-      ) {
-        findings.push(
-          `${label}: ${outcome} arm ${index} has no distinct observable target`,
-        );
-        continue;
-      }
-      const result = await search(async (actor, pending) => {
-        const outputs = coverageArmResults(
-          machine,
-          node,
-          outcome,
-          index,
-          actor.getSnapshot().context,
-          pending.input,
-          candidates,
-          undefined,
-          undefined,
-          true,
-          true,
-        );
-        if (outputs.length === 0) return false;
-        return completeAtTarget(
-          actor,
-          pending,
-          outputs[0],
-          outcome,
-          index,
-          target,
-        );
-      });
-      if (!result.covered)
-        findings.push(
-          `${label}: ${outcome} arm ${index} remains unproved: ${detail(result)}`,
-        );
-    }
-  }
-  return findings;
-}
-async function probePlaybookInvocation(
-  machine,
-  playbook,
-  refs,
-  captains,
-  interruptValues,
-) {
-  return [
-    ...(await probePlaybookOutcome(
-      machine,
-      playbook,
-      refs,
-      captains,
-      'onDone',
-      interruptValues,
-    )),
-    ...(await probePlaybookOutcome(
-      machine,
-      playbook,
-      refs,
-      captains,
-      'onError',
-      interruptValues,
-    )),
-  ];
-}
-async function probeParallelQuestions(
-  machine,
-  parallel,
-  refs,
-  captains,
-  interruptValues,
-) {
-  const branches = parallelBranchCaptains(parallel, refs, captains);
-  const plans = branches.flatMap((captain) => {
-    if (captain.binding.result[NEEDS_BOSS_REPLY] === undefined) return [];
-    const output = synthOutput(captain.binding, NEEDS_BOSS_REPLY);
-    const wait = directTargetRef(machine, refs, captain, output);
-    if (
-      wait === undefined ||
-      (wait.stableId !== AWAIT_BOSS_REPLY_STATE &&
-        !tagsOf(wait.state).includes('playbook.parked'))
-    ) {
-      return [];
-    }
-    return [{ captain, output, wait }];
-  });
-  if (plans.length < 2) return [];
-  const drive = interruptDriveForRef(
-    machine,
-    refs,
-    parallel,
-    parallel.stableId,
-    interruptValues,
-  );
-  const { script, calls } = scriptedOutputs(plans);
-  const actor = makeActor(machine, script, () => null);
-  actor.send(drive.event);
-  const parked = await settle(
-    actor,
-    (snapshot) => plans.every(({ wait }) => atState(wait)(snapshot)),
-    PARALLEL_QUESTION_SETTLE_MS,
-  );
-  if (!parked) {
-    actor.stop();
-    return [
-      `parallel state ${parallel.stableId}: branch questions did not become simultaneously pending`,
-    ];
-  }
-  const questionFindings = plans.flatMap(({ captain, output }) => {
-    const finding = reachedBossQuestionFinding(machine, captain, actor, output);
-    return finding === undefined ? [] : [finding];
-  });
-  if (questionFindings.length > 0) {
-    actor.stop();
-    return questionFindings;
-  }
-  const [selected, ...others] = plans;
-  actor.send({
-    type: BOSS_REPLY_EVENT,
-    questionId: captainPublicStateId(selected.captain),
-    answer: 'Continue only this branch.',
-  });
-  const isolated = await settle(
-    actor,
-    (snapshot) =>
-      callCount(calls, selected.captain) >= 2 &&
-      atState(selected.captain.ref)(snapshot) &&
-      others.every(({ wait }) => atState(wait)(snapshot)),
-    PARALLEL_QUESTION_SETTLE_MS,
-  );
-  actor.stop();
-  return isolated
-    ? []
-    : [
-        `parallel state ${parallel.stableId}: a keyed Boss reply did not resume exactly one pending branch`,
-      ];
-}
-function parallelJoinPlans(machine, regions, refs, nodes) {
-  const invocations = nodes.flatMap((node) => {
-    const region = regions.find(
-      (ref) => node.value.ref === ref || isDescendantOf(node.value.ref, ref),
-    );
-    return region === undefined ? [] : [{ node, region }];
-  });
-  // The standalone audit historically covers acting parallel groups. Child
-  // invocations in those groups can stage a sibling or complete the join.
-  if (!invocations.some(({ node }) => node.kind === 'acting')) return [];
-  return invocations.flatMap(({ node, region }) => {
-    const actorId = invocationActorId(machine, node.value);
-    const finals = ['onDone', 'onError'].flatMap((outcome) => {
-      const eventType = `xstate.${outcome === 'onDone' ? 'done' : 'error'}.actor.${actorId}`;
-      return transitionArms(node.value.invocation[outcome]).flatMap(
-        (arm, armIndex) => {
-          const name = rawArmTarget(arm);
-          const final =
-            name === undefined
-              ? undefined
-              : stateRefForTarget(refs, name, node.value.ref);
-          // A nested final can complete this region through a cascade of joins.
-          return final?.state.type === 'final' && isDescendantOf(final, region)
-            ? [{ final, outcome, completion: { armIndex, eventType } }]
-            : [];
-        },
-      );
-    });
-    return finals.length === 0 ? [] : [{ node, region, finals }];
-  });
-}
-async function probeParallelJoins(
-  machine,
-  parallel,
-  refs,
-  captains,
-  playbooks,
-  candidates,
-  canJump,
-) {
-  const arms = transitionArms(parallel.state.onDone);
-  if (arms.length === 0) return [];
-  const regions = refs.filter((ref) => ref.parent === parallel);
-  const branchPlans = parallelJoinPlans(
-    machine,
-    regions,
-    refs,
-    coverageNodes(captains, playbooks),
-  );
-  const initialCaptains = parallelBranchCaptains(parallel, refs, captains);
-  if (branchPlans.length === 0) {
-    if (!canJump) return [];
-    const reason =
-      initialCaptains.length < 2
-        ? 'one Captain leaf per branch'
-        : 'a final-reaching branch result';
-    return [
-      `parallel state ${parallel.stableId}: onDone join remains unproved: coverage is unsupported without ${reason}`,
-    ];
-  }
-  const { maxAttempts: attemptLimit } = coverageRuns.getStore().coverage;
-  const findings = [];
-  for (const [armIndex, arm] of arms.entries()) {
-    await coverageYield();
-    const rawTarget = rawArmTarget(arm);
-    if (rawTarget === undefined) {
-      findings.push(
-        `parallel state ${parallel.stableId}: onDone join arm ${armIndex} remains unproved: target-less arm is unsupported`,
-      );
-      continue;
-    }
-    const target = stateRefForTarget(refs, rawTarget, parallel);
-    if (target === undefined) {
-      findings.push(
-        `parallel state ${parallel.stableId}: onDone join arm ${armIndex} remains unproved: target is not uniquely observable`,
-      );
-      continue;
-    }
-    let exercised = false;
-    const attempts = { used: 0 };
-    const limitations = new Set();
-    const exhaustedAllocations = [];
-    for (const [index, { node, region, finals }] of branchPlans.entries()) {
-      if (attempts.used >= attemptLimit) break;
-      // Reserve some of this arm's budget for each possible last completion.
-      const allocation = Math.ceil(
-        (attemptLimit - attempts.used) / (branchPlans.length - index),
-      );
-      const maxAttempts = attempts.used + allocation;
-      const result = await searchCoverageEntry(
-        machine,
-        node,
-        refs,
-        captains,
-        playbooks,
-        candidates,
-        async (actor, pending, replay) => {
-          const context = actor.getSnapshot().context;
-          const options = finals.flatMap(({ final, outcome, completion }) =>
-            coverageArmResults(
-              machine,
-              pending.node,
-              outcome,
-              completion.armIndex,
-              context,
-              pending.input,
-              candidates,
-            ).flatMap((output) =>
-              output instanceof Error || output?.guard !== NEEDS_BOSS_REPLY
-                ? [{ output, final, completion }]
-                : [],
-            ),
-          );
-          let current = { actor, pending };
-          for (const [
-            index,
-            { output, final, completion },
-          ] of options.entries()) {
-            if (index > 0) {
-              const retry = await replay.retry();
-              if (retry === undefined) return false;
-              current = retry;
-            }
-            if (
-              (await completeParallelJoin(
-                machine,
-                current.actor,
-                current.pending,
-                output,
-                { parallel, final, target, armIndex, completion },
-              )) &&
-              atState(target)(current.actor.getSnapshot()) &&
-              (!sameStateRef(target, parallel) ||
-                (!regionFinished(parallel, refs, current.actor.getSnapshot()) &&
-                  initialCaptains.every((branch) =>
-                    atState(branch.ref)(current.actor.getSnapshot()),
-                  )))
-            )
-              return true;
-          }
-          return false;
-        },
-        undefined,
-        {
-          attempts,
-          maxAttempts,
-          ready: (snapshot) =>
-            regions.every(
-              (other) =>
-                other === region || regionFinished(other, refs, snapshot),
-            ),
-        },
-      );
-      if (result.covered) {
-        exercised = true;
-        break;
-      }
-      if (result.limitation !== undefined)
-        for (const limitation of result.limitation.split('; '))
-          limitations.add(limitation);
-      if (attempts.used >= maxAttempts)
-        exhaustedAllocations.push(
-          `exhausted ${allocation}-attempt allocation for state ${node.value.ref.stableId}`,
-        );
-    }
-    if (!exercised) {
-      if (attempts.used >= attemptLimit)
-        limitations.add(`exhausted ${attemptLimit}-attempt path budget`);
-      else
-        for (const exhausted of exhaustedAllocations)
-          limitations.add(exhausted);
-      const detail =
-        limitations.size === 0 ? '' : `: ${[...limitations].join('; ')}`;
-      findings.push(
-        `parallel state ${parallel.stableId}: onDone join arm ${armIndex} remains unproved under bounded branch-result probing${detail}`,
-      );
-    }
-  }
-  return findings;
-}
-/**
- * Derives a conservative Vitest timeout from the same bounded work performed
- * by {@link checkFsmCoverage}. It includes every possible async settle window,
- * the bounded parallel-combination surface, an allowance for each worst-case
- * guard search, and a final scheduling margin. Generated tests use this instead
- * of Vitest's five-second default.
- */
-export function fsmCoverageTestTimeout(
-  fsmModule,
-  coverage,
-  controllerCompletionContract,
-) {
-  const budget = resolveCoverageBudget(coverage);
+function prepareCheck(options) {
+  options.signal?.throwIfAborted();
+  resolveCoverageBudget(options.coverage);
   const contract = resolveControllerCompletionContract(
-    controllerCompletionContract,
+    options.controllerCompletionContract,
   );
-  const machine = findMachine(fsmModule);
-  const config = machine.config;
-  const refs = stateRefs(config);
-  const captains = captainRefs(config);
-  const playbooks = playbookRefs(config);
-  const parallels = refs.filter((ref) => ref.state.type === 'parallel');
-  const controller = isControllerMachine(config);
-  const rootInterruptProbes = transitionArms(
-    (config.on ?? {})[INTERRUPT_EVENT],
-  ).length;
-  const rootSettles = rootInterruptProbes * SETTLE_MS;
-  const entryEvents = new Set([
-    ...initialActiveRefs(config, refs).flatMap((ref) =>
-      Object.keys(ref.state.on ?? {}),
-    ),
-    ...Object.keys(config.on ?? {}),
-  ]);
-  entryEvents.delete(INTERRUPT_EVENT);
-  const entrySettles = entryEvents.size * SETTLE_MS;
-  let captainSettles = 0;
-  // Each ordinary dispatch may inspect two child-output seeds per predecessor
-  // arm, then the selected legacy predecessor's required interrupt drive.
-  let guardProbeCalls =
-    rootInterruptProbes +
-    (controller
-      ? 0
-      : captains.length *
-        (1 +
-          2 *
-            playbooks.reduce(
-              (n, p) => n + transitionArms(p.invocation.onDone).length,
-              0,
-            )));
-  let pathSearches = controller
-    ? 0
-    : playbooks.reduce(
-        (total, playbook) =>
-          total +
-          transitionArms(playbook.invocation.onDone).length +
-          transitionArms(playbook.invocation.onError).length,
-        0,
-      );
-  if (!controller) {
-    for (const [index, arm] of transitionArms(
-      (config.on ?? {})[INTERRUPT_EVENT],
-    ).entries()) {
-      const targetName = rawArmTarget(arm);
-      const target =
-        targetName === undefined
-          ? undefined
-          : stateRefForTarget(refs, targetName);
-      const captain = captains.find(
-        (candidate) =>
-          target !== undefined && sameStateRef(candidate.ref, target),
-      );
-      if (
-        captain !== undefined &&
-        captain.binding.actor !== 'script' &&
-        !interruptDriveForRef(
-          machine,
-          refs,
-          captain.ref,
-          captainPublicStateId(captain),
-          [],
-          index,
-        ).satisfiable
-      )
-        pathSearches += 1;
-    }
-  }
-  if (controller && contract === CONTROLLER_COMPLETION_V1) {
-    // An invalid witness has no replay cost. The checker reports its refusal
-    // before starting an actor, including in a generated test.
-    let witnesses = [];
-    try {
-      witnesses = readCoverageWitnesses(fsmModule);
-    } catch {
-      // Witness validation owns the diagnostic.
-    }
-    for (const injection of controllerInjections(witnesses)) {
-      if (injection.index < budget.maxInvocations) pathSearches += 3;
-    }
-  }
-  for (const captain of captains) {
-    const resultKeys = Object.keys(captain.binding.result);
-    const resultCaseCounts = resultKeys.map(
-      (key) =>
-        controllerSettlementStatuses(captain.binding, key, contract).length,
+  if (options.machineInput !== undefined)
+    snapshotCallerMachineInput(options.machineInput);
+  if (
+    options.timeoutMs !== undefined &&
+    (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)
+  )
+    throw new RangeError(
+      'FSM coverage timeout must be a positive finite number',
     );
-    const resultCases = resultCaseCounts.reduce(
-      (total, count) => total + count,
-      0,
-    );
-    if (controller && contract === CONTROLLER_COMPLETION_V1) {
-      // Each completion is driven from public entry, including when reaching a
-      // prose invocation through a prior decision.
-      pathSearches += resultCases + 1; // Include the reached onError drive.
-    }
-    const guardedDoneArms = transitionArms(captain.invocation.onDone).filter(
-      (arm) => armGuard(arm) !== undefined,
-    ).length;
-    const errorArms = transitionArms(captain.invocation.onError).length;
-    if (
-      !controller &&
-      requiresPathReplay(
-        machine,
-        captain,
-        refs,
-        captains,
-        playbooks,
-        rootInterruptProbes > 0,
-      )
-    ) {
-      pathSearches +=
-        resultKeys.length +
-        (resultKeys.includes(NEEDS_BOSS_REPLY) ? 1 : 0) +
-        guardedDoneArms +
-        errorArms;
-      continue;
-    }
-    if (!controller && needsDeclaredResultReplay(captain.binding)) {
-      pathSearches +=
-        resultCases +
-        (resultKeys.includes(NEEDS_BOSS_REPLY) ? 1 : 0) +
-        guardedDoneArms;
-      captainSettles += SETTLE_MS;
-      guardProbeCalls += errorArms + 1;
-      continue;
-    }
-    if (
-      !controller &&
-      captain.binding.actor !== 'script' &&
-      resultKeys.includes(NEEDS_BOSS_REPLY)
-    ) {
-      // An otherwise unproved arm uses the same bounded reached-context
-      // search, including each actual canonical question/reply revisit.
-      pathSearches += guardedDoneArms;
-    }
-    captainSettles +=
-      resultKeys.reduce(
-        (total, key, index) =>
-          total +
-          (key === NEEDS_BOSS_REPLY ? 4 : controller ? 2 : 1) *
-            resultCaseCounts[index],
-        0,
-      ) * SETTLE_MS;
-    // One directly selectable onError arm is driven.
-    captainSettles += SETTLE_MS;
-    // Acceptance includes ordered fallbacks. Script arm probes have one zero
-    // status and a capped set of nonzero statuses; ordinary actors also probe
-    // malformed bare outputs for defensive arms.
-    const resultCandidates =
-      captain.binding.actor === 'script'
-        ? 1 + MAX_SCRIPT_EXIT_STATUSES
-        : resultCases;
-    guardProbeCalls +=
-      resultCandidates * transitionArms(captain.invocation.onDone).length +
-      guardedDoneArms *
-        (captain.binding.actor === 'script'
-          ? resultCandidates
-          : resultCases * 2) +
-      errorArms;
-    // Every result, the blank Boss-reply check, and onError enter through an
-    // independently context-probed interrupt plan.
-    guardProbeCalls +=
-      resultCases + (resultKeys.includes(NEEDS_BOSS_REPLY) ? 1 : 0) + 1;
-  }
-  const nodes = coverageNodes(captains, playbooks);
-  const entryArmCount = [
-    config.on ?? {},
-    ...initialActiveRefs(config, refs).map((ref) => ref.state.on ?? {}),
-  ].reduce(
-    (total, events) =>
-      total +
-      Object.values(events).reduce(
-        (count, arms) => count + transitionArms(arms).length,
-        0,
-      ),
-    0,
-  );
-  // Dispatching a script in an interrupt-capable workflow also checks whether
-  // a typed public entry can drive it before selecting predecessor replay.
-  if (!controller && rootInterruptProbes > 0)
-    guardProbeCalls +=
-      captains.filter((captain) => captain.binding.actor === 'script').length *
-      entryArmCount;
-  const maxNodeCandidates = Math.max(
-    0,
-    ...nodes.map((node) => {
-      const done = transitionArms(node.value.invocation.onDone).length;
-      const error = transitionArms(node.value.invocation.onError).length;
-      if (node.kind === 'child') return 4 * done + 4 * error;
-      const keys = Object.keys(node.value.binding.result);
-      const candidates =
-        node.value.binding.actor === 'script'
-          ? keys.length * MAX_SCRIPT_EXIT_STATUSES
-          : 2 *
-            keys.reduce(
-              (total, key) =>
-                total +
-                controllerSettlementStatuses(node.value.binding, key, contract)
-                  .length,
-              0,
-            );
-      // Target malformed-output probes and predecessor question revisits both
-      // fit this allowance; real searches stop early on a satisfying target.
-      return (
-        done * (candidates + (keys.includes(NEEDS_BOSS_REPLY) ? 1 : 0)) + error
-      );
-    }),
-  );
-  const maxConcurrentInvocations = Math.max(
-    0,
-    ...nodes.map(
-      (node) =>
-        nodes.filter(
-          (sibling) =>
-            parallelSiblingRegion(
-              machine,
-              sibling.value.ref,
-              node.value.ref,
-            ) !== undefined,
-        ).length,
-    ),
-  );
-  guardProbeCalls +=
-    pathSearches *
-    (nodes.length * (1 + entryArmCount) +
-      budget.maxAttempts * (2 + maxConcurrentInvocations) * maxNodeCandidates);
-  // Account for the question helper's entry drive and each join's public
-  // entries and ordered branch-candidate searches under the same limits.
-  guardProbeCalls += parallels.length;
-  let parallelSettles = 2 * PARALLEL_QUESTION_SETTLE_MS * parallels.length;
-  for (const parallel of parallels) {
-    const joins = transitionArms(parallel.state.onDone).length;
-    if (joins === 0) continue;
-    const regions = refs.filter((ref) => ref.parent === parallel);
-    const branches = parallelJoinPlans(machine, regions, refs, nodes).length;
-    if (branches === 0) continue;
-    guardProbeCalls +=
-      joins *
-      (branches * nodes.length * (1 + entryArmCount) +
-        budget.maxAttempts *
-          (2 + maxConcurrentInvocations) *
-          maxNodeCandidates);
-    parallelSettles +=
-      joins *
-      budget.maxAttempts *
-      2 *
-      budget.maxInvocations *
-      PARALLEL_SETTLE_MS;
-  }
-  // Each charged replay contains at most the selected invocation count and
-  // one fewer parked question waits, plus two target/reply settles and
-  // no-transition checks.
-  const pathSettles =
-    pathSearches *
-    budget.maxAttempts *
-    ((2 * budget.maxInvocations + 1) * PARALLEL_SETTLE_MS + 2 * 10);
-  const guardAllowance =
-    guardProbeCalls * Math.ceil(MAX_PROBES / PROBES_PER_TIMEOUT_MILLISECOND);
-  return Math.min(
-    budget.maxDurationMs,
-    Math.max(
-      MIN_COVERAGE_TEST_TIMEOUT_MS,
-      rootSettles +
-        entrySettles +
-        captainSettles +
-        pathSettles +
-        parallelSettles +
-        guardAllowance +
-        COVERAGE_TIMEOUT_MARGIN_MS,
-    ),
-  );
+  const deadline =
+    options.timeoutMs === undefined
+      ? Infinity
+      : performance.now() + options.timeoutMs;
+  let lastYield = performance.now();
+  const checkpoint = () => {
+    options.signal?.throwIfAborted();
+    if (performance.now() >= deadline) throw new FsmCoverageDeadlineError();
+  };
+  return {
+    contract,
+    checkpoint,
+    async yield(force = false) {
+      checkpoint();
+      if (force || performance.now() - lastYield >= 5) {
+        await delay(0, undefined, { signal: options.signal });
+        lastYield = performance.now();
+        checkpoint();
+      }
+    },
+  };
 }
-/**
- * Checks transition coverage over a compiled `playbook` artifact's machine
- * (verification-6) and returns findings (empty when every declared transition is
- * reachable). Drives the machine through the `gears2fsm` surfaces it
- * declares; a workflow without pre-emption may omit the `BOSS_INTERRUPT`
- * surface entirely, in which case interrupt coverage is skipped.
- */
-export async function checkFsmCoverage(fsmModule, opts = {}) {
-  return fsmCoverage(fsmModule, opts);
+export async function checkFsmCoverage(fsmModule, options = {}) {
+  const check = prepareCheck(options);
+  await check.yield(true);
+  return localCoverage(findMachine(fsmModule), options, check);
 }
-/** Check GEARS/FSM conformance, including binding-local literal relay evidence. */
 export async function checkGearsFsmConformanceAsync(
   gears,
   fsmModule,
@@ -5803,7 +134,6 @@ export async function checkGearsFsmConformanceAsync(
 ) {
   return checkArtifactConformance(gears, fsmModule, options, false);
 }
-/** Check GEARS/FSM conformance before checking transition coverage. */
 export async function checkGearsFsmArtifact(gears, fsmModule, options = {}) {
   return checkArtifactConformance(gears, fsmModule, options, true);
 }
@@ -5813,1301 +143,322 @@ async function checkArtifactConformance(
   options,
   includeCoverage,
 ) {
-  options = {
-    ...options,
-    coverage: resolveCoverageBudget(options.coverage),
-    controllerCompletionContract: resolveControllerCompletionContract(
-      options.controllerCompletionContract,
-    ),
-  };
-  if (options.machineInput !== undefined)
-    options = {
-      ...options,
-      machineInput: snapshotCallerMachineInput(options.machineInput),
-    };
-  options.signal?.throwIfAborted();
-  validateCoverageTimeout(options.timeoutMs);
-  const deadline =
-    options.timeoutMs === undefined
-      ? undefined
-      : performance.now() + options.timeoutMs;
+  const check = prepareCheck(options);
+  await check.yield(true);
+  const machine = findMachine(fsmModule);
   const { findings, advisories } = prepareGearsFsmConformance(
     gears,
-    findMachine(fsmModule).config,
+    machine.config,
     {
       concurrentRoleSets: findConcurrentRoleSets(fsmModule),
       ...options,
     },
   );
-  if (options.signal !== undefined) await delay(0);
-  options.signal?.throwIfAborted();
-  const remainingMs =
-    deadline === undefined ? undefined : deadline - performance.now();
-  if (remainingMs !== undefined && remainingMs <= 0)
-    throw new FsmCoverageDeadlineError();
+  await check.yield(true);
   for (const finding of advisories) options.onAdvisory?.(finding);
-  options.signal?.throwIfAborted();
-  return includeCoverage && findings.length === 0
-    ? fsmCoverage(fsmModule, { ...options, timeoutMs: remainingMs })
-    : findings;
+  const coverage = includeCoverage
+    ? await localCoverage(machine, options, check)
+    : [];
+  check.checkpoint();
+  return [...new Set([...findings, ...coverage])];
 }
-function validateCoverageTimeout(timeoutMs) {
-  if (
-    timeoutMs !== undefined &&
-    (!Number.isFinite(timeoutMs) || timeoutMs <= 0)
-  )
-    throw new RangeError(
-      'FSM coverage timeout must be a positive finite number',
+function stateTree(machine) {
+  function visit(config, key, resolved, parent) {
+    const path = parent === undefined ? [] : [...parent.path, key];
+    const declaredId = ownChildData(
+      ownChildData(config.meta, 'playbook'),
+      'stateId',
     );
+    const state = {
+      key,
+      path,
+      id:
+        typeof declaredId === 'string' && declaredId !== ''
+          ? declaredId
+          : (config.id ?? path.join('.')),
+      config,
+      parent,
+      children: [],
+      resolved,
+    };
+    state.children = Object.entries(config.states ?? {}).map(([key, child]) =>
+      visit(child, key, resolved.states[key], state),
+    );
+    return state;
+  }
+  return visit(machine.config, '', machine.root);
 }
-async function fsmCoverage(fsmModule, opts = {}) {
-  const coverage = resolveCoverageBudget(opts.coverage);
-  const controllerCompletionContract = resolveControllerCompletionContract(
-    opts.controllerCompletionContract,
-  );
-  const machineInput =
-    opts.machineInput === undefined
-      ? undefined
-      : snapshotCallerMachineInput(opts.machineInput);
-  opts.signal?.throwIfAborted();
-  validateCoverageTimeout(opts.timeoutMs);
-  const started = performance.now();
-  let witnesses;
-  try {
-    const entries = readCoverageWitnesses(fsmModule);
-    witnesses =
-      controllerCompletionContract === CONTROLLER_COMPLETION_V1
-        ? structuredClone(entries)
-        : entries;
-  } catch (error) {
-    return [
-      `${error instanceof Error && error.name === 'UnverifiedCoverageWitnessInput' ? 'unverified: public coverageWitnesses' : 'artifact: invalid public coverageWitnesses'}: ${error instanceof Error ? error.message : String(error)}`,
-    ];
+function* descendants(state) {
+  for (const child of state.children) {
+    yield child;
+    yield* descendants(child);
   }
-  let durationMs = Math.min(opts.timeoutMs ?? Infinity, coverage.maxDurationMs);
-  const config = findMachine(fsmModule).config;
-  const sourceText = opts.sourceText ?? '';
-  const sourceCandidates = [
-    ...identifierLiterals(sourceText),
-    ...absolutePathCandidates(sourceText),
-    ...numericLiterals(sourceText),
-  ];
-  const run = {
-    ...(machineInput === undefined ? {} : { machineInput }),
-    witnesses,
-    coverage,
-    controllerCompletionContract,
-    signal: opts.signal,
-    deadline: started + durationMs,
-    lastYield: started,
-    actors: new Set(),
-    questionFindings: new Set(),
-    declaredResultValues: [
-      ...stateRefs(config).flatMap((ref) => [
-        ref.key,
-        ref.stableId,
-        ...(ref.configId === undefined ? [] : [ref.configId]),
-      ]),
-      ...sourceCandidates,
-    ],
-    declaredMisses: new WeakMap(),
-    machineInputs: new WeakMap(),
-  };
-  return coverageRuns.run(run, async () => {
-    let completed = false;
-    try {
-      durationMs = Math.min(
-        durationMs,
-        fsmCoverageTestTimeout(
-          fsmModule,
-          coverage,
-          controllerCompletionContract,
-        ),
-      );
-      run.deadline = started + durationMs;
-      await coverageYield(true);
-      const schema = resolveArtifactSchemaForVerification({
-        config,
-        requireContinuationSchema: false,
-        ...(opts.artifactSchema === undefined
-          ? {}
-          : { artifactSchema: opts.artifactSchema }),
-      });
-      run.artifactSchema = schema.artifactSchema;
-      const findings = [
-        ...schema.findings,
-        ...(await runFsmCoverage(fsmModule, sourceCandidates)),
-        ...run.questionFindings,
-      ];
-      await coverageYield(true);
-      completed = true;
-      return [...new Set(findings)];
-    } finally {
-      stopCoverageActors(run.actors, !completed);
-    }
-  });
 }
-async function runFsmCoverage(fsmModule, sourceCandidates) {
-  const findings = [];
-  const machine = findMachine(fsmModule);
-  const config = machine.config;
-  const states = config.states ?? {};
-  const refs = stateRefs(config);
-  const captains = captainRefs(config);
-  const playbooks = playbookRefs(config);
-  const captainByRef = new Map(
-    captains.map((captain) => [stateRefKey(captain.ref), captain]),
-  );
-  const isController = isControllerMachine(config);
-  coverageRuns.getStore().controllerMachine = isController;
-  const controllerNearMisses = captains.flatMap((captain) => {
-    if (
-      captain.binding.actor !== 'captain' ||
-      captain.binding.result[NEEDS_BOSS_REPLY] !== undefined
-    ) {
-      return [];
-    }
-    const nearMiss = controllerDecisionNearMiss(captain.binding.result);
-    return nearMiss === undefined ? [] : [{ captain, nearMiss }];
-  });
-  const controllerContractCandidate =
-    isController || controllerNearMisses.length > 0;
-  const initialCoverageContext = initializedCoverageContext(machine);
-  const controllerContext = isController ? initialCoverageContext : undefined;
-  const parallelRefs = refs.filter((ref) => ref.state.type === 'parallel');
-  findings.push(...repeatedParallelRoleFindings(refs, captains));
-  for (const { captain, nearMiss } of controllerNearMisses) {
-    await coverageYield();
-    const detail =
-      nearMiss.missing.length > 0
-        ? `missing ${JSON.stringify(nearMiss.missing[0])}`
-        : `extra ${JSON.stringify(nearMiss.extra[0])}`;
-    findings.push(
-      `state ${captain.binding.stateId}: controller decision contract near-miss (${detail}); the controller domain requires exactly ${nearMiss.domain.join(', ')}`,
-    );
-  }
-  for (const ref of parallelRefs) {
-    await coverageYield();
-    if (!normalizeArms(ref.state.onDone).some((arm) => arm.target !== null)) {
-      findings.push(`parallel state ${ref.stableId} declares no onDone join`);
-    }
-  }
-  for (const ref of refs.filter(
-    (candidate) =>
-      candidate.key === 'failed' ||
-      candidate.configId === 'failed' ||
-      candidate.stableId === 'failed',
-  )) {
-    if (
-      ref.state.meta?.playbook !== undefined &&
-      !tagsOf(ref.state).includes('playbook.parked')
-    ) {
-      findings.push(
-        `recoverable failure state ${ref.stableId} lacks playbook.parked tag`,
+function isInside(state, ancestor) {
+  for (let node = state; node !== undefined; node = node.parent)
+    if (node === ancestor) return true;
+  return false;
+}
+function tagged(state, tag) {
+  return typeof state.config.tags === 'string'
+    ? state.config.tags === tag
+    : (state.config.tags?.includes(tag) ?? false);
+}
+function declarations(state, inspectInput) {
+  const raw = state.config.invoke;
+  return (Array.isArray(raw) ? raw : raw === undefined ? [] : [raw]).flatMap(
+    (value, index) => {
+      const source = ownChildData(value, 'src');
+      const actor =
+        typeof source === 'string' ? source : ownChildData(source, 'type');
+      const input = ownChildData(value, 'input');
+      const fields =
+        actor === 'captain' || actor === 'player' || actor === 'script'
+          ? inspectInput(input, actor, state.path, index)
+          : {};
+      const kind =
+        actor === 'captain'
+          ? fields.delegated
+            ? 'player'
+            : 'captain'
+          : actor === 'player' || actor === 'script' || actor === 'playbook'
+            ? actor
+            : 'other';
+      const publicRole = ownChildData(
+        ownChildData(state.config.meta, 'playbook'),
+        'role',
       );
-    }
-  }
-  const finalStates = Object.entries(states).filter(
-    ([, state]) => state.type === 'final',
-  );
-  if (finalStates.length === 0) {
-    findings.push('machine declares no final state');
-  }
-  const controllerHasPlayer =
-    isController &&
-    captains.some((captain) => captain.binding.actor === 'player');
-  const controllerHasPlaybook = isController && playbooks.length > 0;
-  const controllerHasParallel = isController && parallelRefs.length > 0;
-  if (controllerHasPlayer) {
-    findings.push('controller machine declares delegated-player invocation');
-  }
-  if (controllerHasPlaybook) {
-    findings.push('controller machine declares nested-playbook invocation');
-  }
-  if (controllerHasParallel) {
-    findings.push('controller machine declares parallel state');
-  }
-  const unsupportedController =
-    controllerHasPlayer || controllerHasPlaybook || controllerHasParallel;
-  const rootArms = normalizeArms((config.on ?? {})[INTERRUPT_EVENT]);
-  const canJump = rootArms.length > 0;
-  // A workflow without pre-emption declares no interrupt surface at all
-  // (gears2fsm.md "Boss entry events vs. BOSS_INTERRUPT"); only a machine
-  // that handles the event somewhere but not at the root is malformed.
-  // Prompt text merely mentioning the event name does not count.
-  const handlesInterruptSomewhere = refs.some((ref) =>
-    Object.hasOwn(ref.state.on ?? {}, INTERRUPT_EVENT),
-  );
-  if (!canJump && handlesInterruptSomewhere && !controllerContractCandidate) {
-    findings.push(`machine declares no root ${INTERRUPT_EVENT} event`);
-  }
-  if (!isController) {
-    for (const playbook of playbooks) {
-      await coverageYield();
-      findings.push(
-        ...(await probePlaybookInvocation(
-          machine,
-          playbook,
-          refs,
-          captains,
-          sourceCandidates,
-        )),
-      );
-    }
-    for (const parallel of parallelRefs) {
-      await coverageYield();
-      if (canJump)
-        findings.push(
-          ...(await probeParallelQuestions(
-            machine,
-            parallel,
-            refs,
-            captains,
-            sourceCandidates,
-          )),
-        );
-      findings.push(
-        ...(await probeParallelJoins(
-          machine,
-          parallel,
-          refs,
-          captains,
-          playbooks,
-          sourceCandidates,
-          canJump,
-        )),
-      );
-    }
-  }
-  const waitStates = refs.filter(
-    (ref) =>
-      ref.stableId === AWAIT_BOSS_REPLY_STATE ||
-      (tagsOf(ref.state).includes('playbook.parked') &&
-        ref.state.on?.[BOSS_REPLY_EVENT] !== undefined),
-  );
-  if (isController && waitStates.length > 0) {
-    findings.push('controller machine declares a Boss-reply wait state');
-  } else if (!controllerContractCandidate && waitStates.length === 0) {
-    findings.push(
-      `machine declares no ${AWAIT_BOSS_REPLY_STATE} state or branch-local Boss-reply wait state`,
-    );
-  }
-  // Every BOSS_INTERRUPT target is enterable (the captain hangs, so entering a
-  // captain state parks in it).
-  if (canJump) {
-    for (const [armIndex, arm] of rootArms.entries()) {
-      await coverageYield();
-      if (arm.target === null) continue;
-      const target = stateRefForTarget(refs, arm.target);
-      const targetPlaybook = playbooks.find(
-        (playbook) =>
-          target !== undefined && sameStateRef(playbook.ref, target),
-      );
-      const targetCaptain =
-        target === undefined
-          ? undefined
-          : captainByRef.get(stateRefKey(target));
-      const targetId =
-        targetCaptain === undefined
-          ? (target?.stableId ?? arm.target)
-          : captainPublicStateId(targetCaptain);
-      if (target === undefined) {
-        findings.push(
-          `${INTERRUPT_EVENT} target ${arm.target} remains unverified after actual public interrupt replay`,
-        );
-        continue;
-      }
-      const drive = interruptDriveForRef(
-        machine,
-        refs,
-        target,
-        targetId,
-        sourceCandidates,
-        armIndex,
-      );
-      if (!drive.satisfiable) {
-        if (
-          !isController &&
-          ((targetCaptain !== undefined &&
-            targetCaptain.binding.actor !== 'script') ||
-            targetPlaybook !== undefined)
-        ) {
-          const guard = orderedArmPredicate(
-            machine,
-            transitionArms((machine.config.on ?? {})[INTERRUPT_EVENT]),
-            armIndex,
-          );
-          const reached = await searchCoverageEntry(
-            machine,
-            targetCaptain !== undefined
-              ? { kind: 'acting', value: targetCaptain }
-              : { kind: 'child', value: targetPlaybook },
-            refs,
-            captains,
-            playbooks,
-            sourceCandidates,
-            async (actor) => {
-              try {
-                if (
-                  guard === undefined ||
-                  !guard.run({
-                    context: actor.getSnapshot().context,
-                    event: drive.event,
-                  })
-                )
-                  return false;
-              } catch {
-                coverageCheckpoint();
-                return false;
-              }
-              const before = actor.coverageTransitions.length;
-              actor.send(drive.event);
-              const completed = await settle(actor, atState(target));
-              return (
-                completed &&
-                actor.coverageTransitions
-                  .slice(before)
-                  .some(
-                    (transition) =>
-                      transition.root &&
-                      transition.armIndex === armIndex &&
-                      transition.event === drive.event &&
-                      transition.targetIds.includes(
-                        resolvedStateNode(machine, target)?.id ?? '',
-                      ),
-                  )
-              );
-            },
-          );
-          if (reached.covered) continue;
-          if (reached.inputFailure !== undefined) {
-            findings.push(
-              `${INTERRUPT_EVENT} target ${arm.target}: ${reached.inputFailure}`,
-            );
-            continue;
-          }
-          if (reached.limitation !== undefined) {
-            findings.push(
-              `${INTERRUPT_EVENT} target ${arm.target}: ${reached.limitation}`,
-            );
-            continue;
-          }
-        }
-        findings.push(
-          `${INTERRUPT_EVENT} target ${arm.target} remains unverified after bounded context/event probing`,
-        );
-        continue;
-      }
-      const actor = makeActor(
-        machine,
-        () => null,
-        () => null,
-      );
-      const before = actor.coverageTransitions.length;
-      actor.send(drive.event);
-      const entered = await settle(
-        actor,
-        (snapshot) =>
-          atState(target)(snapshot) &&
-          actor.coverageTransitions
-            .slice(before)
-            .some(
-              (transition) =>
-                transition.root &&
-                transition.armIndex === armIndex &&
-                transition.event === drive.event &&
-                transition.targetIds.includes(
-                  resolvedStateNode(machine, target)?.id ?? '',
-                ),
-            ),
-      );
-      if (
-        !entered &&
-        !(targetPlaybook !== undefined && actor.coverageErrors.length > 0)
-      ) {
-        findings.push(
-          `${INTERRUPT_EVENT} target ${arm.target} remains unverified after actual public interrupt replay`,
-        );
-      }
-      actor.stop();
-    }
-  }
-  // Guard-free root entry events transition from the initial state.
-  const initialPath = initialActiveRefs(config, refs);
-  const initialRef = initialPath.at(-1);
-  const entryArms = Object.assign(
-    {},
-    config.on ?? {},
-    ...initialPath.map((ref) => ref.state.on ?? {}),
-  );
-  for (const [event, raw] of Object.entries(entryArms)) {
-    await coverageYield();
-    if (event === INTERRUPT_EVENT) continue;
-    const arms = normalizeArms(raw);
-    const free = arms.find(
-      (arm) =>
-        !arm.guarded &&
-        arm.target !== null &&
-        arm.target !== initialRef?.key &&
-        arm.target !== initialRef?.stableId,
-    );
-    if (free === undefined) continue;
-    const actor = makeActor(machine, () => null);
-    actor.send({ type: event });
-    if (
-      initialRef === undefined ||
-      !(await settle(actor, leftState(initialRef)))
-    ) {
-      findings.push(`root event ${event} fired no transition`);
-    }
-    actor.stop();
-  }
-  const { declaredResultValues: candidates } = coverageRuns.getStore();
-  // Playbook 10 controllers are host decision loops. Player delegation,
-  // nested playbook invocation, and parallel regions are invalid controller
-  // surfaces, so their explicit findings above own the result; do not mask
-  // them by trying the ordinary workflow drivers against an unsupported shape.
-  if (unsupportedController) return findings;
-  const finals = refs.filter(
-    (ref) => ref.parent === undefined && ref.state.type === 'final',
-  );
-  const controllerRoute =
-    isController &&
-    coverageRuns.getStore()?.controllerCompletionContract ===
-      CONTROLLER_COMPLETION_V1
-      ? {
-          machine,
-          refs,
-          captains,
-          hub: initialRef,
-          shutdown: finals.length === 1 ? finals[0] : undefined,
-          parkedLeaves: refs.filter((ref) => passiveParkedLeaf(machine, ref)),
-          observedArms: new Map(
-            captains.map((captain) => [captain, new Set()]),
-          ),
-        }
-      : undefined;
-  const controllerArmAudit = [];
-  const decisionProofs = new Map();
-  for (const captain of captains) {
-    await coverageYield();
-    if (
-      !isController &&
-      requiresPathReplay(
-        machine,
-        captain,
-        refs,
-        captains,
-        playbooks,
-        canJump,
-        sourceCandidates,
-      )
-    ) {
-      findings.push(
-        ...(await probeReachedActor(
-          machine,
-          captain,
-          refs,
-          captains,
-          playbooks,
-          candidates,
-        )),
-      );
-      continue;
-    }
-    const state = captain.binding;
-    const stateKey = state.stateId;
-    const stateId = captainPublicStateId(captain);
-    const replayDeclared = !isController && needsDeclaredResultReplay(state);
-    if (replayDeclared) {
-      findings.push(
-        ...(await probeReachedActor(
-          machine,
-          captain,
-          refs,
-          captains,
-          playbooks,
-          candidates,
-          ['onDone'],
-        )),
-      );
-    }
-    const doneEvent = invocationEvent(machine, captain, 'done');
-    const errorEvent = invocationEvent(machine, captain, 'error');
-    const rawDoneArms = replayDeclared
-      ? []
-      : transitionArms(captain.invocation.onDone);
-    const onDoneArms = normalizeArms(captain.invocation.onDone);
-    const proofs = new Map();
-    if (
-      controllerRoute &&
-      state.actor === 'captain' &&
-      isControllerDecisionResult(state.result)
-    )
-      decisionProofs.set(captain, proofs);
-    const controllerResultByArm = new Map();
-    let validatedQuestion;
-    // Every declared result needs an ordered arm accepting its valid output.
-    // A fallback is reachable exactly when all preceding guards reject it.
-    // Result names alone cannot distinguish authored failure from an orphan.
-    for (const key of replayDeclared ? [] : Object.keys(state.result)) {
-      await coverageYield();
-      if (controllerRoute) {
-        const proof = { used: 0 };
-        proofs.set(key, proof);
-        findings.push(
-          ...(await checkControllerResult(
-            controllerRoute,
-            captain,
-            key,
-            candidates,
-            controllerResultByArm,
-            proof,
-          )),
-        );
-        continue;
-      }
-      const output = synthOutput(state, key);
-      const accepting = new Map();
-      const acceptedOutputs = new Map();
-      for (const [index, arm] of rawDoneArms.entries()) {
-        await coverageYield();
-        const target = onDoneArms[index]?.target ?? null;
-        const rawGuard = armGuard(arm);
-        if (
-          target === null ||
-          (rawGuard !== undefined &&
-            resolveGuard(machine, rawGuard) === undefined)
-        ) {
-          continue;
-        }
-        if (
-          rawGuard === undefined &&
-          defensiveControllerFallback(machine, captain, refs, index)
-        )
-          continue;
-        const guard = orderedArmPredicate(machine, rawDoneArms, index);
-        if (guard === undefined) continue;
-        if (isController) {
-          const assignment = controllerDoneGuardAssignment(
-            guard,
-            doneEvent,
-            output,
-            candidates,
-            initialCoverageContext,
-          );
-          if (assignment !== undefined) accepting.set(index, assignment);
-        } else {
-          const outputs = resultOutputCandidates(
-            state,
-            key,
-            resolveGuard(machine, rawGuard),
-            guard,
-          );
-          for (const candidate of outputs) {
-            await coverageYield();
-            if (
-              doneGuardSatisfiable(
-                guard,
-                doneEvent,
-                candidate,
-                candidates,
-                state.actor === 'script',
-                initialCoverageContext,
-              )
-            ) {
-              accepting.set(index, undefined);
-              acceptedOutputs.set(JSON.stringify(candidate), candidate);
-            }
-          }
-        }
-      }
-      if (accepting.size === 0) {
-        findings.push(
-          `state ${stateKey}: result "${key}" has no reachable accepting transition`,
-        );
-        continue;
-      }
-      let directArm;
-      let drivenOutput = output;
-      let drivenControllerContext = controllerContext;
-      if (isController) {
-        if (isControllerDecisionResult(state.result) && accepting.size !== 1) {
-          findings.push(
-            `state ${stateKey}: controller result "${key}" selects ${accepting.size} accepting action arms`,
-          );
-          continue;
-        }
-        const selected = accepting.entries().next().value;
-        directArm = selected?.[0];
-        const assignment = selected?.[1];
-        if (assignment !== undefined) {
-          drivenOutput = assignedPayload(output, assignment, 'o:');
-          drivenControllerContext = assignment.context;
-        }
-      } else {
-        // Drive only when the first arm XState would inspect under the real
-        // initial context is a known accepting arm. Encountering an unresolved
-        // guard first makes driving unsafe: XState reports that error
-        // asynchronously, so the arm audit below owns the finding (c887fc4).
-        for (const candidate of acceptedOutputs.values()) {
-          await coverageYield();
-          const selected = directlySelectedArm(
-            machine,
-            captain,
-            candidate,
-            initialCoverageContext,
-          );
-          if (selected !== undefined && accepting.has(selected)) {
-            directArm = selected;
-            drivenOutput = candidate;
-            break;
-          }
-        }
-      }
-      if (directArm === undefined) {
-        continue;
-      }
-      let controllerDirectTarget;
-      let controllerDirectTargetNodeId;
-      if (isController) {
-        if (isControllerDecisionResult(state.result)) {
-          const priorResult = controllerResultByArm.get(directArm);
-          if (priorResult !== undefined) {
-            findings.push(
-              `state ${stateKey}: controller result "${key}" selects direct arm ${directArm}, already selected by result "${priorResult}"`,
-            );
-            continue;
-          }
-          controllerResultByArm.set(directArm, key);
-        }
-        const directTarget = rawArmTarget(rawDoneArms[directArm]);
-        controllerDirectTarget =
-          directTarget === undefined
-            ? undefined
-            : stateRefForTarget(refs, directTarget, captain.ref);
-        controllerDirectTargetNodeId =
-          controllerDirectTarget === undefined
-            ? undefined
-            : resolvedStateNode(machine, controllerDirectTarget)?.id;
-        if (
-          directTarget === undefined ||
-          controllerDirectTarget === undefined ||
-          controllerDirectTargetNodeId === undefined
-        ) {
-          findings.push(
-            `state ${stateKey}: controller result "${key}" declares no resolvable direct action target`,
-          );
-          continue;
-        }
-      }
-      const gate = { armed: false };
-      const probe = captainProbeActor(
-        machine,
-        captain,
-        drivenOutput,
-        gate,
-        refs,
-        captains,
-        playbooks,
-        sourceCandidates,
-        drivenControllerContext,
-      );
-      if (probe === undefined) {
-        const finding = `state ${stateKey} has no reachable entry transition`;
-        if (!findings.includes(finding)) findings.push(finding);
-        continue;
-      }
-      const actor = probe.actor;
-      const transitionStart = actor.coverageTransitions.length;
-      const sourceId = resolvedStateNode(machine, captain.ref)?.id;
-      const observedCompletion = () =>
-        actor.coverageTransitions
-          .slice(transitionStart)
-          .find(
-            (transition) =>
-              sourceId !== undefined &&
-              transition.sourceId === sourceId &&
-              transition.event?.type === doneEvent.type,
-          );
-      gate.armed = true;
-      actor.send(probe.event);
-      if (
-        controllerDirectTarget !== undefined &&
-        controllerDirectTargetNodeId !== undefined &&
-        !(await settle(
-          actor,
-          () =>
-            probe
-              .controllerDirectTransitionTargets?.()
-              ?.includes(controllerDirectTargetNodeId) === true,
-        ))
-      ) {
-        findings.push(
-          `state ${stateKey}: controller result "${key}" did not reach its declared direct action target ${controllerDirectTarget.stableId}`,
-        );
-        actor.stop();
-        continue;
-      }
-      const transitioned =
-        isController && probe.controllerExitPlanned === false
-          ? false
-          : await settle(
-              actor,
-              isController
-                ? (snapshot) =>
-                    snapshot.status === 'done' ||
-                    (initialRef !== undefined && atState(initialRef)(snapshot))
-                : key === NEEDS_BOSS_REPLY
-                  ? (snapshot) =>
-                      observedCompletion() !== undefined &&
-                      leftState(captain.ref)(snapshot)
-                  : (snapshot) => {
-                      if (leftState(captain.ref)(snapshot)) return true;
-                      const completion = observedCompletion();
-                      return (
-                        completion?.reenter === true &&
-                        sourceId !== undefined &&
-                        completion.targetIds.includes(sourceId)
-                      );
-                    },
-            );
-      if (!transitioned) {
-        findings.push(
-          isController
-            ? `state ${stateKey}: controller result "${key}" reached neither the session hub nor a shutdown final`
-            : `state ${stateKey}: result "${key}" fired no transition`,
-        );
-      } else if (key === NEEDS_BOSS_REPLY) {
-        const completion = observedCompletion();
-        const completedArm = completion?.armIndex;
-        const waitTarget =
-          completedArm === undefined
-            ? undefined
-            : (rawArmTarget(rawDoneArms[completedArm]) ??
-              onDoneArms[completedArm]?.target);
-        const waitRef =
-          waitTarget === null || waitTarget === undefined
-            ? undefined
-            : stateRefForTarget(refs, waitTarget, captain.ref);
-        const waitNodeId =
-          waitRef === undefined
-            ? undefined
-            : resolvedStateNode(machine, waitRef)?.id;
-        if (
-          waitRef === undefined ||
-          waitNodeId === undefined ||
-          completion?.targetIds.includes(waitNodeId) !== true ||
-          (waitRef.stableId !== AWAIT_BOSS_REPLY_STATE &&
-            !tagsOf(waitRef.state).includes('playbook.parked')) ||
-          !(await settle(actor, atState(waitRef)))
-        ) {
-          findings.push(
-            `state ${stateKey}: ${NEEDS_BOSS_REPLY} did not suspend in ${AWAIT_BOSS_REPLY_STATE} or a branch-local Boss-reply wait state`,
-          );
-          actor.stop();
-          continue;
-        }
-        const questionFinding = reachedBossQuestionFinding(
-          machine,
-          captain,
-          actor,
-          drivenOutput,
-        );
-        if (questionFinding !== undefined) {
-          findings.push(questionFinding);
-          actor.stop();
-          continue;
-        }
-        if (waitRef.stableId !== AWAIT_BOSS_REPLY_STATE) {
-          actor.send({
-            type: BOSS_REPLY_EVENT,
-            questionId: 'coverage-unknown-question',
-            answer: 'This answer belongs to no pending branch.',
-          });
-          await settleNoTransition();
-          if (!atState(waitRef)(actor.getSnapshot())) {
-            findings.push(
-              `state ${stateKey}: an unknown ${BOSS_REPLY_EVENT} questionId moved the branch`,
-            );
-            actor.stop();
-            continue;
-          }
-        }
-        // Boss-reply resume: BOSS_REPLY returns to the suspended state, and a
-        // blank answer must not resume it.
-        actor.send({
-          type: BOSS_REPLY_EVENT,
-          questionId: stateId,
-          answer: 'Proceed as planned.',
-        });
-        if (!(await settle(actor, atState(captain.ref)))) {
-          findings.push(
-            `state ${stateKey}: ${BOSS_REPLY_EVENT} did not resume the suspended state`,
-          );
-        } else if (!isController && state.actor !== 'script') {
-          validatedQuestion = { output: drivenOutput, wait: waitRef };
-        }
-        actor.stop();
-        const blankGate = { armed: false };
-        const blankProbe = captainProbeActor(
-          machine,
-          captain,
-          synthOutput(state, NEEDS_BOSS_REPLY),
-          blankGate,
-          refs,
-          captains,
-          playbooks,
-          sourceCandidates,
-          controllerContext,
-        );
-        if (blankProbe === undefined) {
-          const finding = `state ${stateKey} has no reachable entry transition`;
-          if (!findings.includes(finding)) findings.push(finding);
-          continue;
-        }
-        const blank = blankProbe.actor;
-        blankGate.armed = true;
-        blank.send(blankProbe.event);
-        if (await settle(blank, atState(waitRef))) {
-          blank.send({
-            type: BOSS_REPLY_EVENT,
-            questionId: stateId,
-            answer: '   ',
-          });
-          await settleNoTransition();
-          if (atState(captain.ref)(blank.getSnapshot())) {
-            findings.push(
-              `state ${stateKey}: a blank ${BOSS_REPLY_EVENT} answer must not resume the state`,
-            );
-          }
-        }
-        blank.stop();
-        continue;
-      }
-      actor.stop();
-    }
-    // Every onDone arm is satisfiable under the actual done-event identity.
-    // Ordinary actors also probe bare malformed forms for authored defensive
-    // arms. Scripts resolve only their exact runtime guard/exit-status pair;
-    // invented payload fields or impossible statuses cannot cover an arm.
-    for (const [index, arm] of rawDoneArms.entries()) {
-      await coverageYield();
-      const rawGuard = armGuard(arm);
-      if (rawGuard === undefined) continue;
-      const declaredGuard = resolveGuard(machine, rawGuard);
-      if (declaredGuard === undefined) {
-        findings.push(
-          `state ${stateKey}: onDone arm ${index} names an unresolvable guard "${guardLabel(rawGuard)}"`,
-        );
-        continue;
-      }
-      const guard = orderedArmPredicate(machine, rawDoneArms, index);
-      // A prior unresolvable arm already owns the actionable finding, and makes
-      // ordered reachability of later arms unsafe to evaluate.
-      if (guard === undefined) continue;
-      const finding = `state ${stateKey}: onDone arm ${index} (target ${onDoneArms[index]?.target ?? 'none'}) remains unverified after bounded probing`;
-      if (controllerRoute) {
-        // An earlier or later decision, including a witness, can reach this arm.
-        controllerArmAudit.push({ captain, index, finding });
-        continue;
-      }
-      const anyOutput = Object.keys(state.result).some((key) => {
-        const outputs = resultOutputCandidates(
-          state,
-          key,
-          declaredGuard,
-          guard,
-        );
-        return (
-          outputs.some((candidate) =>
-            doneGuardSatisfiable(
-              guard,
-              doneEvent,
-              candidate,
-              candidates,
-              state.actor === 'script',
-              initialCoverageContext,
-            ),
-          ) ||
-          (state.actor !== 'script' &&
-            doneGuardSatisfiable(
-              guard,
-              doneEvent,
-              { guard: key },
-              candidates,
-              false,
-              initialCoverageContext,
-            ))
-        );
-      });
-      if (!anyOutput) {
-        const targetName = rawArmTarget(arm);
-        const target =
-          targetName === undefined
-            ? undefined
-            : stateRefForTarget(refs, targetName, captain.ref);
-        const sourceId = resolvedStateNode(machine, captain.ref)?.id;
-        const targetId =
-          target === undefined
-            ? undefined
-            : resolvedStateNode(machine, target)?.id;
-        if (
-          validatedQuestion !== undefined &&
-          target !== undefined &&
-          sourceId !== undefined &&
-          targetId !== undefined
-        ) {
-          const node = { kind: 'acting', value: captain };
-          let missedTarget = false;
-          const reached = await searchCoverageEntry(
-            machine,
-            node,
-            refs,
-            captains,
-            playbooks,
-            candidates,
-            async (actor, pending) => {
-              const outputs = coverageArmResults(
-                machine,
-                node,
-                'onDone',
-                index,
-                actor.getSnapshot().context,
-                pending.input,
-                candidates,
-                undefined,
-                undefined,
-                true,
-                true,
-              );
-              if (outputs.length === 0) return false;
-              const before = actor.coverageTransitions.length;
-              pending.complete(outputs[0]);
-              const landed = await settle(
-                actor,
-                (snapshot) =>
-                  atState(target)(snapshot) &&
-                  actor.coverageTransitions
-                    .slice(before)
-                    .some(
-                      (transition) =>
-                        transition.sourceId === sourceId &&
-                        transition.armIndex === index &&
-                        transition.event?.type === doneEvent.type &&
-                        transition.targetIds.includes(targetId),
-                    ),
-                PARALLEL_SETTLE_MS,
-              );
-              if (!landed) missedTarget = true;
-              return landed;
-            },
-          );
-          if (reached.covered) continue;
-          if (missedTarget)
-            findings.push(
-              `state ${stateKey}: onDone arm ${index} did not reach ${target.stableId} after canonical Boss reply`,
-            );
-          if (reached.inputFailure !== undefined && !reached.entered)
-            findings.push(
-              `state ${stateKey}: onDone arm ${index} actor failed to start: ${reached.inputFailure}`,
-            );
-          if (reached.limitation !== undefined)
-            findings.push(
-              `state ${stateKey}: onDone arm ${index} remains unproved: ${reached.limitation}`,
-            );
-          if (
-            missedTarget ||
-            (reached.inputFailure !== undefined && !reached.entered) ||
-            reached.limitation !== undefined
-          )
-            continue;
-        }
-        findings.push(finding);
-      }
-    }
-    // Audit every onError arm under the real error-event identity. Guarded arms
-    // are probed deterministically; one directly selected arm is also driven to
-    // confirm XState lands on its declared target.
-    const rawErrorArms = transitionArms(captain.invocation.onError);
-    const onErrorArms = normalizeArms(captain.invocation.onError);
-    if (onErrorArms.length === 0) {
-      findings.push(`state ${stateKey} declares no onError transition`);
-      continue;
-    }
-    const forcedError = new Error('coverage: forced captain failure');
-    let hasUnresolvableErrorGuard = false;
-    for (const [index, arm] of rawErrorArms.entries()) {
-      await coverageYield();
-      const rawGuard = armGuard(arm);
-      if (rawGuard !== undefined) {
-        const declaredGuard = resolveGuard(machine, rawGuard);
-        if (declaredGuard === undefined) {
-          hasUnresolvableErrorGuard = true;
-          findings.push(
-            `state ${stateKey}: onError arm ${index} names an unresolvable guard "${guardLabel(rawGuard)}"`,
-          );
-          continue;
-        }
-      }
-      const guard = orderedArmPredicate(machine, rawErrorArms, index);
-      if (guard === undefined) continue;
-      if (
-        !errorGuardSatisfiable(
-          guard,
-          errorEvent,
-          forcedError,
-          candidates,
-          initialCoverageContext,
-        )
-      ) {
-        findings.push(
-          `state ${stateKey}: onError arm ${index} (target ${onErrorArms[index]?.target ?? 'none'}) remains unverified after bounded probing`,
-        );
-      }
-    }
-    if (hasUnresolvableErrorGuard) continue;
-    if (controllerRoute) {
-      // Reach the erroring invocation through the same legal predecessors as
-      // its result cases, retaining all assignments made on that public path.
-      const reached = await searchCoverageEntry(
-        machine,
-        { kind: 'acting', value: captain },
-        refs,
-        captains,
-        [],
-        candidates,
-        async (actor, pending) => {
-          const index = directlySelectedEventArm(
-            machine,
-            rawErrorArms,
-            { ...errorEvent, error: forcedError },
-            actor.getSnapshot().context,
-          );
-          if (index === undefined) return false;
-          const name = rawArmTarget(rawErrorArms[index]);
-          const target =
-            name === undefined
-              ? undefined
-              : stateRefForTarget(refs, name, captain.ref);
-          const before = actor.coverageTransitions.length;
-          const sourceId = resolvedStateNode(machine, captain.ref)?.id;
-          pending.complete(forcedError);
-          return settle(
-            actor,
-            (snapshot) =>
-              (target === undefined
-                ? name === undefined && leftState(captain.ref)(snapshot)
-                : atState(target)(snapshot)) &&
-              actor.coverageTransitions
-                .slice(before)
-                .some(
-                  (observed) =>
-                    observed.sourceId === sourceId &&
-                    observed.armIndex === index &&
-                    observed.event?.type === errorEvent.type,
-                ),
-          );
+      return [
+        {
+          kind,
+          id: state.resolved.invoke[index].id,
+          result: fields.result,
+          role:
+            kind === 'player'
+              ? typeof publicRole === 'string'
+                ? publicRole
+                : fields.role
+              : undefined,
+          historicalPlayer: fields.player,
         },
-        { route: controllerRoute, attempts: { used: 0 } },
-      );
-      if (!reached.covered)
-        findings.push(
-          `state ${stateKey}: onError transition remains unverified: ${reached.limitation ?? reached.inputFailure ?? 'no reachable error target'}`,
-        );
-      continue;
+      ];
+    },
+  );
+}
+const unknown = { kind: 'unknown' };
+function not(inner) {
+  return typeof inner === 'boolean'
+    ? !inner
+    : inner.kind === 'not'
+      ? inner.inner
+      : { kind: 'not', inner };
+}
+function and(left, right) {
+  if (left === false || right === false) return false;
+  if (left === true) return right;
+  if (right === true) return left;
+  return { kind: 'and', left, right };
+}
+function or(left, right) {
+  if (left === true) return true;
+  if (left === false) return right;
+  if (right === false) return left;
+  return { kind: 'or', left, right };
+}
+function propertyName(node, computed) {
+  node = unwrap(node);
+  if (!computed && node.type === 'Identifier') return node.name;
+  if (node.type === 'StringLiteral') return node.value;
+  if (node.type === 'NumericLiteral') return String(node.value);
+  return undefined;
+}
+function memberPath(node) {
+  const fields = [];
+  for (node = unwrap(node); fields.length < 32;) {
+    if (node.type === 'Identifier') return [...fields, node.name].reverse();
+    if (
+      node.type !== 'MemberExpression' &&
+      node.type !== 'OptionalMemberExpression'
+    )
+      return undefined;
+    const field = propertyName(node.property, node.computed);
+    if (field === undefined) return undefined;
+    fields.push(field);
+    node = unwrap(node.object);
+  }
+  return undefined;
+}
+function literal(node, globalUndefined) {
+  node = unwrap(node);
+  switch (node.type) {
+    case 'StringLiteral':
+    case 'BooleanLiteral':
+    case 'NumericLiteral':
+      return { value: node.value };
+    case 'NullLiteral':
+      return { value: null };
+    case 'BigIntLiteral':
+      return { value: BigInt(node.value) };
+    case 'Identifier':
+      return globalUndefined && node.name === 'undefined'
+        ? { value: undefined }
+        : undefined;
+    case 'TemplateLiteral':
+      return node.expressions.length === 0 &&
+        node.quasis[0].value.cooked != null
+        ? { value: node.quasis[0].value.cooked }
+        : undefined;
+    case 'UnaryExpression': {
+      const operand = literal(node.argument, globalUndefined);
+      if (node.operator === 'void' && operand !== undefined)
+        return { value: undefined };
+      if (
+        node.operator === '-' &&
+        (typeof operand?.value === 'number' ||
+          typeof operand?.value === 'bigint')
+      )
+        return { value: -operand.value };
+      return undefined;
     }
-    let directErrorArm;
-    let errorDriveSafe = true;
-    for (const [index, arm] of rawErrorArms.entries()) {
-      await coverageYield();
-      const rawGuard = armGuard(arm);
-      if (rawGuard === undefined) {
-        directErrorArm = index;
-        break;
-      }
-      const guard = resolveGuard(machine, rawGuard);
-      if (guard === undefined) {
-        errorDriveSafe = false;
-        break;
-      }
-      try {
-        if (
-          guard.run({
-            context: initialCoverageContext,
-            event: { ...errorEvent, error: forcedError },
-          })
-        ) {
-          directErrorArm = index;
-          break;
+    default:
+      return undefined;
+  }
+}
+const opaqueGuard = { truth: unknown, rejects: unknown };
+function expressionGuard(node, bindings, globalUndefined, depth = 0) {
+  const opaque = opaqueGuard;
+  if (depth > 64) return opaque;
+  node = unwrap(node);
+  const constant = literal(node, globalUndefined);
+  if (typeof constant?.value === 'boolean')
+    return { truth: constant.value, rejects: !constant.value };
+  if (node.type === 'UnaryExpression' && node.operator === '!') {
+    const inner = expressionGuard(
+      node.argument,
+      bindings,
+      globalUndefined,
+      depth + 1,
+    );
+    return { truth: inner.rejects, rejects: inner.truth };
+  }
+  if (
+    node.type === 'LogicalExpression' &&
+    (node.operator === '&&' || node.operator === '||')
+  ) {
+    const left = expressionGuard(
+      node.left,
+      bindings,
+      globalUndefined,
+      depth + 1,
+    );
+    const right = expressionGuard(
+      node.right,
+      bindings,
+      globalUndefined,
+      depth + 1,
+    );
+    return node.operator === '&&'
+      ? {
+          truth: and(left.truth, right.truth),
+          rejects: or(left.rejects, and(left.truth, right.rejects)),
         }
-      } catch {
-        coverageCheckpoint();
-        errorDriveSafe = false;
-        break;
-      } finally {
-        coverageCheckpoint();
-      }
-    }
-    if (!errorDriveSafe || directErrorArm === undefined) continue;
-    const target = onErrorArms[directErrorArm]?.target ?? null;
-    const rawTarget = rawArmTarget(rawErrorArms[directErrorArm]) ?? target;
-    const targetRef =
-      rawTarget === null
-        ? undefined
-        : stateRefForTarget(refs, rawTarget, captain.ref);
-    const gate = { armed: false };
-    const probe = captainProbeActor(
-      machine,
-      captain,
-      forcedError,
-      gate,
-      refs,
-      captains,
-      playbooks,
-      sourceCandidates,
-      controllerContext,
-    );
-    if (probe === undefined) {
-      const finding = `state ${stateKey} has no reachable entry transition`;
-      if (!findings.includes(finding)) findings.push(finding);
-      continue;
-    }
-    const actor = probe.actor;
-    gate.armed = true;
-    actor.send(probe.event);
-    const landed = await settle(
-      actor,
-      target !== null && targetRef !== undefined
-        ? atState(targetRef)
-        : leftState(captain.ref),
-    );
-    if (!landed || (target !== null && targetRef === undefined)) {
-      findings.push(
-        `state ${stateKey}: onError arm ${directErrorArm} did not reach ${target ?? 'a quiescent state'}`,
-      );
-    }
-    actor.stop();
+      : {
+          truth: or(left.truth, and(left.rejects, right.truth)),
+          rejects: and(left.rejects, right.rejects),
+        };
   }
-  if (controllerRoute) {
-    findings.push(
-      ...(await checkControllerWitnesses(controllerRoute, decisionProofs)),
-    );
-    for (const { captain, index, finding } of controllerArmAudit) {
-      if (!controllerRoute.observedArms.get(captain)?.has(index))
-        findings.push(finding);
-    }
+  if (
+    node.type !== 'BinaryExpression' ||
+    (node.operator !== '===' && node.operator !== '!==')
+  )
+    return opaque;
+  const left = literal(node.left, globalUndefined);
+  const right = literal(node.right, globalUndefined);
+  let test;
+  if (left !== undefined && right !== undefined) {
+    test = left.value === right.value;
+  } else {
+    const value = left ?? right;
+    const path = memberPath(left === undefined ? node.left : node.right);
+    const prefix = path === undefined ? undefined : bindings.get(path[0]);
+    if (value === undefined || path === undefined || prefix === undefined)
+      return opaque;
+    const field = [...prefix, ...path.slice(1)];
+    if (field[0] !== 'event' || field.length < 2) return opaque;
+    test = { kind: 'test', path: field.slice(1), value: value.value };
   }
-  return findings;
+  return node.operator === '==='
+    ? { truth: test, rejects: not(test) }
+    : { truth: not(test), rejects: test };
 }
-/**
- * Builds a per-artifact vitest module running the transition-coverage check
- * beside the artifacts (verification-6).
- */
-export function generateFsmCoverageTest(opts) {
-  const coverage = resolveCoverageBudget(opts.coverage);
-  const controllerCompletionContract = resolveControllerCompletionContract(
-    opts.controllerCompletionContract,
-  );
-  const commentBasename = JSON.stringify(opts.basename)
-    .replaceAll('\u2028', '\\u2028')
-    .replaceAll('\u2029', '\\u2029');
-  const fsmModule = JSON.stringify(opts.fsmModule);
-  const fsmSourceFile = JSON.stringify(opts.fsmSourceFile);
-  const verifyModule = JSON.stringify(opts.verifyModule);
-  const suiteName = JSON.stringify(`${opts.basename}: FSM coverage`);
-  return `// SPDX-License-Identifier: Apache-2.0
-// SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
-
-// Generated by slc (DR-009): FSM transition coverage for ${commentBasename}.
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-
-import { describe, expect, it } from 'vitest';
-
-import { checkFsmCoverage, fsmCoverageTestTimeout } from ${verifyModule};
-import * as fsm from ${fsmModule};
-
-const coverage = ${JSON.stringify(coverage)};
-const controllerCompletionContract = ${JSON.stringify(controllerCompletionContract)};
-
-describe(${suiteName}, () => {
-  it('reaches every declared transition', async () => {
-    const sourceText = readFileSync(
-      fileURLToPath(new URL(${fsmSourceFile}, import.meta.url)),
-      'utf8',
+function argumentBindings(pattern) {
+  const bindings = new Map();
+  function bind(node, prefix) {
+    if (node === undefined) return true;
+    if (node.type === 'Identifier') {
+      bindings.set(node.name, prefix);
+      return true;
+    }
+    return (
+      node.type === 'ObjectPattern' &&
+      node.properties.every((property) => {
+        if (property.type !== 'ObjectProperty') return false;
+        const key = propertyName(property.key, property.computed);
+        return key !== undefined && bind(property.value, [...prefix, key]);
+      })
     );
-    expect(await checkFsmCoverage(fsm, { coverage, controllerCompletionContract, sourceText${opts.artifactSchema === undefined ? '' : `, artifactSchema: ${opts.artifactSchema}`} })).toEqual([]);
-  }, fsmCoverageTestTimeout(fsm, coverage, controllerCompletionContract));
-});
-`;
+  }
+  return bind(pattern, []) ? bindings : undefined;
 }
-/**
- * Emits the transition-coverage test beside a compiled `playbook` artifact
- * (verification-6): validates the produced `fsm` drives cleanly, then writes
- * `<basename>.fsm.coverage.test.ts` and returns its path with any coverage
- * findings as diagnostics.
- *
- * @throws when the `fsm` artifact cannot be imported or exports no machine.
- */
-export async function emitFsmCoverageTest(opts) {
-  const coverage = resolveCoverageBudget(opts.coverage);
-  const controllerCompletionContract = resolveControllerCompletionContract(
-    opts.controllerCompletionContract,
-  );
-  const fsmPath = join(opts.artifactDir, `${opts.basename}.fsm.ts`);
-  const module = await loadFsmModule(fsmPath);
-  const schema = resolveArtifactSchemaForVerification({
-    config: findMachine(module).config,
-    requireContinuationSchema: false,
-    ...(opts.artifactSchema === undefined
-      ? {}
-      : { artifactSchema: opts.artifactSchema }),
-  });
-  const artifactSchema = schema.artifactSchema;
-  const findings = await checkFsmCoverage(module, {
-    coverage,
-    controllerCompletionContract,
-    sourceText: await readFile(fsmPath, 'utf8'),
-    ...(opts.artifactSchema === undefined
-      ? {}
-      : { artifactSchema: opts.artifactSchema }),
-  });
-  const content = generateFsmCoverageTest({
-    coverage,
-    controllerCompletionContract,
-    basename: opts.basename,
-    fsmModule: `./${opts.basename}.fsm.js`,
-    fsmSourceFile: `./${opts.basename}.fsm.ts`,
-    verifyModule: opts.verifyModule ?? VERIFY_MODULE,
-    ...(artifactSchema === undefined ? {} : { artifactSchema }),
-  });
-  if (opts.write === undefined)
-    await mkdir(opts.artifactDir, { recursive: true });
-  const path = join(opts.artifactDir, `${opts.basename}.fsm.coverage.test.ts`);
-  await (opts.write ?? writeFile)(path, content);
-  return {
-    path,
-    diagnostics: findings.map((finding) => `fsm coverage: ${finding}`),
-  };
-}
-/** Filesystem examples are public input candidates, never private state patches. */
-function absolutePathCandidates(source) {
-  const quoted = source.match(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/g) ?? [];
-  return [
-    ...new Set([
-      process.platform === 'win32'
-        ? 'C:\\slc-verification\\task.md'
-        : '/tmp/slc-verification/task.md',
-      '/tmp/task.md',
-      '/workspace/task.md',
-      ...quoted
-        .map((item) => item.slice(1, -1))
-        .filter(
-          (item) => /^(?:\/|[A-Za-z]:[\\/])/.test(item) && item.length < 512,
-        ),
-    ]),
-  ];
+function evaluateGuard(machine, declaration, allowUndefined) {
+  if (declaration === undefined) return { truth: true, rejects: false };
+  let implementation = declaration;
+  const seen = new Set();
+  while (typeof implementation !== 'function') {
+    const named =
+      typeof implementation === 'string'
+        ? implementation
+        : ownChildData(implementation, 'type');
+    if (typeof named !== 'string' || seen.has(named)) return opaqueGuard;
+    if (typeof implementation === 'object' && implementation !== null) {
+      const params = Object.getOwnPropertyDescriptor(implementation, 'params');
+      if (
+        params !== undefined &&
+        (!('value' in params) || typeof params.value === 'function')
+      )
+        return opaqueGuard;
+    }
+    seen.add(named);
+    implementation = Object.getOwnPropertyDescriptor(
+      machine.implementations?.guards ?? {},
+      named,
+    )?.value;
+  }
+  if (utilTypes.isProxy(implementation) || 'check' in implementation)
+    return opaqueGuard;
+  const fn = inspectLoadedFunction(implementation);
+  if (
+    fn === undefined ||
+    fn.async ||
+    fn.generator ||
+    fn.params.slice(1).some((param) => param.type !== 'Identifier')
+  )
+    return opaqueGuard;
+  const bindings = argumentBindings(fn.params[0]);
+  if (bindings === undefined) return opaqueGuard;
+  const only =
+    fn.body.type === 'BlockStatement' && fn.body.body.length === 1
+      ? fn.body.body[0]
+      : undefined;
+  const expression =
+    fn.body.type !== 'BlockStatement'
+      ? fn.body
+      : only?.type === 'ReturnStatement'
+        ? only.argument
+        : undefined;
+  return expression == null
+    ? opaqueGuard
+    : expressionGuard(expression, bindings, allowUndefined(fn));
 }
 const RESERVED_MACHINE_INPUT_FIELDS = new Set([
   'enabledPlaybooks',
@@ -7200,96 +551,780 @@ function snapshotCallerMachineInput(value) {
     return fail();
   return copy(value, 0);
 }
-function readCoverageWitnesses(module) {
-  if (
-    !module ||
-    typeof module !== 'object' ||
-    !Object.hasOwn(module, 'coverageWitnesses')
-  )
-    return [];
-  const raw = module.coverageWitnesses;
-  const plain = (value) =>
-    !!value &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    [Object.prototype, null].includes(Object.getPrototypeOf(value));
-  const jsonSafe = (value, seen = new Set()) => {
-    if (
-      value === null ||
-      typeof value === 'string' ||
-      typeof value === 'boolean'
-    )
-      return true;
-    if (typeof value === 'number') return Number.isFinite(value);
-    if (!value || typeof value !== 'object' || seen.has(value)) return false;
-    if (!Array.isArray(value) && !plain(value)) return false;
-    seen.add(value);
-    const keys = Reflect.ownKeys(value);
-    const array = Array.isArray(value);
-    const valid =
-      (!array || keys.length === value.length + 1) &&
-      keys.every((key) => {
-        if (array && key === 'length') return true;
-        if (
-          typeof key !== 'string' ||
-          (array &&
-            (!/^(0|[1-9]\d*)$/.test(key) || Number(key) >= value.length))
-        )
-          return false;
-        const descriptor = Object.getOwnPropertyDescriptor(value, key);
-        return (
-          descriptor?.enumerable === true &&
-          'value' in descriptor &&
-          jsonSafe(descriptor.value, seen)
-        );
-      });
-    seen.delete(value);
-    return valid;
-  };
-  if (
-    !plain(raw) ||
-    !jsonSafe(raw) ||
-    raw.schema !== 'sublang.slc.coverage-witnesses.v1' ||
-    Object.keys(raw).some((key) => !['schema', 'entries'].includes(key)) ||
-    !Array.isArray(raw.entries) ||
-    raw.entries.length > 64
-  )
-    throw new Error('expected JSON schema and at most 64 entries');
-  for (const entry of raw.entries) {
-    if (
-      plain(entry) &&
-      plain(entry.input) &&
-      Object.keys(entry.input).some((key) =>
-        RESERVED_MACHINE_INPUT_FIELDS.has(key),
-      )
-    )
-      throw new Error(
-        'startup options must not override compiler-owned host authority or private runtime state',
-      );
-    if (
-      !plain(entry) ||
-      Object.keys(entry).some((key) => !['input', 'events'].includes(key)) ||
-      (entry.input !== undefined && !plain(entry.input)) ||
-      !Array.isArray(entry.events) ||
-      entry.events.length > 64 ||
-      entry.events.some(
-        (event) =>
-          !plain(event) ||
-          typeof event.type !== 'string' ||
-          !event.type ||
-          event.type.startsWith('xstate.'),
-      )
-    )
-      throw new Error(
-        'only public input records and public event sequences are allowed',
-      );
-    if (plain(entry.input) && Object.keys(entry.input).length) {
-      const error = new Error(
-        'nonempty witness startup options require an independent Source-derived validation contract; public events-only replay remains available',
-      );
-      error.name = 'UnverifiedCoverageWitnessInput';
-      throw error;
+const exact = (value) => ({ kind: 'literal', value });
+const object = (fields, closed = false) => ({
+  kind: 'object',
+  fields: new Map(Object.entries(fields)),
+  closed,
+});
+function readDomain(domain, path) {
+  let current = domain;
+  for (const name of path) {
+    if (current?.kind === 'object') {
+      current =
+        current.fields.get(name) ??
+        (current.closed && !Object.hasOwn(Object.prototype, name)
+          ? exact(undefined)
+          : undefined);
+    } else if (current?.kind === 'array' && name === 'length') {
+      current =
+        current.length === undefined
+          ? { kind: 'length' }
+          : exact(current.length);
+    } else if (
+      current?.kind === 'array' &&
+      /^\d+$/.test(name) &&
+      current.length === 0
+    ) {
+      current = exact(undefined);
+    } else if (
+      current?.kind === 'array' &&
+      name === '0' &&
+      current.attachments &&
+      current.length === 1
+    ) {
+      current = { kind: 'attachmentId' };
+    } else {
+      return undefined;
     }
   }
-  return raw.entries;
+  return current;
+}
+function admits(domain, value) {
+  switch (domain.kind) {
+    case 'literal':
+      return domain.value === value;
+    case 'object':
+    case 'array':
+      return false;
+    case 'string':
+      return typeof value === 'string';
+    case 'scalar':
+      return (
+        typeof value === 'string' ||
+        typeof value === 'boolean' ||
+        (typeof value === 'number' && Number.isFinite(value))
+      );
+    case 'nonzeroInteger':
+      return (
+        typeof value === 'number' && Number.isInteger(value) && value !== 0
+      );
+    case 'length':
+      return (
+        typeof value === 'number' &&
+        Number.isInteger(value) &&
+        value >= 0 &&
+        value <= 4294967295
+      );
+    case 'attachmentId':
+      return typeof value === 'string' && /^sha256:[0-9a-f]{64}$/.test(value);
+  }
+}
+function negativeConstraint(domain, restriction, value) {
+  if (
+    (domain.kind === 'literal' && domain.value === value) ||
+    (restriction.value !== undefined && restriction.value.literal === value)
+  )
+    return undefined;
+  return {
+    ...restriction,
+    excluded: new Set([...restriction.excluded, value]),
+  };
+}
+/**
+ * Decide whether the supported comparisons can simultaneously hold. Values
+ * enter the constraints only through an actual literal operand or an exact
+ * contract. Unknown comparisons impose no constraint on the other terms.
+ */
+function possible(formula, domain, checkpoint, requireEvidence = false) {
+  if (typeof formula === 'boolean') return formula;
+  const open = [
+    {
+      terms: [{ test: formula, negate: false }],
+      restrictions: new Map(),
+      tainted: false,
+    },
+  ];
+  let remaining = 12_000;
+  while (open.length > 0) {
+    const branch = open.pop();
+    const { terms, restrictions } = branch;
+    let { tainted } = branch;
+    let rejected = false;
+    while (terms.length > 0) {
+      if (--remaining === 0) return undefined;
+      if (remaining % 256 === 0) checkpoint();
+      const { test, negate } = terms.pop();
+      if (typeof test === 'boolean') {
+        if (test === negate) rejected = true;
+      } else if (test.kind === 'not') {
+        terms.push({ test: test.inner, negate: !negate });
+      } else if (test.kind === 'and' || test.kind === 'or') {
+        const left = { test: test.left, negate };
+        const right = { test: test.right, negate };
+        if ((test.kind === 'and') === !negate) terms.push(right, left);
+        else {
+          open.push({
+            terms: [...terms, right],
+            restrictions: new Map(restrictions),
+            tainted,
+          });
+          terms.push(left);
+        }
+      } else if (test.kind === 'test') {
+        const field = tainted ? undefined : readDomain(domain, test.path);
+        // An open member might even be accessor-backed. Its value is not
+        // constrained by what an earlier observation returned.
+        if (field === undefined) {
+          if (requireEvidence) {
+            rejected = true;
+            break;
+          }
+          tainted = true;
+          continue;
+        }
+        const key = JSON.stringify(test.path);
+        const prior = restrictions.get(key) ?? { excluded: new Set() };
+        if (negate) {
+          const next = negativeConstraint(field, prior, test.value);
+          if (next === undefined) rejected = true;
+          else restrictions.set(key, next);
+        } else if (
+          !admits(field, test.value) ||
+          prior.excluded.has(test.value) ||
+          (prior.value !== undefined && prior.value.literal !== test.value)
+        )
+          rejected = true;
+        else
+          restrictions.set(key, { ...prior, value: { literal: test.value } });
+      } else if (requireEvidence) {
+        rejected = true;
+        break;
+      } else tainted = true;
+      if (rejected) break;
+    }
+    if (!rejected && (!requireEvidence || !tainted) && terms.length === 0)
+      return true;
+  }
+  return false;
+}
+const OUTPUT_CLAUSE = /(?:Output shall include|输出应包含)\s*(.*)$/s;
+const REQUIRED_FIELD = /`([A-Za-z_$][A-Za-z0-9_$]*)(?::[^`]*)?`/g;
+function resultFields(description) {
+  const clause = OUTPUT_CLAUSE.exec(description)?.[1] ?? '';
+  return [
+    ...new Set([...clause.matchAll(REQUIRED_FIELD)].map((match) => match[1])),
+  ];
+}
+function resultCases(invocation, controller, contract) {
+  const results = Object.entries(invocation.result ?? {});
+  if (invocation.kind === 'script') {
+    if (results.length !== 2) return [];
+    return results.map(([name], index) => ({
+      name,
+      output: object(
+        {
+          guard: exact(name),
+          exitStatus: index === 0 ? exact(0) : { kind: 'nonzeroInteger' },
+        },
+        true,
+      ),
+    }));
+  }
+  const decision = controller && isControllerDecisionResult(invocation.result);
+  return results.flatMap(([name, description]) => {
+    const required = resultFields(description);
+    const fields = Object.fromEntries(
+      required.map((field) => [
+        field,
+        {
+          kind:
+            invocation.kind === 'player' ||
+            ['question', 'response'].includes(field)
+              ? 'string'
+              : 'scalar',
+        },
+      ]),
+    );
+    fields.guard = exact(name);
+    if (name === NEEDS_BOSS_REPLY) fields.question = { kind: 'string' };
+    if (contract !== CONTROLLER_COMPLETION_V1 || !controller)
+      return [{ name, output: object(fields) }];
+    if (!decision) {
+      const payloadFree = name === 'done' && required.length === 0;
+      return [{ name, output: object(fields, payloadFree) }];
+    }
+    fields.action = exact(undefined);
+    const attachmentSelection = ['start', 'switch', 'deliver'].includes(name);
+    const attachmentRequired =
+      attachmentSelection && required.includes('attachmentIds');
+    const statuses = name === 'respond' ? ['ok'] : ['ok', 'rejected', 'failed'];
+    return statuses.map((status) => {
+      const settlement = object(
+        {
+          status: exact(status),
+          facts: { kind: 'array', length: 0 },
+          unresolvedEffects: { kind: 'array', length: 0 },
+        },
+        true,
+      );
+      return {
+        name,
+        detail: `settlement ${status}${attachmentSelection ? ` ${attachmentRequired ? 'with' : 'without'} attachmentIds` : ''}`,
+        output: object({
+          ...fields,
+          settlement,
+          attachmentIds: attachmentRequired
+            ? { kind: 'array', attachments: true, length: 1 }
+            : exact(undefined),
+        }),
+      };
+    });
+  });
+}
+function armLabel(label, arm) {
+  const names = arm.targets.map(
+    (target, i) => target?.id ?? arm.declaration.target?.[i].id,
+  );
+  return `${label} arm ${arm.index + 1}${names.length === 0 ? '' : ` (target ${names.join(', ')})`}`;
+}
+function continuation(state, arm) {
+  if (arm.targets.length === 0) return false;
+  if (
+    arm.targets.some(
+      (target) => target === undefined || target.config.type === 'history',
+    )
+  )
+    return undefined;
+  return (
+    arm.declaration.reenter ||
+    arm.targets.some(
+      (target) => target !== undefined && !isInside(target, state),
+    )
+  );
+}
+/** A shared parked/error fallback is not an action continuation. */
+function defensiveFallback(done, errors) {
+  const last = done.at(-1);
+  const error = errors.at(-1);
+  const leaf = last?.targets.length === 1 ? last.targets[0] : undefined;
+  if (
+    last === undefined ||
+    error === undefined ||
+    leaf === undefined ||
+    error.targets.length !== 1 ||
+    error.targets[0] !== leaf ||
+    last.declaration.guard !== undefined ||
+    error.declaration.guard !== undefined ||
+    done.slice(0, -1).some((arm) => arm.targets.includes(leaf)) ||
+    !tagged(leaf, 'playbook.parked') ||
+    leaf.children.length > 0 ||
+    leaf.config.invoke !== undefined ||
+    leaf.config.always !== undefined ||
+    leaf.config.after !== undefined
+  )
+    return undefined;
+  // A callable action, including an assign callback, may send or enqueue.
+  const proven = [leaf.config.entry, leaf.config.exit].every(
+    (action) =>
+      action === undefined || (Array.isArray(action) && action.length === 0),
+  );
+  return { arm: last, proven };
+}
+function selectedArms(arms, domains, check) {
+  return arms.map((arm) => {
+    let limited = false;
+    for (const domain of domains) {
+      const selected = possible(arm.selected, domain, check.checkpoint);
+      if (selected === true) return true;
+      limited ||= selected === undefined;
+    }
+    return limited ? undefined : false;
+  });
+}
+async function localCoverage(machine, options, check) {
+  const root = stateTree(machine);
+  const states = [...descendants(root)];
+  const byNode = new Map(
+    [root, ...states].map((state) => [state.resolved, state]),
+  );
+  const inspect = createCoverageInputInspector(options.sourceText);
+  // XState resolves each target and captures its guard when the machine is
+  // constructed. Reading the original config again can select a different
+  // guard or miss an inherited one. Never evaluate a transition to inspect it.
+  function transitionArms(bound = []) {
+    let remaining = true;
+    return bound.map((declaration, index) => {
+      const guard = evaluateGuard(
+        machine,
+        declaration.guard,
+        inspect.allowsUndefined,
+      );
+      const selected = and(remaining, guard.truth);
+      remaining = and(remaining, guard.rejects);
+      return {
+        declaration,
+        targets: (declaration.target ?? []).map((target) => byNode.get(target)),
+        guard,
+        selected,
+        index,
+      };
+    });
+  }
+  const invocations = new Map(
+    [root, ...states].map((state) => [state, declarations(state, inspect)]),
+  );
+  const works = [...invocations].flatMap(([state, declarations]) =>
+    declarations.map((declaration) => ({ state, ...declaration })),
+  );
+  const decision = works.find(
+    ({ kind, result }) =>
+      kind === 'captain' && isControllerDecisionResult(result),
+  );
+  const controller = decision !== undefined;
+  const role = works.find(({ role }) => role !== undefined);
+  const historical = works.find(
+    ({ historicalPlayer }) => historicalPlayer !== undefined,
+  );
+  const schema3 =
+    options.artifactSchema === 3 || controller || role !== undefined;
+  const findings = [];
+  const advisory = options.onAdvisory ?? (() => {});
+  const nearMisses = new Map(
+    [...invocations].flatMap(([state, declarations]) =>
+      declarations.flatMap(({ kind, result }) => {
+        const nearMiss =
+          kind === 'captain' && result?.[NEEDS_BOSS_REPLY] === undefined
+            ? controllerDecisionNearMiss(result)
+            : undefined;
+        return nearMiss === undefined ? [] : [[state, nearMiss]];
+      }),
+    ),
+  );
+  if (schema3 && (historical !== undefined || options.artifactSchema === 1))
+    findings.push(
+      `artifact schema signals disagree (${[
+        decision && `controller decision at ${decision.state.id}: 3`,
+        role && `canonical role at ${role.state.id}: 3`,
+        historical && `historical player at ${historical.state.id}: 1`,
+        options.artifactSchema && `supplied schema: ${options.artifactSchema}`,
+      ]
+        .filter(Boolean)
+        .join(', ')})`,
+    );
+  for (const [state, nearMiss] of nearMisses) {
+    const detail =
+      nearMiss.missing.length > 0
+        ? `missing ${JSON.stringify(nearMiss.missing[0])}`
+        : `extra ${JSON.stringify(nearMiss.extra[0])}`;
+    findings.push(
+      `state ${state.id}: controller decision contract near-miss (${detail}); the controller domain requires exactly ${nearMiss.domain.join(', ')}`,
+    );
+  }
+  if (!root.children.some(({ config }) => config.type === 'final'))
+    findings.push('machine declares no top-level final state');
+  const waits = states.filter(
+    (state) =>
+      (state.parent === root && state.key === AWAIT_BOSS_REPLY_STATE) ||
+      (tagged(state, 'playbook.parked') &&
+        state.config.on?.[BOSS_REPLY_EVENT] !== undefined),
+  );
+  // If the declaration itself could be a controller, there is insufficient
+  // evidence to impose the ordinary workflow's two structural surfaces.
+  const unknownController = works.find(
+    ({ kind, result }) => kind === 'captain' && result === undefined,
+  );
+  const ordinary = !controller && nearMisses.size === 0 && !unknownController;
+  if (waits.length === 0 && ordinary)
+    findings.push(
+      `machine declares no ${AWAIT_BOSS_REPLY_STATE} state or branch-local Boss-reply wait state`,
+    );
+  else if (
+    waits.length === 0 &&
+    !controller &&
+    unknownController !== undefined &&
+    nearMisses.size === 0
+  )
+    advisory(
+      `state ${unknownController.state.id}: Boss-reply wait obligation remains unproved without the direct-Captain result declaration`,
+    );
+  if (controller) {
+    for (const state of waits)
+      findings.push(
+        `controller machine declares a Boss-reply wait state ${state.id}`,
+      );
+    for (const { kind, state } of works) {
+      if (kind === 'player')
+        findings.push(
+          `controller machine declares delegated-player invocation at state ${state.id}`,
+        );
+      if (kind === 'playbook')
+        findings.push(
+          `controller machine declares nested-playbook invocation at state ${state.id}`,
+        );
+    }
+  }
+  const rootInterrupt = root.config.on?.[INTERRUPT_EVENT];
+  const descendantInterrupts = states.filter(({ config }) =>
+    Object.hasOwn(config.on ?? {}, INTERRUPT_EVENT),
+  );
+  if (
+    (rootInterrupt === undefined ||
+      (Array.isArray(rootInterrupt) && rootInterrupt.length === 0)) &&
+    descendantInterrupts.length > 0
+  ) {
+    const names = descendantInterrupts.map(({ id }) => id).join(', ');
+    if (ordinary)
+      findings.push(
+        `machine declares no root ${INTERRUPT_EVENT} event for handlers at ${names}`,
+      );
+    else if (!controller && nearMisses.size === 0)
+      advisory(
+        `machine: root ${INTERRUPT_EVENT} obligation for handlers at ${names} remains unproved without the direct-Captain result declaration`,
+      );
+  }
+  const publicIds = new Set(
+    states.filter(
+      (state) =>
+        ownChildData(ownChildData(state.config.meta, 'playbook'), 'stateId') ===
+          state.id ||
+        state.config.id === state.id ||
+        state.parent === root,
+    ),
+  );
+  const openEvent = object({});
+  const actorEvent = (verb, id, output) =>
+    object({
+      actorId: exact(id),
+      type: exact(`xstate.${verb}.actor.${id}`),
+      ...(output === undefined ? {} : { output }),
+    });
+  function reportArms(label, arms, deliverable, declared) {
+    const selections = selectedArms(arms, deliverable, check);
+    const declaredSelections =
+      declared === undefined ? undefined : selectedArms(arms, declared, check);
+    for (const [index, arm] of arms.entries()) {
+      const armName = armLabel(label, arm);
+      const possibleOnDomain = selections[index];
+      if (possibleOnDomain === false) {
+        const reason =
+          possible(arm.guard.truth, openEvent, check.checkpoint) === false
+            ? 'its guard cannot accept an event'
+            : possible(arm.selected, openEvent, check.checkpoint) === false
+              ? 'an earlier arm excludes it'
+              : 'its guard and earlier arms exclude the deliverable completions';
+        findings.push(`${armName} is impossible: ${reason}`);
+        continue;
+      }
+      // Possible is deliberately weaker than proven: an unsupported predicate
+      // and an exhausted valid-result set on an open boundary both leave work.
+      const proofs = declaredSelections;
+      if (
+        possibleOnDomain === undefined ||
+        (proofs?.[index] === undefined && proofs !== undefined)
+      ) {
+        advisory(`${armName} remains unproved: local comparison limit reached`);
+      } else if (proofs?.[index] === false) {
+        advisory(
+          `${armName} remains unproved: declared results do not select it and other deliverable events are open`,
+        );
+      } else if (
+        !(declared ?? deliverable).some(
+          (domain) =>
+            possible(arm.selected, domain, check.checkpoint, true) === true,
+        )
+      ) {
+        advisory(
+          `${armName} remains unproved: local facts do not establish selection after earlier arms`,
+        );
+      }
+    }
+  }
+  for (const state of [root, ...states]) {
+    await check.yield();
+    const prefix = state === root ? 'machine' : `state ${state.id}`;
+    const { transitions, always, after } = state.resolved;
+    for (const event of Object.keys(state.config.on ?? {})) {
+      const list = transitionArms(transitions.get(event));
+      const exactEvent = !event.includes('*')
+        ? object({ type: exact(event) })
+        : openEvent;
+      reportArms(`${prefix}: ${event}`, list, [exactEvent]);
+      if (state === root && event === INTERRUPT_EVENT)
+        for (const arm of list)
+          if (
+            arm.targets.some(
+              (target) => target === undefined || !publicIds.has(target),
+            )
+          )
+            findings.push(
+              `${armLabel(`machine: root ${INTERRUPT_EVENT}`, arm)} does not resolve to a declared public state identity`,
+            );
+    }
+    reportArms(`${prefix}: always`, transitionArms(always), [openEvent]);
+    for (const [event, delay] of new Map(
+      after.map((arm) => [arm.eventType, arm.delay]),
+    )) {
+      reportArms(
+        `${prefix}: after ${delay}`,
+        transitionArms(transitions.get(event)),
+        [object({ type: exact(event) })],
+      );
+    }
+    if (
+      [state.key, state.id, state.config.id].includes('failed') &&
+      ownChildData(state.config.meta, 'playbook') !== undefined &&
+      !tagged(state, 'playbook.parked')
+    )
+      findings.push(
+        `recoverable failure state ${state.id} lacks playbook.parked tag`,
+      );
+    const doneEvent = `xstate.done.state.${state.resolved.id}`;
+    const joins = transitionArms(transitions.get(doneEvent));
+    const doneState = object({ type: exact(doneEvent) });
+    reportArms(`${prefix}: onDone`, joins, [doneState]);
+    if (state.config.type === 'parallel') {
+      if (controller)
+        findings.push(`controller machine declares parallel state ${state.id}`);
+      const priorRoles = new Set();
+      for (const region of state.children) {
+        const nodes = [region, ...descendants(region)];
+        if (!nodes.some(({ config }) => config.type === 'final'))
+          findings.push(
+            `parallel state ${state.id} region ${region.id} declares no final state`,
+          );
+        const regionRoles = new Set(
+          nodes.flatMap((node) =>
+            (invocations.get(node) ?? []).flatMap(({ role }) =>
+              role === undefined ? [] : [role.toLowerCase()],
+            ),
+          ),
+        );
+        for (const role of regionRoles) {
+          if (priorRoles.has(role))
+            findings.push(
+              `parallel state ${state.id} repeats canonical role ${role}`,
+            );
+          priorRoles.add(role);
+        }
+      }
+      const targetJoins = joins.filter((arm) =>
+        arm.targets.some((target) => target !== undefined),
+      );
+      const label = `parallel state ${state.id}: onDone join`;
+      if (targetJoins.length === 0)
+        findings.push(`${label} has no target-bearing arm`);
+      else if (
+        targetJoins.every(
+          (arm) =>
+            possible(arm.selected, doneState, check.checkpoint) === false,
+        )
+      )
+        findings.push(
+          `${label} is impossible: ordered guards exclude every target-bearing arm`,
+        );
+      else if (
+        possible(
+          rejectedBy(targetJoins, joins),
+          doneState,
+          check.checkpoint,
+        ) !== false
+      )
+        advisory(
+          `${label} remains unproved: local facts do not establish a target-bearing completion route`,
+        );
+    }
+    const stateInvocations = invocations.get(state) ?? [];
+    for (const invocation of stateInvocations) {
+      const owner =
+        stateInvocations.length === 1
+          ? prefix
+          : `${prefix} invocation ${JSON.stringify(invocation.id)}`;
+      const done = transitionArms(
+        transitions.get(`xstate.done.actor.${invocation.id}`),
+      );
+      const errors = transitionArms(
+        transitions.get(`xstate.error.actor.${invocation.id}`),
+      );
+      const cases = resultCases(
+        invocation,
+        controller,
+        schema3 ? check.contract : null,
+      );
+      const domains = cases.map(({ output }) =>
+        actorEvent('done', invocation.id, output),
+      );
+      const closed = invocation.kind === 'script' && domains.length > 0;
+      reportArms(
+        `${owner}: onDone`,
+        done,
+        closed ? domains : [actorEvent('done', invocation.id)],
+        domains.length > 0 ? domains : undefined,
+      );
+      reportArms(`${owner}: onError`, errors, [
+        actorEvent('error', invocation.id),
+      ]);
+      if (
+        ['captain', 'player', 'script'].includes(invocation.kind) &&
+        invocation.result === undefined
+      )
+        advisory(
+          `${owner}: declared result continuations remain unproved without a fixed result map at the invocation binding`,
+        );
+      const decision =
+        controller && isControllerDecisionResult(invocation.result);
+      const fallback = decision ? defensiveFallback(done, errors) : undefined;
+      const routes = new Map();
+      const routeResults = new Map();
+      for (const [index, result] of cases.entries()) {
+        const domain = domains[index];
+        const label = `${owner}: ${decision ? 'controller ' : ''}result ${JSON.stringify(result.name)}${result.detail === undefined ? '' : ` (${result.detail})`}`;
+        const candidates = done.filter(
+          (arm) =>
+            (arm !== fallback?.arm || !fallback.proven) &&
+            continuation(state, arm) !== false,
+        );
+        if (
+          candidates.every(
+            (arm) => possible(arm.selected, domain, check.checkpoint) === false,
+          )
+        ) {
+          findings.push(
+            `${label} has no accepting onDone continuation: ordered completion guards exclude every arm that exits or explicitly reenters the invocation`,
+          );
+          continue;
+        }
+        const confirmed = candidates.filter(
+          (arm) => arm !== fallback?.arm && continuation(state, arm) === true,
+        );
+        if (
+          possible(rejectedBy(confirmed, done), domain, check.checkpoint) !==
+          false
+        ) {
+          advisory(
+            `${label}: accepting onDone continuation remains unproved under the declared completion facts`,
+          );
+          continue;
+        }
+        if (!decision) continue;
+        const route = confirmed.find(
+          (arm) =>
+            possible(arm.selected, domain, check.checkpoint, true) === true &&
+            possible(
+              negateSelection(done, arm.index),
+              domain,
+              check.checkpoint,
+            ) === false,
+        );
+        if (route === undefined) {
+          advisory(
+            `${label}: distinct action-arm selection remains unproved without a fixed ordered route`,
+          );
+          continue;
+        }
+        const prior = routes.get(result.name);
+        if (prior !== undefined && prior !== route)
+          findings.push(
+            `${label} selects onDone arm ${route.index + 1} instead of its previously established action arm ${prior.index + 1}`,
+          );
+        else routes.set(result.name, route);
+        const earlierResult = routeResults.get(route);
+        if (earlierResult !== undefined && earlierResult !== result.name)
+          findings.push(
+            `${label} shares onDone arm ${route.index + 1} with controller result ${JSON.stringify(earlierResult)}`,
+          );
+        else routeResults.set(route, result.name);
+      }
+    }
+  }
+  await check.yield(true);
+  return [...new Set(findings)];
+}
+/** A selection is absent when an earlier arm accepts or this guard rejects. */
+function negateSelection(arms, index) {
+  let rejected = arms[index].guard.rejects;
+  for (let i = index - 1; i >= 0; i--)
+    rejected = or(arms[i].guard.truth, and(arms[i].guard.rejects, rejected));
+  return rejected;
+}
+/** A route outside the accepting set, including rejection by every guard. */
+function rejectedBy(accepted, ordered) {
+  const good = new Set(accepted);
+  let rejected = true;
+  for (let i = ordered.length - 1; i >= 0; i--) {
+    const arm = ordered[i];
+    rejected = good.has(arm)
+      ? and(arm.guard.rejects, rejected)
+      : or(arm.guard.truth, and(arm.guard.rejects, rejected));
+  }
+  return rejected;
+}
+const COVERAGE_TEST_TIMEOUT_MS = 5_000;
+/** Legacy timeout API. The local check has no work limits based on settings. */
+export function fsmCoverageTestTimeout(
+  _fsmModule,
+  coverage,
+  controllerCompletionContract,
+) {
+  resolveCoverageBudget(coverage);
+  resolveControllerCompletionContract(controllerCompletionContract);
+  return COVERAGE_TEST_TIMEOUT_MS;
+}
+export function generateFsmCoverageTest(opts) {
+  resolveCoverageBudget(opts.coverage);
+  const contract = resolveControllerCompletionContract(
+    opts.controllerCompletionContract,
+  );
+  const basename = JSON.stringify(opts.basename)
+    .replaceAll('\u2028', '\\u2028')
+    .replaceAll('\u2029', '\\u2029');
+  const sourceFile = JSON.stringify(
+    opts.fsmSourceFile ?? `./${opts.basename}.fsm.ts`,
+  );
+  return `// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
+
+// Generated by slc (DR-071): local FSM coverage for ${basename}.
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+
+import { checkFsmCoverage } from ${JSON.stringify(opts.verifyModule)};
+import * as fsm from ${JSON.stringify(opts.fsmModule)};
+
+describe(${JSON.stringify(`${opts.basename}: FSM coverage`)}, () => {
+  it('satisfies the local transition contracts', async () => {
+    const findings = await checkFsmCoverage(fsm, {
+      controllerCompletionContract: ${JSON.stringify(contract)},
+      sourceText: readFileSync(new URL(${sourceFile}, import.meta.url), 'utf8'),
+${opts.artifactSchema === undefined ? '' : `      artifactSchema: ${opts.artifactSchema},\n`}      onAdvisory: (finding) => console.info(JSON.stringify({
+        check: 'coverage',
+        disposition: 'informational',
+        finding,
+      })),
+    });
+    expect(findings).toEqual([]);
+  });
+});
+`;
+}
+export async function emitFsmCoverageTest(opts) {
+  const content = generateFsmCoverageTest({
+    ...opts,
+    fsmModule: `./${opts.basename}.fsm.js`,
+    verifyModule: opts.verifyModule ?? VERIFY_MODULE,
+  });
+  const fsmPath = join(opts.artifactDir, `${opts.basename}.fsm.ts`);
+  const [module, sourceText] = await Promise.all([
+    loadFsmModule(fsmPath),
+    readFile(fsmPath, 'utf8'),
+  ]);
+  const findings = await checkFsmCoverage(module, { ...opts, sourceText });
+  if (opts.write === undefined)
+    await mkdir(opts.artifactDir, { recursive: true });
+  const path = join(opts.artifactDir, `${opts.basename}.fsm.coverage.test.ts`);
+  await (opts.write ?? writeFile)(path, content);
+  return {
+    path,
+    diagnostics: findings.map((finding) => `fsm coverage: ${finding}`),
+  };
 }

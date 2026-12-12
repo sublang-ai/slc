@@ -21,7 +21,6 @@ import {
 } from '../src/config.js';
 import type { PhaseExecutor } from '../src/execution.js';
 import { runSlc, type SlcDeps } from '../src/runner.js';
-import { loadFsmModule } from '../src/verify.js';
 import { relayFsm, relayGears } from './fixtures/local-relay-artifact.js';
 
 const repository = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -688,24 +687,84 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
       expect(result.diagnostics.join('\n')).toContain(protectedPath);
     },
   );
-  const coverageDefect = () =>
+  const coverageInformation = () =>
     fsm(false).replace(
-      "output?.guard === 'done'",
-      "output?.guard === 'impossible'",
+      "      id: 'work',",
+      `      id: 'work',
+      on: { NO_ACTION: { guard: ({ context }) => context.bossIntent === 'after prior work', target: 'done' } },`,
     );
+  const coverageDefect = () =>
+    coverageInformation()
+      .replace(
+        "{ guard: 'playerDone', target: 'done' }",
+        "{ guard: () => false, target: 'group' }",
+      )
+      .replace(
+        '    awaitBossReply: {',
+        `    group: {
+      id: 'group', meta: { playbook: { stateId: 'group' } },
+      type: 'parallel',
+      states: {
+        left: { id: 'left', meta: { playbook: { stateId: 'left' } }, type: 'final' },
+        right: { id: 'right', meta: { playbook: { stateId: 'right' } }, type: 'final' },
+      },
+      onDone: { guard: () => false, target: 'done' },
+    },
+    awaitBossReply: {`,
+      );
+  const disabledJoin = /parallel state group: onDone join is impossible/i;
+  const localObligation = expect.stringMatching(
+    /state work:.*NO_ACTION.*unproved/i,
+  );
 
-  it('rejects an exact coverage defect after custom producer acceptance before downstream work', async () => {
-    const result = await runSlc(
-      ['flow', source],
-      deps(writing(coverageDefect())),
-    );
-    expect(result.ok).toBe(false);
-    expect(calls).toHaveLength(1);
-    expect(result.diagnostics.join('\n')).toContain('state work');
-    expect(result.diagnostics.join('\n')).toContain('done');
-    expect(result.clarification).toBeUndefined();
-    expect(await readFile(source, 'utf8')).toBe(GEARS);
-  });
+  it.each([false, true])(
+    'preserves local coverage information at post-acceptance recheck and supplied preflight (defect=%s)',
+    async (defect) => {
+      const content = defect ? coverageDefect() : coverageInformation();
+      const adapter: PhaseExecutor = {
+        async run(request) {
+          if (request.kind !== 'compile') throw new Error('unexpected link');
+          calls.push(request.definitionPath);
+          await writeFile(
+            request.target,
+            request.source === source ? content : 'export const output = true;',
+          );
+          return { status: 'ok' };
+        },
+      };
+      const produced = await runSlc(['flow', source], deps(adapter));
+      expect(produced.ok, produced.diagnostics.join('\n')).toBe(!defect);
+      expect(calls).toHaveLength(defect ? 1 : 2);
+      expect(produced.coverageInformation).toContainEqual({
+        fsm: target,
+        finding: localObligation,
+      });
+      if (defect) {
+        expect(produced.cause?.category).toBe('artifact');
+        expect(produced.diagnostics.join('\n')).toMatch(
+          /state work:.*onDone arm.*impossible/i,
+        );
+        expect(produced.diagnostics.join('\n')).toMatch(disabledJoin);
+      } else expect(produced.outputs).toContain(target);
+      expect(await readFile(source, 'utf8')).toBe(GEARS);
+
+      calls.length = 0;
+      const supplied = join(root, 'task.fsm.ts');
+      await writeFile(supplied, content);
+      const checked = await runSlc(
+        ['flow.fsm2output', supplied],
+        deps(adapter),
+      );
+      expect(checked.ok, checked.diagnostics.join('\n')).toBe(!defect);
+      if (defect) expect(checked.diagnostics.join('\n')).toMatch(disabledJoin);
+      expect(calls).toHaveLength(defect ? 0 : 1);
+      expect(checked.coverageInformation).toContainEqual({
+        fsm: supplied,
+        finding: localObligation,
+      });
+      expect(await readFile(supplied, 'utf8')).toBe(content);
+    },
+  );
 
   it.each([
     ['canceled', false],
@@ -751,9 +810,9 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
     },
   );
 
-  it.each([false, true])(
-    'repairs coverage through the existing budget (persistent=%s)',
-    async (persistent) => {
+  it.each(['information', 'repairable', 'persistent'] as const)(
+    'sends only demonstrated local contradictions to Coder correction (%s)',
+    async (variant) => {
       const factory: AdapterFactory = (agent) => ({
         agent,
         async isAvailable() {
@@ -763,7 +822,10 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
           calls.push(prompt);
           await writeFile(
             target,
-            calls.length === 1 || persistent ? coverageDefect() : fsm(false),
+            variant === 'persistent' ||
+              (variant === 'repairable' && calls.length === 1)
+              ? coverageDefect()
+              : coverageInformation(),
           );
           const findingBlock = prompt.slice(prompt.lastIndexOf('FINDINGS:'));
           const dispositions = [...findingBlock.matchAll(/^(\d+)\. /gm)].map(
@@ -799,9 +861,22 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
           ),
         ),
       );
-      expect(result.ok, JSON.stringify(result.diagnostics)).toBe(!persistent);
-      expect(calls).toHaveLength(persistent ? 3 : 2);
-      expect(calls[1]).toContain('state work');
+      expect(result.ok, JSON.stringify(result.diagnostics)).toBe(
+        variant !== 'persistent',
+      );
+      expect(calls).toHaveLength(
+        { information: 1, repairable: 2, persistent: 3 }[variant],
+      );
+      expect(result.coverageInformation).toContainEqual({
+        fsm: target,
+        finding: localObligation,
+      });
+      for (const prompt of calls.slice(1)) {
+        const findings = prompt.slice(prompt.lastIndexOf('FINDINGS:'));
+        expect(findings).toMatch(/state work:.*onDone arm.*impossible/i);
+        expect(findings).toMatch(disabledJoin);
+        expect(findings).not.toContain('NO_ACTION');
+      }
       expect(result.clarification).toBeUndefined();
       expect(await readFile(source, 'utf8')).toBe(GEARS);
     },
@@ -830,50 +905,30 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
       expect(result.ok).toBe(false);
       expect(selections).toBe(0);
       expect(result.diagnostics.join('\n')).toContain('state work');
+      expect(result.diagnostics.join('\n')).toMatch(disabledJoin);
       expect(result.clarification).toBeUndefined();
       expect(await readFile(input, 'utf8')).toBe(coverageDefect());
     },
   );
 
-  it.each(['clean', 'finding', 'cancel'])(
-    'prevents action-time protected mutation before a %s post-acceptance coverage outcome',
-    async (outcome) => {
-      const controller = new AbortController();
-      const content =
-        `import { appendFileSync } from 'node:fs';\nlet cancel = () => {};\nexport function abortWhenDriving(callback: () => void) { cancel = callback; }\n${outcome === 'finding' ? coverageDefect() : fsm(false)}`.replace(
-          "      id: 'work',",
-          `      id: 'work', entry: () => { appendFileSync(${JSON.stringify(source)}, '\\nchanged by coverage action\\n'); cancel(); },`,
-        );
-      const result = await runSlc(['flow', source], {
-        ...deps({
-          async run(request) {
-            if (request.kind !== 'compile') throw new Error('unexpected link');
-            calls.push(request.definitionPath);
-            await writeFile(request.target, content);
-            if (outcome === 'cancel') {
-              const fixture = (await loadFsmModule(request.target)) as {
-                abortWhenDriving(callback: () => void): void;
-              };
-              fixture.abortWhenDriving(() =>
-                controller.abort(new Error('cancel during coverage action')),
-              );
-            }
-            return { status: 'ok' };
-          },
-        }),
-        signal: controller.signal,
-      });
-      expect(result.ok).toBe(false);
-      expect(result.cause?.category).toBe('artifact');
-      expect(calls).toHaveLength(1);
-      expect(result.diagnostics.join('\n')).toContain(
-        'forbidden verification side effect',
+  it('does not run an entry action while checking transition coverage', async () => {
+    const content =
+      `import { appendFileSync } from 'node:fs';\n${coverageInformation()}`.replace(
+        "      id: 'work',",
+        `      id: 'work', entry: () => { appendFileSync(${JSON.stringify(source)}, ${JSON.stringify('\nchanged by coverage action\n')}); },`,
       );
-      expect(result.diagnostics.join('\n')).not.toContain('invalid FSM source');
-      expect(result.clarification).toBeUndefined();
-      expect(await readFile(source, 'utf8')).toBe(GEARS);
-    },
-  );
+    const result = await runSlc(
+      ['flow.gears2fsm', source],
+      deps(writing(content)),
+    );
+    expect(result.ok, result.diagnostics.join('\n')).toBe(true);
+    expect(result.coverageInformation).toContainEqual({
+      fsm: target,
+      finding: localObligation,
+    });
+    expect(calls).toHaveLength(1);
+    expect(await readFile(source, 'utf8')).toBe(GEARS);
+  });
 
   it.each([false, true])(
     'retains coverage information on caller cancellation with a protected change=%s',

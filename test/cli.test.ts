@@ -245,6 +245,7 @@ describe('conveniences (cli-13, cli-14)', () => {
       // Reworded cli-2: help names --config and the config file, not just env.
       expect(help).toContain('--config');
       expect(help).toContain('slc.config.yaml');
+      expect(help).not.toMatch(/coverageMax|SLC_COVERAGE_/);
       // DR-014: the full-run synopsis carries --no-optimize, the placement
       // paragraph anchors artifacts at the working directory, and -O states
       // that passes are the default.
@@ -308,7 +309,11 @@ describe('reporting (cli-15, cli-16, cli-38, cli-42)', () => {
     expect(stdout).toContain(join(artDir, 'onboarding.gears.md'));
     expect(stdout).toContain(outPath);
     expect(stdout).not.toContain('wrote the artifact');
-    expect(err.join('')).toBe('wrote the artifact\nwrote the artifact\n');
+    expect(err.join('')).toContain('wrote the artifact\nwrote the artifact\n');
+    expect(err.join('')).toContain(
+      `FSM coverage information for ${outPath}: state work:`,
+    );
+    expect(stdout).not.toContain('FSM coverage information');
     expect(await exists(outPath)).toBe(true);
   });
 
@@ -412,7 +417,7 @@ describe('progress (cli-36, cli-37)', () => {
       .join('')
       .split('\n')
       .filter((line) => line !== '');
-    expect(lines).toEqual([
+    expect(lines.slice(0, 6)).toEqual([
       `→ text2gears (writing ${join(artDir, 'onboarding.gears.md')})`,
       expect.stringMatching(
         /^✓ text2gears wrote .+onboarding\.gears\.md \(\d+s\)$/,
@@ -425,6 +430,11 @@ describe('progress (cli-36, cli-37)', () => {
       'wrote the artifact',
       'wrote the artifact',
     ]);
+    expect(lines.slice(6).length).toBeGreaterThan(0);
+    for (const diagnostic of lines.slice(6))
+      expect(diagnostic).toContain(
+        `FSM coverage information for ${join(artDir, 'onboarding.fsm.ts')}:`,
+      );
     // Stdout stays reserved for the success report (cli-3).
     expect(out.join('')).toContain(join(artDir, 'onboarding.fsm.ts'));
     expect(out.join('')).not.toContain('→');

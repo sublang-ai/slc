@@ -100,13 +100,12 @@ describe('portable controller completion contract', () => {
           emitGearsFsmConformanceTest(options),
         ]);
         expect(coverage.diagnostics).toEqual([]);
-        for (const path of [coverage.path, conformance]) {
-          const source = await readFile(path, 'utf8');
-          expect(source).toContain(
-            `const controllerCompletionContract = ${JSON.stringify(captured)};`,
-          );
-          expect(source).toContain('controllerCompletionContract,');
-        }
+        expect(await readFile(coverage.path, 'utf8')).toContain(
+          `controllerCompletionContract: ${JSON.stringify(captured)},`,
+        );
+        expect(await readFile(conformance, 'utf8')).toContain(
+          `const controllerCompletionContract = ${JSON.stringify(captured)};`,
+        );
       }
 
       await rename(origin, destination);

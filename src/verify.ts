@@ -73,12 +73,8 @@ export interface GearsItem {
 export interface CaptainState {
   stateId: string;
   sourceItem: string;
-  /**
-   * Semantic actor kind after preserving legacy `captain` + player bindings.
-   * `script` appears only in coverage-driving views built from script states,
-   * never in captain-binding enumeration or pins.
-   */
-  actor: 'captain' | 'player' | 'script';
+  /** Semantic actor kind after preserving legacy captain + player bindings. */
+  actor: 'captain' | 'player';
   /** Immutable schema-1 delegated-player binding. */
   player: string;
   /** Canonical schema-3 local-role binding. */
@@ -1356,45 +1352,6 @@ export function enumeratePlaybookStates(
   );
 }
 
-/** Collects child targets for the legacy transition check's host catalog. */
-export function childTargetsForCoverage(config: MachineConfigLike): string[] {
-  let initial: Record<string, unknown> | undefined;
-  return enumeratePlaybookBindings(config, 'local').flatMap(
-    ({ state, node, invoke, inspected }) => {
-      if (
-        state.playbookIdContext !== undefined ||
-        state.textContext !== undefined ||
-        state.bindingFindings?.length
-      )
-        return [];
-      if (state.playbookId !== '') return [state.playbookId];
-      const input = ownChildData(invoke, 'input');
-      if (
-        !inspected.unknown.has('playbookId') ||
-        typeof input !== 'function' ||
-        nodeTypes.isProxy(input)
-      )
-        return [];
-      initial ??= initialMachineContext(config) ?? {};
-      const sample = invocationInput(invoke, initial);
-      if (
-        !('value' in sample) ||
-        nodeTypes.isProxy(sample.value) ||
-        Object.hasOwn(sample.value, 'playbookIdContext') ||
-        Object.hasOwn(sample.value, 'textContext')
-      )
-        return [];
-      const stateId = ownChildData(sample.value, 'stateId');
-      const target = ownChildData(sample.value, 'playbookId');
-      return isNonEmptyString(target) &&
-        isNonEmptyString(stateId) &&
-        stateIdConsistencyFindings(node, stateId).length === 0
-        ? [target]
-        : [];
-    },
-  );
-}
-
 /**
  * Enumerates typed `script` actor calls across the complete state tree
  * (gears2fsm.md "Setup"; DR-013). A script state carries `stateId`,
@@ -2499,11 +2456,7 @@ export function pinIntrospection(config: MachineConfigLike): IntrospectionPins {
       ...(binding.state.statePath !== undefined
         ? { path: binding.state.statePath }
         : {}),
-      // Captain-binding enumeration never yields `script`; the widened
-      // CaptainState union exists only for coverage-driving views.
-      ...(binding.pinActor && binding.state.actor !== 'script'
-        ? { actor: binding.state.actor }
-        : {}),
+      ...(binding.pinActor ? { actor: binding.state.actor } : {}),
       sourceItem: binding.state.sourceItem,
       player: binding.state.player,
       ...(binding.state.role !== undefined ? { role: binding.state.role } : {}),
@@ -4318,7 +4271,9 @@ export const VERIFY_MODULE = '@sublang/slc/verify';
  */
 export function findMachineConfig(fsmModule: unknown): MachineConfigLike {
   if (typeof fsmModule === 'object' && fsmModule !== null) {
-    for (const value of Object.values(fsmModule)) {
+    for (const key of Object.keys(fsmModule)) {
+      if (key === 'coverageWitnesses') continue;
+      const value = (fsmModule as Record<string, unknown>)[key];
       if (typeof value === 'object' && value !== null && 'config' in value) {
         const config = (value as { config?: unknown }).config;
         if (
@@ -5150,7 +5105,5 @@ export async function emitFsmIntrospectionTest(opts: {
   return path;
 }
 
-// Transition-coverage verification (verification-6) lives in its own module — it
-// depends on `xstate` to drive the machine — and is re-exported here so every
-// generated test imports one checker module (`@sublang/slc/verify`).
+// Generated suites import local coverage from the same portable checker entry.
 export * from './verify-coverage.js';

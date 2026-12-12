@@ -15,7 +15,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify, stripVTControlCharacters } from 'node:util';
+import { promisify } from 'node:util';
 
 import {
   afterAll,
@@ -62,24 +62,6 @@ const heading = '## Controller completion contract';
 const declaration = `${heading}\n\n${CONTROLLER_COMPLETION_V1}`;
 const unknownIdentifier = 'sublang.playbook.controller-completion.v999';
 const unknownDeclaration = `${heading}\n\n${unknownIdentifier}`;
-
-const legacyFindings = [
-  'state deciding: result "respond" has no reachable accepting transition',
-  'state deciding: controller result "resume" reached neither the session hub nor a shutdown final',
-  'state deciding: result "start" has no reachable accepting transition',
-  'state deciding: result "switch" has no reachable accepting transition',
-  'state deciding: controller result "dismiss" reached neither the session hub nor a shutdown final',
-  'state deciding: controller result "deliver" reached neither the session hub nor a shutdown final',
-  'state deciding: controller result "runtime" reached neither the session hub nor a shutdown final',
-  'state deciding: controller result "recover" reached neither the session hub nor a shutdown final',
-  'state deciding: onDone arm 0 (target hub) remains unverified after bounded probing',
-  'state deciding: onDone arm 3 (target reporting) remains unverified after bounded probing',
-  'state deciding: onDone arm 4 (target reporting) remains unverified after bounded probing',
-  'state reporting: controller result "done" did not reach its declared direct action target hub',
-];
-
-const startupOverrideFinding =
-  'artifact: invalid public coverageWitnesses: startup options must not override compiler-owned host authority or private runtime state';
 
 describe('recorded Captain coverage (verification-87)', () => {
   let compilerRoot: string;
@@ -229,7 +211,6 @@ describe('recorded Captain coverage (verification-87)', () => {
     ).toEqual(refusal);
     const [finding] = refusal.report.findings;
     expect(finding).toMatch(/compatible (?:.+ )?definition pair and checker/);
-    expect(finding).not.toContain(startupOverrideFinding);
     return finding as string;
   }
 
@@ -315,31 +296,24 @@ describe('recorded Captain coverage (verification-87)', () => {
     }
   }, 60_000);
 
-  it('rejects the fresh witness before controller replay under the marked pair', async () => {
-    const definitions = await definitionsWith(declaration);
-    const { result, target } = await produce(fixtures.fresh, definitions);
-    expect(result.ok).toBe(false);
-    expect(result.diagnostics.join('\n')).toContain(startupOverrideFinding);
-    for (const schema of [[], [runtime]]) {
-      expect(
-        await standalone(target, [...schema, '--definitions', definitions]),
-      ).toMatchObject({
-        code: 1,
-        report: { status: 'failed', findings: [startupOverrideFinding] },
-      });
-    }
-  }, 60_000);
-
   it('uses the unmarked and marked checker defaults on the same FSM without provenance', async () => {
     const { target } = await stageStandalone(fixtures.reconciled);
-    expect(await standalone(target)).toMatchObject({
-      code: 1,
-      report: { status: 'failed', findings: legacyFindings },
-    });
-    expect(await standalone(target, [], markedCompiler)).toMatchObject({
-      code: 0,
-      report: { status: 'verified', findings: [] },
-    });
+    const unmarked = await standalone(target);
+    const marked = await standalone(target, [], markedCompiler);
+    for (const check of [unmarked, marked]) {
+      expect(check).toMatchObject({
+        code: 0,
+        report: { status: 'verified', findings: [] },
+      });
+      expect(check.report.information).toContainEqual(
+        expect.stringMatching(/state deciding:.*unproved/i),
+      );
+    }
+    const markedCase = expect.stringMatching(
+      /state deciding:.*result "runtime".*settlement rejected.*unproved/i,
+    );
+    expect(marked.report.information).toContainEqual(markedCase);
+    expect(unmarked.report.information).not.toContainEqual(markedCase);
   }, 60_000);
 
   it.each([
@@ -391,16 +365,14 @@ describe('recorded Captain coverage (verification-87)', () => {
       problems: [JSON.stringify(CONTROLLER_COMPLETION_V1), 'unreadable'],
     },
   ] as const)(
-    'refuses $name before checking the fresh controller witness',
+    'refuses $name before checking the controller',
     async ({ additions, problems }) => {
       const [producerAddition, linkerAddition] = additions;
       const definitions = await definitionsWith(
         producerAddition,
         linkerAddition,
       );
-      const { source, target } = await stageStandalone(fixtures.fresh);
-      // The fresh fixture fails witness validation under a compatible pair.
-      // These cases must stop before the checker gets to that witness.
+      const { source, target } = await stageStandalone(fixtures.reconciled);
       const finding = await expectStandaloneRefusal(target, definitions);
       expect(finding).toContain(
         `${join(definitions, 'gears2fsm.md')}: ${problems[0]}`,
@@ -421,21 +393,18 @@ describe('recorded Captain coverage (verification-87)', () => {
         cause: { category: 'environment', source: 'compiler-diagnostic' },
       });
       expect(result.diagnostics.join('\n')).toContain(finding);
-      expect(result.diagnostics.join('\n')).not.toContain(
-        startupOverrideFinding,
-      );
     },
     60_000,
   );
 
-  it('refuses recorded evidence conflicting with the target definitions before checking the fresh witness', async () => {
+  it('refuses recorded evidence conflicting with the target definitions before checking the controller', async () => {
     const definitions = await definitionsWith(declaration);
-    const { target } = await stageStandalone(fixtures.fresh);
+    const { target } = await stageStandalone(fixtures.reconciled);
     const receipt = controllerContractEvidencePath(target);
     await mkdir(dirname(receipt), { recursive: true });
     await writeFile(
       receipt,
-      serializeControllerContractEvidence(fixtures.fresh, null),
+      serializeControllerContractEvidence(fixtures.reconciled, null),
     );
     const finding = await expectStandaloneRefusal(target, definitions);
     const producer = join(definitions, 'gears2fsm.md');
@@ -445,7 +414,7 @@ describe('recorded Captain coverage (verification-87)', () => {
     );
   }, 60_000);
 
-  async function replayEmission(artifactDir: string, expected: string[]) {
+  async function runRelocatedEmission(artifactDir: string) {
     const relocated = join(root, 'relocated');
     const config = join(root, 'vitest.config.mjs');
     const report = join(root, 'emitted-results.json');
@@ -454,7 +423,7 @@ describe('recorded Captain coverage (verification-87)', () => {
       config,
       `export default ${JSON.stringify({ cacheDir: join(root, '.vite'), test: { maxWorkers: 1, include: ['*.test.ts'] } })};\n`,
     );
-    const result = await invoke(
+    const { stdout, stderr } = await invoke(
       process.execPath,
       [
         join(repository, 'node_modules/vitest/vitest.mjs'),
@@ -464,26 +433,15 @@ describe('recorded Captain coverage (verification-87)', () => {
         '--config',
         config,
         '--reporter=verbose',
+        '--disableConsoleIntercept',
         '--reporter=json',
         `--outputFile=${report}`,
       ],
-      { cwd: relocated, timeout: 60_000 },
-    ).then(
-      () => ({ code: 0, stderr: '' }),
-      (error: { code: unknown; stderr: string }) => {
-        if (error.code !== 1) throw error;
-        return { code: 1, stderr: error.stderr };
-      },
+      { cwd: relocated, timeout: 15_000 },
     );
-    expect(result.code, result.stderr).toBe(expected.length ? 1 : 0);
-    // Vitest's JSON summary gives the result counts. Its diff prints the
-    // serialized assertion values, which the JSON report omits.
-    const findings = [
-      ...stripVTControlCharacters(result.stderr).matchAll(
-        /^\+ {3}("(?:[^"\\]|\\.)*"),\r?$/gm,
-      ),
-    ].map(([, finding]) => JSON.parse(finding));
-    expect(findings).toEqual(expected);
+    expect(stdout + stderr).toMatch(
+      /"disposition":"informational","finding":"state deciding:.*unproved/i,
+    );
     return JSON.parse(await readFile(report, 'utf8'));
   }
 
@@ -519,137 +477,37 @@ describe('recorded Captain coverage (verification-87)', () => {
         verifyModule: VERIFIER_SUPPORT_MODULE,
         controllerCompletionContract,
       });
-      expect(emission.diagnostics).toEqual([]);
+      const suite = await readFile(emission.path, 'utf8');
+      expect(suite).toContain(JSON.stringify(CONTROLLER_COMPLETION_V1));
     }
     await rm(definitions, { recursive: true, force: true });
-    const report = await replayEmission(artifactDir, []);
+    const report = await runRelocatedEmission(artifactDir);
     expect(report).toMatchObject({ numPassedTests: 2, numFailedTests: 0 });
   }, 120_000);
 
-  it('requires the witnessed public close at the producer gate and in relocated emitted coverage', async () => {
-    const definitions = await definitionsWith(declaration);
-    const witness = {
-      schema: 'sublang.slc.coverage-witnesses.v1',
-      entries: [
-        {
-          events: [
-            {
-              type: 'PARSED_ACTION',
-              bossText: 'Close delivered',
-              decision: { action: 'runtime', actionId: 'close-delivered' },
-            },
-          ],
-        },
-      ],
-    };
-    const witnessed = `${fixtures.reconciled}\nexport const coverageWitnesses = ${JSON.stringify(witness)};\n`;
-    const { result, target } = await produce(
-      Buffer.from(witnessed),
-      definitions,
-    );
-    expect(result.ok, result.diagnostics.join('\n')).toBe(true);
-    expect(
-      await standalone(target, ['--definitions', definitions]),
-    ).toMatchObject({
-      code: 0,
-      report: { status: 'verified', findings: [] },
-    });
-
-    const ignoredEntry =
-      "  PARSED_ACTION: { guard: 'parsedAction', target: 'deciding', actions: 'receiveTurn' },";
-    expect(witnessed.split(ignoredEntry)).toHaveLength(2);
-    const artifactDir = join(root, 'origin');
-    await emitVerifierSupport(artifactDir);
-    const findings: string[] = [];
-    for (const [basename, source] of [
-      ['witnessed', witnessed],
-      ['ignored-event', witnessed.replace(ignoredEntry, '')],
-    ]) {
-      await writeFile(join(artifactDir, `${basename}.fsm.ts`), source);
-      const emission = await emitFsmCoverageTest({
-        artifactDir,
-        basename,
-        verifyModule: VERIFIER_SUPPORT_MODULE,
-        controllerCompletionContract: CONTROLLER_COMPLETION_V1,
-      });
-      if (basename === 'witnessed') expect(emission.diagnostics).toEqual([]);
-      else {
-        expect(emission.diagnostics).toHaveLength(3);
-        expect(emission.diagnostics).toEqual(
-          expect.arrayContaining(
-            ['ok', 'rejected', 'failed'].map((status) =>
-              expect.stringMatching(
-                new RegExp(
-                  `^fsm coverage: .*witness.*"runtime".*\\b${status}\\b.*PARSED_ACTION`,
-                  'i',
-                ),
-              ),
-            ),
-          ),
-        );
-        findings.push(
-          ...emission.diagnostics.map((message) =>
-            message.replace(/^fsm coverage: /, ''),
-          ),
-        );
-      }
-    }
-    await rm(definitions, { recursive: true, force: true });
-    const report = await replayEmission(artifactDir, findings);
-    expect(report).toMatchObject({ numPassedTests: 1, numFailedTests: 1 });
-  }, 120_000);
-
-  it('reproduces all twelve recorded findings through the real unmarked emitter and its generated suite', async () => {
-    const definitions = await definitionsWith('');
-    const producer = await produce(fixtures.reconciled, definitions);
-    expect(producer.result.ok).toBe(false);
-    for (const finding of legacyFindings)
-      expect(producer.result.diagnostics.join('\n')).toContain(finding);
-    const defaultCheck = await standalone(producer.target);
-    expect(defaultCheck).toEqual(
-      await standalone(producer.target, ['--definitions', definitions]),
-    );
-    expect(defaultCheck).toMatchObject({
-      code: 1,
-      report: { status: 'failed', findings: legacyFindings },
-    });
-    const artifactDir = join(root, 'origin');
-    await emitVerifierSupport(artifactDir);
-    const target = join(artifactDir, 'captain.fsm.ts');
-    await writeFile(target, fixtures.reconciled);
-    const controllerCompletionContract =
-      await resolveArtifactControllerContract(
-        target,
+  it.each(['', `\`\`\`md\n${declaration}\n\`\`\``])(
+    'selects the unmarked contract when the definition addition is %j',
+    async (addition) => {
+      const definitions = await definitionsWith(addition);
+      const { result, target } = await produce(
         fixtures.reconciled,
         definitions,
       );
-    expect(controllerCompletionContract).toBeNull();
-    const emission = await emitFsmCoverageTest({
-      artifactDir,
-      basename: 'captain',
-      verifyModule: VERIFIER_SUPPORT_MODULE,
-      controllerCompletionContract,
-    });
-    expect(emission.diagnostics).toEqual(
-      legacyFindings.map((finding) => `fsm coverage: ${finding}`),
-    );
-    const report = await replayEmission(artifactDir, legacyFindings);
-    expect(report).toMatchObject({ numPassedTests: 0, numFailedTests: 1 });
-  }, 120_000);
-
-  it('keeps the recorded producer findings when the definitions quote the declaration', async () => {
-    const definitions = await definitionsWith(
-      `\`\`\`md\n${declaration}\n\`\`\``,
-    );
-    const { result, target } = await produce(fixtures.reconciled, definitions);
-    expect(result.ok).toBe(false);
-    for (const finding of legacyFindings)
-      expect(result.diagnostics.join('\n')).toContain(finding);
-    expect(
-      await standalone(target, ['--definitions', definitions]),
-    ).toMatchObject({
-      code: 1,
-      report: { status: 'failed', findings: legacyFindings },
-    });
-  }, 60_000);
+      expect(result.ok, result.diagnostics.join('\n')).toBe(true);
+      const receipt = JSON.parse(
+        await readFile(controllerContractEvidencePath(target), 'utf8'),
+      );
+      expect(receipt.controllerCompletionContract).toBeNull();
+      const explicit = await standalone(target, ['--definitions', definitions]);
+      expect(explicit).toEqual(await standalone(target));
+      expect(explicit).toMatchObject({
+        code: 0,
+        report: { status: 'verified', findings: [] },
+      });
+      expect(explicit.report.information).toContainEqual(
+        expect.stringMatching(/state deciding:.*unproved/i),
+      );
+    },
+    30_000,
+  );
 });

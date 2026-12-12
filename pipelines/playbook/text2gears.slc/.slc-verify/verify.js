@@ -1067,44 +1067,6 @@ export function enumeratePlaybookStates(config) {
     ({ state }) => state,
   );
 }
-/** Collects child targets for the legacy transition check's host catalog. */
-export function childTargetsForCoverage(config) {
-  let initial;
-  return enumeratePlaybookBindings(config, 'local').flatMap(
-    ({ state, node, invoke, inspected }) => {
-      if (
-        state.playbookIdContext !== undefined ||
-        state.textContext !== undefined ||
-        state.bindingFindings?.length
-      )
-        return [];
-      if (state.playbookId !== '') return [state.playbookId];
-      const input = ownChildData(invoke, 'input');
-      if (
-        !inspected.unknown.has('playbookId') ||
-        typeof input !== 'function' ||
-        nodeTypes.isProxy(input)
-      )
-        return [];
-      initial ??= initialMachineContext(config) ?? {};
-      const sample = invocationInput(invoke, initial);
-      if (
-        !('value' in sample) ||
-        nodeTypes.isProxy(sample.value) ||
-        Object.hasOwn(sample.value, 'playbookIdContext') ||
-        Object.hasOwn(sample.value, 'textContext')
-      )
-        return [];
-      const stateId = ownChildData(sample.value, 'stateId');
-      const target = ownChildData(sample.value, 'playbookId');
-      return isNonEmptyString(target) &&
-        isNonEmptyString(stateId) &&
-        stateIdConsistencyFindings(node, stateId).length === 0
-        ? [target]
-        : [];
-    },
-  );
-}
 /**
  * Enumerates typed `script` actor calls across the complete state tree
  * (gears2fsm.md "Setup"; DR-013). A script state carries `stateId`,
@@ -2041,11 +2003,7 @@ export function pinIntrospection(config) {
       ...(binding.state.statePath !== undefined
         ? { path: binding.state.statePath }
         : {}),
-      // Captain-binding enumeration never yields `script`; the widened
-      // CaptainState union exists only for coverage-driving views.
-      ...(binding.pinActor && binding.state.actor !== 'script'
-        ? { actor: binding.state.actor }
-        : {}),
+      ...(binding.pinActor ? { actor: binding.state.actor } : {}),
       sourceItem: binding.state.sourceItem,
       player: binding.state.player,
       ...(binding.state.role !== undefined ? { role: binding.state.role } : {}),
@@ -3637,7 +3595,9 @@ export const VERIFY_MODULE = '@sublang/slc/verify';
  */
 export function findMachineConfig(fsmModule) {
   if (typeof fsmModule === 'object' && fsmModule !== null) {
-    for (const value of Object.values(fsmModule)) {
+    for (const key of Object.keys(fsmModule)) {
+      if (key === 'coverageWitnesses') continue;
+      const value = fsmModule[key];
       if (typeof value === 'object' && value !== null && 'config' in value) {
         const config = value.config;
         if (
@@ -4298,7 +4258,5 @@ export async function emitFsmIntrospectionTest(opts) {
   await (opts.write ?? writeFile)(path, content);
   return path;
 }
-// Transition-coverage verification (verification-6) lives in its own module — it
-// depends on `xstate` to drive the machine — and is re-exported here so every
-// generated test imports one checker module (`@sublang/slc/verify`).
+// Generated suites import local coverage from the same portable checker entry.
 export * from './verify-coverage.js';

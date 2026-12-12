@@ -15,13 +15,164 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const manifest = JSON.parse(
   readFileSync(join(repoRoot, 'package.json'), 'utf8'),
 );
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'slc-package-')));
+
+function verifyFreshGlobalCompilation(installArgs) {
+  const prefix = join(scratch, 'global');
+  execFileSync('npm', [...installArgs, '--global', '--prefix', prefix], {
+    cwd: scratch,
+    stdio: 'pipe',
+  });
+  const globalModules = execFileSync(
+    'npm',
+    ['root', '--global', '--prefix', prefix],
+    { cwd: scratch, encoding: 'utf8' },
+  ).trim();
+  const dist = join(globalModules, '@sublang', 'slc', 'dist');
+  const fixture = join(repoRoot, 'demo', 'reference', 'workflow.playbook');
+  const cwd = join(scratch, 'fresh workflow');
+  const source = join(cwd, 'workflow.text.md');
+  const artifactDir = join(cwd, 'workflow.playbook');
+  const linked = join(scratch, 'fresh-workflow.playbook.ts');
+  const gears = join(fixture, 'workflow.gears.raw.md');
+  const fixtures = {
+    text2gears: ['workflow.gears.raw.md', gears],
+    optimize: ['workflow.gears.opt1.md', gears],
+    prefix: ['workflow.gears.md', join(fixture, 'workflow.gears.md')],
+    gears2fsm: ['workflow.fsm.ts', join(fixture, 'workflow.fsm.ts')],
+    link: ['workflow.playbook.ts', linked],
+  };
+  const adapterHook = join(scratch, 'fixture-adapter.mjs');
+  mkdirSync(cwd);
+  cpSync(join(fixture, 'workflow.text.md'), source);
+  // The retained demo predates artifact-owned entry options. Give this new
+  // linked output the current public validator backed by its snapshot helper.
+  const legacyNullCheck = 'value === undefined || value === null';
+  const demoLinked = readFileSync(
+    join(fixture, 'workflow.playbook.ts'),
+    'utf8',
+  );
+  assert.ok(demoLinked.includes(legacyNullCheck));
+  writeFileSync(
+    linked,
+    demoLinked.replace(legacyNullCheck, 'value === undefined') +
+      '\nexport { snapshotOptions as validateOptions };\n',
+  );
+
+  // Use the installed bin and replace only its provider transport. The
+  // isolated verifier workers load the actual artifacts and installed engine.
+  writeFileSync(
+    adapterHook,
+    `import { copyFile } from 'node:fs/promises';
+import { registerHooks } from 'node:module';
+import { basename, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+const config = pathToFileURL(${JSON.stringify(join(dist, 'config.js'))}).href;
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === '@sublang/cligent/adapters/codex' && context.parentURL === config) {
+      return { url: import.meta.url, shortCircuit: true };
+    }
+    return nextResolve(specifier, context);
+  },
+});
+const fixtures = ${JSON.stringify(fixtures)};
+export class CodexAdapter {
+  agent = 'codex';
+  async isAvailable() { return true; }
+  async *run(prompt) {
+    const definition = /^- definition file: (.+)$/m.exec(prompt)?.[1];
+    const target = /^- artifact to write: (.+)$/m.exec(prompt)?.[1];
+    const phase = definition && basename(JSON.parse(definition), '.md');
+    const fixture = Object.hasOwn(fixtures, phase) && fixtures[phase];
+    if (!fixture || target !== join(${JSON.stringify(artifactDir)}, fixture[0])) {
+      throw new Error('Unexpected fixture phase or target: ' + phase + ' ' + target);
+    }
+    await copyFile(fixture[1], target);
+    yield {
+      type: 'done',
+      agent: this.agent,
+      timestamp: Date.now(),
+      sessionId: phase,
+      payload: {
+        status: 'success',
+        result: 'Wrote the fixture for ' + phase,
+        usage: { inputTokens: 0, outputTokens: 0, toolUses: 0 },
+        durationMs: 0,
+      },
+    };
+  }
+}
+`,
+  );
+  const result = spawnSync(
+    process.execPath,
+    [
+      '--import',
+      pathToFileURL(adapterHook).href,
+      join(dist, 'cli.js'),
+      'playbook',
+      source,
+    ],
+    {
+      cwd,
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH,
+        HOME: join(scratch, 'global-home'),
+        XDG_CONFIG_HOME: join(scratch, 'global-config'),
+        XDG_STATE_HOME: join(scratch, 'global-state'),
+        SLC_AGENT: 'codex',
+      },
+    },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const entry = join(cwd, 'workflow.mjs');
+  const manifestPath = join(artifactDir, 'build-manifest.json');
+  for (const output of [entry, manifestPath])
+    assert.ok(result.stdout.trim().split('\n').includes(output), output);
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  assert.equal(manifest.schema, 'sublang.slc.build.v1');
+  assert.equal(manifest.entry.format, 'esm-javascript');
+  const lifecycle = manifest.verification.checks.find(
+    ({ name }) => name === 'entry-initialize-dispose',
+  );
+  assert.equal(lifecycle?.status, 'passed');
+  const events = readFileSync(join(artifactDir, lifecycle.evidence), 'utf8')
+    .trimEnd()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  const advisory = events.findIndex(
+    ({ kind, data }) =>
+      kind === 'checker-report' &&
+      data.job === 'fsm' &&
+      data.information.some((finding) => /state .*unproved/i.test(finding)),
+  );
+  assert.ok(advisory >= 0, 'expected an informational FSM checker obligation');
+  const accepted = events
+    .slice(advisory + 1)
+    .find(({ kind, data }) => kind === 'checker-finish' && data.job === 'fsm');
+  assert.deepEqual(accepted?.data.findings, []);
+  const operations = events
+    .find(
+      ({ kind, data }) => kind === 'checker-report' && data.job === 'lifecycle',
+    )
+    ?.data.observations.filter(({ status }) => status === 'passed')
+    .map(({ operation }) => operation);
+  assert.ok(operations?.includes('initialize'));
+  assert.ok(operations.includes('dispose'));
+  assert.match(
+    result.stderr,
+    /FSM coverage information for .*workflow\.fsm\.ts/,
+  );
+}
 
 try {
   const cache = join(scratch, 'npm-cache');
@@ -208,11 +359,6 @@ try {
         HOME: join(scratch, 'completion-home'),
         XDG_CONFIG_HOME: configHome,
         SLC_AGENT: 'unused-unsupported-agent',
-        // The retained two-review demo requires a larger finite proof path;
-        // the compiler's ordinary defaults are tested separately.
-        SLC_COVERAGE_MAX_INVOCATIONS: '64',
-        SLC_COVERAGE_MAX_ATTEMPTS: '1024',
-        SLC_COVERAGE_MAX_DURATION_MS: '900000',
       },
     },
   );
@@ -331,6 +477,8 @@ try {
     cwd: consumer,
     stdio: 'pipe',
   });
+
+  verifyFreshGlobalCompilation(installArgs);
 
   console.log(
     `package smoke passed: ${manifest.name}@${manifest.version} (${paths.size} files; automatic, shared, and incompatible Playbook peers)`,

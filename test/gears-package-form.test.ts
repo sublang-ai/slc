@@ -145,12 +145,13 @@ const packageConfig = (
       ...identity('review'),
       invoke: {
         src: 'playbook',
-        input: () => ({
+        // Keep the citation readable without executing a child composer.
+        input: {
           stateId: 'review',
           sourceItem: cite.review ?? 'FLOW-3',
           playbookId: 'review',
           text: 'Review the draft.',
-        }),
+        },
         onDone: { target: '#summary' },
       },
     },

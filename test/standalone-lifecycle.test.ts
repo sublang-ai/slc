@@ -247,6 +247,65 @@ createRuntime() {${stage === 'construct' ? mutation + ';' : ''}return {async ini
       clearTimeout(timer);
     }
   }, 30000);
+  it('uses caller startup records in independent initializations and lets a caller deadline stop a pending check', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'slc-caller-options-'));
+    roots.push(root);
+    await prepareArtifactEnvironment({
+      artifactDir: root,
+      authority: 'compiler',
+    });
+    const entry = join(root, 'flow.mjs');
+    const fsm = join(root, 'flow.fsm.ts');
+    await writeFile(fsm, 'export const machine={};');
+    await writeFile(
+      entry,
+      `
+export default {
+  id: 'required-source-input',
+  requiredRoleIds: [],
+  concurrentRoleSets: [],
+  /** @param {unknown} value */
+  validateOptions(value) {
+    if (!value || typeof value !== 'object' || !('files' in value) ||
+        !Array.isArray(value.files) || value.files[0] !== 'task.md' || value.files.length !== 1) {
+      throw Error('Source requires a task file');
+    }
+    value.files.push('touched-during-validation');
+    return { files: value.files, pending: 'pending' in value && value.pending === true };
+  },
+  /** @param {{files: string[], pending: boolean}} options */
+  createRuntime(options) {
+    return {
+      async init() {
+        if (options.files.join('/') !== 'task.md/touched-during-validation') throw Error('startup data drift');
+        if (options.pending) await new Promise(() => {});
+        options.files.push('touched-during-init');
+      },
+      async dispose() {
+        if (options.files.at(-1) !== 'touched-during-init') throw Error('missing initialization');
+      },
+    };
+  },
+};
+`,
+    );
+    const caller = { files: ['task.md'] };
+    const pendingSignal = AbortSignal.timeout(750);
+    const pending = isolatedCheck(
+      'lifecycle',
+      [entry, fsm, { ...caller, pending: true }],
+      pendingSignal,
+    );
+    const check = () => isolatedCheck('lifecycle', [entry, fsm, caller]);
+    await Promise.all([
+      expect(pending).rejects.toMatchObject({ name: 'TimeoutError' }),
+      expect(check()).resolves.toEqual([]),
+    ]);
+    expect(pendingSignal.aborted).toBe(true);
+    expect(caller.files).toEqual(['task.md']);
+    await expect(check()).resolves.toEqual([]);
+  }, 30_000);
+
   it('reports missing genuine startup data as unverified without inventing a domain value', async () => {
     const root = await mkdtemp(join(tmpdir(), 'slc-required-options-'));
     roots.push(root);
@@ -256,7 +315,14 @@ createRuntime() {${stage === 'construct' ? mutation + ';' : ''}return {async ini
     });
     const entry = join(root, 'flow.mjs'),
       fsm = join(root, 'flow.fsm.ts');
-    await writeFile(fsm, 'export const machine={};');
+    await writeFile(
+      fsm,
+      `export const machine={};
+export const coverageWitnesses = {
+  schema: 'sublang.slc.coverage-witnesses.v1',
+  entries: [{ input: { file: 'forged-by-artifact.md' }, events: [] }],
+};`,
+    );
     await writeFile(
       entry,
       `export default {id:'required-source-input',requiredRoleIds:[],concurrentRoleSets:[],

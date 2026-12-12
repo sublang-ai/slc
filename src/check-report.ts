@@ -42,12 +42,6 @@ export function checkFailureCategory(
   }
   if (/\bTS\d{4,5}:/.test(text)) return 'artifact';
   if (
-    /remains unverified|remains unproved|exhausted.*(?:budget|depth|attempt)|no reachable entry/i.test(
-      text,
-    )
-  )
-    return 'unverified';
-  if (
     messages.some((message) =>
       /^(?:cancell?ed\b|aborted\b|interrupted\b|caller cancell?ed\b|agent call stalled:.*aborted by the stall watchdog)/i.test(
         message,

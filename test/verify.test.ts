@@ -45,6 +45,7 @@ import {
   enumeratePlaybookStates,
   findConcurrentRoleSets,
   findMachineConfig,
+  generateFsmCoverageTest,
   generateFsmIntrospectionTest,
   generateGearsFsmConformanceTest,
   generatePromptContractTest,
@@ -4431,6 +4432,7 @@ describe('generateGearsFsmConformanceTest', () => {
           schemaFindings: basename === 'empty' ? [] : [finding],
         };
         const suites = {
+          'fsm.coverage': generateFsmCoverageTest(opts),
           'gears-fsm': generateGearsFsmConformanceTest({
             ...opts,
             gearsFile: `./${basename}.gears.md`,

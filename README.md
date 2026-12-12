@@ -278,25 +278,25 @@ Mechanical checks run by default at GEARS-producing phases, the GEARS-to-FSM
 boundary, and Playbook linking. A failing check returns its findings to the
 same Coder for at most two repairs; a clean unreviewed transformation uses
 one agent call. Malformed supplied GEARS stops before its consumer runs,
-and an invalid FSM stops before linking. Unresolved findings
+and an invalid FSM stops before linking. Uncorrected defects
 fail the phase, and source questions still stop for clarification
 ([DR-033](specs/decisions/033-early-conformance-and-mechanical-repair.md),
 [DR-035](specs/decisions/035-gears-contract-at-producer.md)).
 
-Coverage verification uses finite per-target limits. Optional YAML keys
-`coverageMaxInvocations` (default 8, maximum 64), `coverageMaxAttempts`
-(default 64, maximum 1024), and `coverageMaxDurationMs` (default 300000,
-maximum 1800000) accept positive safe integers. The matching environment
-variables are `SLC_COVERAGE_MAX_INVOCATIONS`, `SLC_COVERAGE_MAX_ATTEMPTS`
-and `SLC_COVERAGE_MAX_DURATION_MS`.
+FSM coverage checks each declaration locally. A closed script result with no
+accepting transition, for example, fails with the state and result name.
+If a guard depends on an earlier actor or a child relay depends on context,
+the checker reports the open obligation as information. Compilation can
+succeed with those obligations, and producer repair receives only defects.
+The standalone FSM check reports open obligations in its JSON
+`information` array. Emitted tests use the same rules.
 
-The verification API accepts these as `coverage: { maxInvocations,
-maxAttempts, maxDurationMs }`. The duration is a ceiling: smaller derived
-work allowances and a caller's shorter `timeoutMs` still apply. Generated
-tests carry the complete policy. Increasing a limit does not guarantee
-coverage; an exhausted check remains incomplete. Changing only these
-settings preserves transformation reuse and history while deterministic
-completion regenerates auxiliary tests with the current policy.
+Legacy YAML settings `coverageMaxInvocations`, `coverageMaxAttempts` and
+`coverageMaxDurationMs`, their `SLC_COVERAGE_MAX_INVOCATIONS`,
+`SLC_COVERAGE_MAX_ATTEMPTS` and `SLC_COVERAGE_MAX_DURATION_MS` environment
+variables, and the corresponding verification API options remain accepted.
+They require positive safe integers up to 64, 1024 and 1800000 respectively.
+Every valid setting produces the same check and emitted tests.
 
 ### Reviewed compilation (two agents)
 

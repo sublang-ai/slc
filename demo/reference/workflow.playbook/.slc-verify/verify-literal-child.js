@@ -30,7 +30,11 @@ function childSourceParser() {
       if (!value || typeof value !== 'object') continue;
       for (const child of Object.values(value)) pending.push(child);
       const node = value;
-      if (node.type === 'Property') {
+      if (node.type === 'ChainExpression') {
+        const expression = node.expression;
+        delete node.expression;
+        Object.assign(node, expression);
+      } else if (node.type === 'Property') {
         if (node.method || node.kind === 'get' || node.kind === 'set') {
           Object.assign(node, node.value, {
             type: 'ObjectMethod',
@@ -87,7 +91,7 @@ function plain(value) {
 export function ownChildData(value, key) {
   return plain(value) ? own(value, key)?.value : undefined;
 }
-function unwrap(node) {
+export function unwrapLiteralExpression(node) {
   while (
     node.type === 'TSAsExpression' ||
     node.type === 'TSSatisfiesExpression' ||
@@ -99,6 +103,7 @@ function unwrap(node) {
   }
   return node;
 }
+const unwrap = unwrapLiteralExpression;
 function childFunction(node) {
   return (
     node.type === 'ArrowFunctionExpression' ||
@@ -106,9 +111,10 @@ function childFunction(node) {
     (node.type === 'ObjectMethod' && node.kind === 'method')
   );
 }
-function inputFunction(input) {
+export function inspectLoadedFunction(input) {
   if (typeof input !== 'function' || types.isProxy(input)) return undefined;
   const source = Reflect.apply(functionSource, input, []);
+  if (source.length > 262_144) return undefined;
   const parser = sourceParser();
   try {
     const node = parser.expression(source);
@@ -126,6 +132,7 @@ function inputFunction(input) {
     return undefined;
   }
 }
+const inputFunction = inspectLoadedFunction;
 function nameOf(node) {
   if (node.type === 'Identifier') return node.name;
   if (node.type === 'StringLiteral') return node.value;
@@ -508,7 +515,7 @@ function propertyOwner(node, parents) {
   const owner = node === undefined ? undefined : parents.get(node);
   return owner?.type === 'ObjectExpression' ? owner : undefined;
 }
-function directInputPath(input, parents) {
+function directInputPath(input, parents, coverage) {
   let member = input.type === 'ObjectMethod' ? input : parents.get(input);
   while (member !== undefined && unwrap(member) === input && member !== input)
     member = parents.get(member);
@@ -521,6 +528,8 @@ function directInputPath(input, parents) {
   const invoke = propertyOwner(member, parents);
   const boundInput =
     invoke === undefined ? undefined : property(invoke, 'input');
+  const source = invoke === undefined ? undefined : property(invoke, 'src');
+  const actor = source?.type === 'StringLiteral' ? source.value : undefined;
   if (
     invoke === undefined ||
     (member === input
@@ -533,8 +542,9 @@ function directInputPath(input, parents) {
               nameOf(entry.key) === 'input',
           ) !== member
       : boundInput == null || unwrap(boundInput) !== input) ||
-    property(invoke, 'src')?.type !== 'StringLiteral' ||
-    nameOf(property(invoke, 'src')) !== 'playbook'
+    (coverage
+      ? actor !== 'captain' && actor !== 'player' && actor !== 'script'
+      : actor !== 'playbook')
   )
     return undefined;
   const container = parents.get(invoke);
@@ -574,7 +584,14 @@ function directInputPath(input, parents) {
         callee.type === 'Identifier') &&
         item.arguments[0] === state &&
         path.length > 0
-        ? { key: stringify([...path.reverse(), index]), root: item }
+        ? {
+            key: stringify(
+              coverage
+                ? [actor, ...path.reverse(), index]
+                : [...path.reverse(), index],
+            ),
+            root: item,
+          }
         : undefined;
     }
     if (item?.type !== 'ObjectProperty' || item.computed) return undefined;
@@ -596,13 +613,63 @@ function directInputPath(input, parents) {
   }
   return undefined;
 }
+function introducesBinding(node, parents) {
+  for (
+    let child = node, parent = parents.get(child);
+    parent !== undefined;
+    child = parent, parent = parents.get(child)
+  ) {
+    switch (parent.type) {
+      case 'VariableDeclarator':
+        return child === parent.id;
+      case 'CatchClause':
+        return child === parent.param;
+      case 'ObjectProperty':
+        if (child !== parent.value) return false;
+        break;
+      case 'ObjectPattern':
+      case 'ArrayPattern':
+      case 'RestElement':
+        break;
+      case 'AssignmentPattern':
+        if (child !== parent.left) return false;
+        break;
+      case 'FunctionDeclaration':
+      case 'FunctionExpression':
+        return child === parent.id || parent.params.includes(child);
+      case 'ArrowFunctionExpression':
+      case 'ObjectMethod':
+      case 'ClassMethod':
+      case 'ClassPrivateMethod':
+        return parent.params.includes(child);
+      case 'ClassDeclaration':
+      case 'ClassExpression':
+        return child === parent.id;
+      case 'ImportSpecifier':
+      case 'ImportDefaultSpecifier':
+      case 'ImportNamespaceSpecifier':
+        return child === parent.local;
+      default:
+        return false;
+    }
+  }
+  return false;
+}
 /** The supplied revision can prove lexical origin, never replace loaded input. */
-function inspectLiteralChildSource(sourceText) {
+function inspectLiteralChildSource(sourceText, coverage = false) {
   const functions = new Map();
   const objects = new Map();
   const constants = new Map();
+  const unshadowedGuards = new Set();
+  const possibleGuards = [];
   const disabled = { join: false, stringify: false };
-  const evidence = { functions, objects, constants, builtins: disabled };
+  const evidence = {
+    functions,
+    objects,
+    constants,
+    builtins: disabled,
+    unshadowedGuards,
+  };
   if (sourceText === undefined || sourceText.length > 2_097_152)
     return evidence;
   let program;
@@ -619,6 +686,8 @@ function inspectLiteralChildSource(sourceText) {
   const machineConstructors = new Set();
   const setupConstructors = new Set();
   let jsonReference = false;
+  let unknownUndefined = false;
+  let directEval = false;
   walk(program, (node, parent) => {
     if (parent !== undefined) parents.set(node, parent);
     if (
@@ -649,8 +718,21 @@ function inspectLiteralChildSource(sourceText) {
           setupConstructors.add(specifier.local.name);
       }
     }
+    if (
+      coverage &&
+      node.type === 'CallExpression' &&
+      node.callee.type === 'Identifier' &&
+      node.callee.name === 'eval'
+    )
+      directEval = true;
     if (node.type !== 'Identifier') return;
     references.set(node.name, (references.get(node.name) ?? 0) + 1);
+    if (
+      coverage &&
+      node.name === 'undefined' &&
+      introducesBinding(node, parents)
+    )
+      unknownUndefined = true;
     if (
       (parent?.type === 'VariableDeclarator' && parent.id === node) ||
       parent?.type === 'ImportSpecifier' ||
@@ -697,7 +779,7 @@ function inspectLiteralChildSource(sourceText) {
         bindings.get(row.id.name) !== 1
       )
         continue;
-      const value = jsonLiteral(row.init, constants);
+      const value = coverage ? undefined : jsonLiteral(row.init, constants);
       if (value !== undefined) constants.set(row.id.name, value);
       if (
         row.init.type === 'CallExpression' &&
@@ -709,6 +791,7 @@ function inspectLiteralChildSource(sourceText) {
   }
   const exportedObjects = new Map();
   const defaultAliases = new Set();
+  const namedAliases = new Map();
   let opaqueExport = false;
   for (const statement of program.body) {
     if (statement.type === 'ExportAllDeclaration') opaqueExport = true;
@@ -723,52 +806,81 @@ function inspectLiteralChildSource(sourceText) {
     )
       continue;
     const exported = statement.declaration;
+    const specifiers = statement.specifiers.filter(
+      (specifier) =>
+        specifier.type !== 'ExportSpecifier' ||
+        nameOf(specifier.exported) !== 'coverageWitnesses',
+    );
+    if (exported == null && specifiers.length === 0) continue;
+    if (coverage && exported == null && statement.source == null) {
+      for (const specifier of specifiers) {
+        if (specifier.type === 'ExportSpecifier')
+          namedAliases.set(
+            specifier.local.name,
+            (namedAliases.get(specifier.local.name) ?? 0) + 1,
+          );
+      }
+      continue;
+    }
     if (exported?.type === 'FunctionDeclaration') continue;
+    const declarations =
+      exported?.type === 'VariableDeclaration'
+        ? exported.declarations.filter(
+            (declaration) =>
+              declaration.id.type !== 'Identifier' ||
+              declaration.id.name !== 'coverageWitnesses',
+          )
+        : undefined;
+    if (declarations?.length === 0 && specifiers.length === 0) continue;
     if (
       exported?.type !== 'VariableDeclaration' ||
       exported.kind !== 'const' ||
-      statement.specifiers.length > 0
+      specifiers.length > 0
     ) {
       opaqueExport = true;
       continue;
     }
-    for (const declaration of exported.declarations) {
+    for (const declaration of declarations ?? []) {
       if (declaration.id.type !== 'Identifier' || declaration.init == null)
         opaqueExport = true;
       else if (!constants.has(declaration.id.name))
         exportedObjects.set(declaration.id.name, unwrap(declaration.init));
     }
   }
-  if (opaqueExport || exportedObjects.size !== 1) return evidence;
-  const [[name, exported]] = exportedObjects;
-  if (
-    [...defaultAliases].some((alias) => alias !== name) ||
-    exported.type !== 'CallExpression'
-  )
-    return evidence;
   const isSetup = (node) =>
     node.type === 'CallExpression' &&
     node.callee.type === 'Identifier' &&
     setupConstructors.has(node.callee.name);
-  const callee = exported.callee;
-  const trusted =
-    callee.type === 'Identifier'
+  const trusted = (exported) => {
+    if (exported.type !== 'CallExpression') return false;
+    const callee = exported.callee;
+    return callee.type === 'Identifier'
       ? machineConstructors.has(callee.name)
       : callee.type === 'MemberExpression' &&
-        !callee.computed &&
-        nameOf(callee.property) === 'createMachine' &&
-        (isSetup(callee.object) ||
-          (callee.object.type === 'Identifier' &&
-            setupInstances.has(callee.object.name)));
+          !callee.computed &&
+          nameOf(callee.property) === 'createMachine' &&
+          (isSetup(callee.object) ||
+            (callee.object.type === 'Identifier' &&
+              setupInstances.has(callee.object.name)));
+  };
+  const machines = coverage
+    ? [...exportedObjects].filter(([, value]) => trusted(value))
+    : [...exportedObjects];
+  if ((!coverage && opaqueExport) || machines.length !== 1) return evidence;
+  const [[name, exported]] = machines;
+  if (!coverage && [...defaultAliases].some((alias) => alias !== name))
+    return evidence;
   // If module code can reach the exported machine through its binding, a
   // later replacement can give equal bytes or equal function syntax a different origin.
   if (
-    !trusted ||
-    references.get(name) !== 1 + (defaultAliases.has(name) ? 1 : 0)
+    !trusted(exported) ||
+    references.get(name) !==
+      1 + (defaultAliases.has(name) ? 1 : 0) + (namedAliases.get(name) ?? 0)
   )
     return evidence;
+  const resultReads = new Map();
   for (const candidate of candidates) {
-    const binding = directInputPath(candidate, parents);
+    const binding = directInputPath(candidate, parents, coverage);
     if (binding?.root !== exported) continue;
     if (candidate.type === 'ObjectExpression') {
       if (!literalMembers(candidate, new Map())) continue;
@@ -776,7 +888,60 @@ function inspectLiteralChildSource(sourceText) {
     } else {
       const key = `${binding.key}:${functionFingerprint(candidate)}`;
       functions.set(key, functions.has(key) ? null : candidate);
+      if (coverage) {
+        for (const returned of returnObjects(candidate)) {
+          const result = coverageMember(returned, 'result');
+          const reference = result == null ? undefined : unwrap(result);
+          if (reference?.type === 'Identifier')
+            resultReads.set(
+              reference.name,
+              (resultReads.get(reference.name) ?? 0) + 1,
+            );
+        }
+      }
     }
+  }
+  // Only uses at recognized actor returns can carry the literal map forward.
+  // An alias, write, export or direct eval makes the captured value unknown.
+  if (coverage && !directEval) {
+    for (const statement of program.body) {
+      if (
+        statement.type !== 'VariableDeclaration' ||
+        statement.kind !== 'const'
+      )
+        continue;
+      for (const { id, init } of statement.declarations) {
+        if (
+          id.type !== 'Identifier' ||
+          init == null ||
+          unwrap(init).type !== 'ObjectExpression'
+        )
+          continue;
+        const reads = resultReads.get(id.name);
+        if (
+          reads === undefined ||
+          bindings.get(id.name) !== 1 ||
+          references.get(id.name) !== reads + 1
+        )
+          continue;
+        const value = jsonLiteral(init, new Map());
+        if (value !== undefined) constants.set(id.name, value);
+      }
+    }
+  }
+  if (coverage && !unknownUndefined) {
+    walk(exported, (node, parent) => {
+      if (
+        childFunction(node) &&
+        parent?.type === 'ObjectProperty' &&
+        parent.value === node &&
+        !parent.computed &&
+        nameOf(parent.key) === 'guard'
+      )
+        possibleGuards.push(node);
+    });
+    for (const guard of possibleGuards)
+      unshadowedGuards.add(functionFingerprint(guard));
   }
   const live = builtinState();
   evidence.builtins = {
@@ -788,6 +953,91 @@ function inspectLiteralChildSource(sourceText) {
 export function createChildInputInspector(sourceText) {
   const source = inspectLiteralChildSource(sourceText);
   return (input, path, index) => inspectChildInput(input, path, index, source);
+}
+/** The last own property; a spread can be skipped only if it cannot set it. */
+function coverageMember(expression, name) {
+  expression = unwrap(expression);
+  if (expression.type === 'ConditionalExpression') {
+    const left = coverageMember(expression.consequent, name);
+    const right = coverageMember(expression.alternate, name);
+    return left === null && right === null ? null : undefined;
+  }
+  if (expression.type !== 'ObjectExpression') return undefined;
+  for (const member of [...expression.properties].reverse()) {
+    if (member.type === 'SpreadElement') {
+      const value = coverageMember(member.argument, name);
+      if (value !== null) return value;
+    } else if (member.computed || nameOf(member.key) === '__proto__')
+      return undefined;
+    else if (nameOf(member.key) === name)
+      return member.type === 'ObjectProperty' ? member.value : undefined;
+  }
+  return null;
+}
+function readResultMap(value) {
+  if (!plain(value)) return undefined;
+  const entries = [];
+  for (const key of Reflect.ownKeys(value)) {
+    const descriptor = own(value, key);
+    if (
+      typeof key !== 'string' ||
+      !descriptor?.enumerable ||
+      typeof descriptor.value !== 'string'
+    )
+      return undefined;
+    entries.push([key, descriptor.value]);
+  }
+  return Object.fromEntries(entries);
+}
+/** Recover only fields fixed at the exact loaded invocation binding. */
+export function createCoverageInputInspector(sourceText) {
+  const source = inspectLiteralChildSource(sourceText, true);
+  function inspect(input, actor, path, index) {
+    if (plain(input)) {
+      const role = ownChildData(input, 'role');
+      const player = ownChildData(input, 'player');
+      return {
+        role: typeof role === 'string' ? role : undefined,
+        player: typeof player === 'string' ? player : undefined,
+        delegated:
+          Object.hasOwn(input, 'role') || Object.hasOwn(input, 'player'),
+        result: readResultMap(ownChildData(input, 'result')),
+      };
+    }
+    const fn = inputFunction(input);
+    if (fn === undefined) return {};
+    const returns = returnObjects(fn);
+    if (returns.length === 0) return {};
+    const original = source.functions.get(
+      `${stringify([actor, ...path, index])}:${functionFingerprint(fn)}`,
+    );
+    const constants = original == null ? new Map() : source.constants;
+    const fixed = (name) => {
+      const values = returns.map((row) => {
+        const property = coverageMember(row, name);
+        return property == null ? undefined : jsonLiteral(property, constants);
+      });
+      if (values[0] === undefined) return undefined;
+      const canonical = stringify(values[0]);
+      return values.every((value) => stringify(value) === canonical)
+        ? values[0]
+        : undefined;
+    };
+    const role = fixed('role');
+    const player = fixed('player');
+    return {
+      role: typeof role === 'string' ? role : undefined,
+      player: typeof player === 'string' ? player : undefined,
+      delegated: returns.every((row) =>
+        ['role', 'player'].some((name) => coverageMember(row, name) != null),
+      ),
+      result: readResultMap(fixed('result')),
+    };
+  }
+  inspect.allowsUndefined = (fn) =>
+    source.unshadowedGuards.size > 0 &&
+    source.unshadowedGuards.has(functionFingerprint(fn));
+  return inspect;
 }
 const METADATA = [
   'stateId',

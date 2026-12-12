@@ -56,7 +56,7 @@ export interface CompiledPlaybook {
   fsm: unknown;
   /** The imported linked `playbook` module. */
   playbook: unknown;
-  /** The `fsm` artifact source text, for coverage probing. */
+  /** The `fsm` artifact source text, for local coverage and relay evidence. */
   fsmSource?: string;
   /** Exact link-target provenance supplied by the comparison fixture. */
   linkTargetProvenance?: string;
