@@ -443,6 +443,34 @@ describe('required parallel joins (verification-44)', () => {
     );
   });
 
+  it('allows sequential reuse of one role within a single parallel region', async () => {
+    const work = (id: string, target: string, role: string) => `{
+      id: '${id}', meta: { playbook: { stateId: '${id}', role: '${role}' } },
+      invoke: {
+        src: 'player',
+        input: { stateId: '${id}', role: '${role}', result: { done: 'Done.' } },
+        onDone: '${target}',
+      },
+    }`;
+    const sourceText = machineSource(
+      'group',
+      `group: {
+        id: 'group', type: 'parallel', onDone: 'done', states: {
+          writing: { initial: 'first', states: {
+            first: ${work('first', 'second', 'writer')},
+            second: ${work('second', 'complete', 'writer')},
+            complete: { type: 'final' },
+          } },
+          reviewing: { initial: 'review', states: {
+            review: ${work('review', 'complete', 'reviewer')},
+            complete: { type: 'final' },
+          } },
+        },
+      },` + standardStates,
+    );
+    expect((await inspect(sourceText)).findings).toEqual([]);
+  });
+
   it.each([
     ['missing target-bearing join', parallel(''), /group.*join/i],
     [
@@ -501,6 +529,74 @@ function scriptSource(
     },` + standardStates,
   );
 }
+
+describe('ordered guards with incomplete local facts', () => {
+  const conditional = (predicate: string, contextFirst: boolean) => {
+    const context = "context.revision !== 'last'";
+    return contextFirst
+      ? `${context} && ${predicate}`
+      : `${predicate} && ${context}`;
+  };
+
+  it.each([true, false])(
+    'rejects a misspelled Captain result with context first=%s',
+    async (contextFirst) => {
+      const test = conditional(discriminator('aproved'), contextFirst);
+      const work = actorState(
+        'captain',
+        `{ guard: ({ context, event }) => ${test}, target: 'done' }, ${resultArm('refused', 'failed')}`,
+      );
+      const report = await inspect(
+        machineSource('work', work + standardStates),
+      );
+      expect(report.findings).toEqual([
+        expect.stringMatching(/state work: result "approved".*no accepting/),
+      ]);
+      expect(report.information).toContainEqual(
+        expect.stringMatching(/state work: onDone arm 1.*unproved/),
+      );
+    },
+  );
+
+  it.each([true, false])(
+    'refuses a closed script typo after a conditional retry with context first=%s',
+    async (contextFirst) => {
+      const retry = conditional(discriminator('failed'), contextFirst);
+      for (const reenter of [true, false]) {
+        const source = scriptSource(
+          `{ guard: ({ context, event }) => ${retry}, target: 'script', reenter: ${reenter} },
+          ${resultArm('ok')}, ${resultArm('faled', 'failed')}`,
+        );
+        const report = await inspect(source, scriptGears);
+        expect(report.findings).toContainEqual(
+          expect.stringMatching(/state script: onDone arm 3.*impossible/),
+        );
+        // Only explicit reentry could supply a continuation for failure.
+        expect(reenter ? report.information : report.findings).toContainEqual(
+          expect.stringMatching(
+            reenter
+              ? /state script: result "failed".*unproved/
+              : /state script: result "failed".*no accepting/,
+          ),
+        );
+      }
+    },
+  );
+
+  it('does not assume a helper preserves the event it receives', async () => {
+    const work = actorState(
+      'captain',
+      `{ guard: ({ event }) => opaque(event) && ${discriminator('aproved')}, target: 'done' }`,
+    );
+    const report = await inspect(
+      machineSource('work', work + standardStates, tracked),
+    );
+    expect(report.findings).toEqual([]);
+    expect(report.information).toContainEqual(
+      expect.stringMatching(/state work: result "approved".*unproved/),
+    );
+  });
+});
 
 describe('closed script outcomes (verification-16 and verification-17)', () => {
   const zero = arm(

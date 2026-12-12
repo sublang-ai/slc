@@ -1750,7 +1750,7 @@ export async function fsmContinuationFindings(
       ? []
       : checkFsmContinuationInputs(config, schema.artifactSchema)),
   ];
-  if (schema.findings.length > 0) return findings;
+  if (findings.length > 0) return findings;
   const sourceText = fsmBytes.toString('utf8');
   if (gearsPath !== undefined) {
     const gears = await readFile(gearsPath, 'utf8').catch(

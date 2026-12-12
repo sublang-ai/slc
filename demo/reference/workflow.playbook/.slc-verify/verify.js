@@ -1264,23 +1264,10 @@ export function checkGearsPackageContract(gears) {
     ...items.filter(isDeclarativeItem).flatMap(declarativeItemFindings),
   ];
 }
-function gearsPlaybookSignature(item) {
-  return item.playbookIdContext === undefined
-    ? JSON.stringify(['static', item.playbookId, item.prompt])
-    : JSON.stringify([
-        'dynamic',
-        item.playbookIdContext,
-        item.textContext ?? null,
-      ]);
-}
-function statePlaybookSignature(state) {
-  return state.playbookIdContext === undefined
-    ? JSON.stringify(['static', state.playbookId, state.text])
-    : JSON.stringify([
-        'dynamic',
-        state.playbookIdContext,
-        state.textContext ?? null,
-      ]);
+function childTarget(call) {
+  return call.playbookIdContext === undefined
+    ? JSON.stringify(['static', call.playbookId])
+    : JSON.stringify(['dynamic', call.playbookIdContext, call.textContext]);
 }
 function matchPlaybookBindings(items, config, sourceText, checkDynamicWiring) {
   const citation = gearsSourceItemResolver(items);
@@ -1327,45 +1314,78 @@ function matchPlaybookBindings(items, config, sourceText, checkDynamicWiring) {
       if (item.id === state.sourceItem) addPlaybookMatch(item, state);
     }
   }
-  // The PlaybookInput contract does not require sourceItem. Pair otherwise
-  // indistinguishable calls by signature and declaration order, comparing each
-  // signature as a multiset. Equal duplicate cardinalities are conformant;
-  // surplus items or states remain unmatched and are reported below.
-  const itemsBySignature = new Map();
+  // Uncited calls can appear in a different order from their GEARS items.
+  // Resolve dynamic signatures and group literal calls by target first.
+  const remaining = new Map();
   for (const item of playbookItems) {
-    if ((playbookMatchesByItem.get(item)?.length ?? 0) > 0) continue;
-    const key = gearsPlaybookSignature(item);
-    const grouped = itemsBySignature.get(key);
-    if (grouped === undefined) itemsBySignature.set(key, [item]);
-    else grouped.push(item);
+    if (playbookMatchesByItem.has(item)) continue;
+    const key = childTarget(item);
+    const group = remaining.get(key) ?? [];
+    group.push(item);
+    remaining.set(key, group);
   }
-  const statesBySignature = new Map();
-  for (const state of playbookStates) {
-    if (state.sourceItem !== undefined) continue;
-    const key = statePlaybookSignature(state);
-    const grouped = statesBySignature.get(key);
-    if (grouped === undefined) statesBySignature.set(key, [state]);
-    else grouped.push(state);
-  }
-  for (const [key, groupedItems] of itemsBySignature) {
-    const groupedStates = statesBySignature.get(key) ?? [];
-    const pairs = Math.min(groupedItems.length, groupedStates.length);
-    for (let index = 0; index < pairs; index += 1) {
-      addPlaybookMatch(groupedItems[index], groupedStates[index]);
-    }
-  }
-  // Pair unmatched, literally targeted children one-to-one in declaration order.
-  for (const item of playbookItems) {
-    if (item.playbookIdContext !== undefined || playbookMatchesByItem.has(item))
-      continue;
-    const state = playbookStates.find(
-      (candidate) =>
-        candidate.sourceItem === undefined &&
-        !matchedPlaybookStates.has(candidate) &&
-        candidate.playbookIdContext === undefined &&
-        candidate.playbookId === item.playbookId,
+  for (const [target, group] of remaining) {
+    const states = playbookStates.filter(
+      (state) =>
+        state.sourceItem === undefined && childTarget(state) === target,
     );
-    if (state !== undefined) addPlaybookMatch(item, state);
+    if (states.length === 0) continue;
+    if (
+      group[0].playbookIdContext !== undefined ||
+      (group.length === 1 && states.length === 1)
+    ) {
+      group
+        .slice(0, states.length)
+        .forEach((item, i) => addPlaybookMatch(item, states[i]));
+      continue;
+    }
+    // Prefer established renderings. An open composer can fit more than one
+    // template, so allow an earlier choice to move to another compatible call.
+    const choices = new Map(
+      group.map((item) => {
+        const exact = [];
+        const proved = [];
+        const unproved = [];
+        for (const state of states) {
+          const text = bindingOf.get(state)?.inspected.text;
+          const report = checkLiteralChildText(item.prompt, text);
+          if (report.findings.length) continue;
+          if (report.advisories.length) unproved.push(state);
+          else if (text?.bytes === item.prompt) exact.push(state);
+          else proved.push(state);
+        }
+        return [item, [exact, proved, unproved]];
+      }),
+    );
+    const paired = new Map();
+    function pair(item, seen) {
+      for (const options of choices.get(item)) {
+        const free = options.find((state) => !paired.has(state));
+        if (free) {
+          paired.set(free, item);
+          return true;
+        }
+        for (const state of options) {
+          if (seen.has(state)) continue;
+          seen.add(state);
+          if (pair(paired.get(state), seen)) {
+            paired.set(state, item);
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+    // Preserve declaration order among equivalent choices. Only unmatched
+    // pairs after maximum matching have an unavoidable text contradiction.
+    for (const item of group) pair(item, new Set());
+    for (const [state, item] of paired) addPlaybookMatch(item, state);
+    const unmatched = states.filter((state) => !paired.has(state));
+    for (const item of group) {
+      if (playbookMatchesByItem.has(item)) continue;
+      const state = unmatched.shift();
+      if (state !== undefined) addPlaybookMatch(item, state);
+    }
   }
   // An opaque target may cover a remaining literal item. Keep this prospective
   // pairing informational while still reporting an actual cardinality surplus.

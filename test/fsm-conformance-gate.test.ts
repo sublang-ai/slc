@@ -178,11 +178,13 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
     },
   });
 
-  it('rejects keyed-only flat continuation before constructing a protected consumer', async () => {
-    const supplied = fsm(false).replace(
+  const keyedContinuation = (content: string) =>
+    content.replace(
       'pendingBossQuestion: context.pendingBossQuestion, bossReply: context.bossReply,',
       'pendingBossQuestion: (context as unknown as { pendingBossQuestions?: Record<string, unknown> }).pendingBossQuestions?.work, bossReply: (context as unknown as { bossReplies?: Record<string, string> }).bossReplies?.work,',
     );
+  it('rejects keyed-only flat continuation before constructing a protected consumer', async () => {
+    const supplied = keyedContinuation(fsm(false));
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, supplied);
     const result = await runSlc(
@@ -578,6 +580,7 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
 
   it.each([
     ['source', 'clean'],
+    ['source', 'information'],
     ['source', 'finding'],
     ['source', 'throw'],
     ['definition', 'clean'],
@@ -585,7 +588,7 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
     ['object', 'clean'],
     ['link target', 'throw'],
   ] as const)(
-    'prevents import-time changes to the %s before a %s preflight can select its consumer',
+    'prevents import-time changes to the %s before %s preflight can select its consumer',
     async (protectedKind, outcome) => {
       const input = join(root, 'task.fsm.ts');
       const runtime = join(root, 'runtime.ts');
@@ -615,7 +618,21 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
             : protectedKind === 'link target'
               ? runtime
               : input;
-      const content = `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(changed)}, '\\n// changed during preflight import\\n');\n${outcome === 'throw' ? "throw new Error('import failed after mutation');\n" : ''}${outcome === 'finding' ? fsm(false, true) : 'export const machine = {config:{states:{}}};\n'}`;
+      if (outcome === 'information') {
+        await writeFile(source, relayGears('information'));
+        await writeFile(input, relayFsm('information'));
+        const control = await runSlc(
+          ['flow.fsm2output', input],
+          deps(writing('export const output = true;')),
+        );
+        expect(control.ok, control.diagnostics.join('\n')).toBe(true);
+        expect(control.coverageInformation).toEqual([
+          { fsm: input, finding: expect.stringContaining('RELAY-1:') },
+        ]);
+        expect(calls).toHaveLength(1);
+        calls.length = 0;
+      }
+      const content = `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(changed)}, '\\n// changed during preflight import\\n');\n${outcome === 'throw' ? "throw new Error('import failed after mutation');\n" : ''}${outcome === 'information' ? relayFsm('information') : outcome === 'finding' ? fsm(false, true) : 'export const machine = {config:{states:{}}};\n'}`;
       await writeFile(input, content);
       const original = await readFile(changed, 'utf8');
       let selections = 0;
@@ -693,8 +710,10 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
       `      id: 'work',
       on: { NO_ACTION: { guard: ({ context }) => context.bossIntent === 'after prior work', target: 'done' } },`,
     );
-  const coverageDefect = () =>
-    coverageInformation()
+  // A parallel child of the root selects keyed replies even for work
+  // outside that group. Keep the scalar variant for the preflight control.
+  const coverageDefect = (keyed = true) =>
+    (keyed ? keyedContinuation(coverageInformation()) : coverageInformation())
       .replace(
         "{ guard: 'playerDone', target: 'done' }",
         "{ guard: () => false, target: 'group' }",
@@ -715,6 +734,43 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
   const disabledJoin = /parallel state group: onDone join is impossible/i;
   const localObligation = expect.stringMatching(
     /state work:.*NO_ACTION.*unproved/i,
+  );
+
+  it.each(['continuation', 'busy-tag'] as const)(
+    'refuses a supplied %s defect before checking mixed coverage or relays',
+    async (gate) => {
+      const input = join(root, 'task.fsm.ts');
+      const content =
+        gate === 'continuation'
+          ? coverageDefect(false)
+          : relayFsm('mixed').replace(
+              "tags: ['playbook.suspended']",
+              "tags: ['playbook.suspended', 'playbook.busy']",
+            );
+      if (gate === 'busy-tag') await writeFile(source, relayGears('mixed'));
+      await writeFile(input, content);
+      let selections = 0;
+      const result = await runSlc(['flow.fsm2output', input], {
+        cwd: root,
+        resolver: () => [pipeline],
+        get executor() {
+          selections++;
+          throw new Error('consumer must not be selected');
+        },
+      });
+      const diagnostic = result.diagnostics.join('\n');
+      expect(result.ok, diagnostic).toBe(false);
+      expect(result.cause?.category).toBe('artifact');
+      expect(selections).toBe(0);
+      expect(diagnostic).toContain(
+        gate === 'continuation'
+          ? 'invoke.input does not carry pendingBossQuestion/bossReply'
+          : 'playbook.busy',
+      );
+      expect(result.coverageInformation).toBeUndefined();
+      expect(diagnostic).not.toMatch(/NO_ACTION|onDone join|RELAY-[12]/);
+      expect(await readFile(input, 'utf8')).toBe(content);
+    },
   );
 
   it.each([false, true])(

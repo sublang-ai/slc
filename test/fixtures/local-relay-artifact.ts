@@ -31,8 +31,9 @@ Captain shall call playbook \`review\`:
 `
 }`;
 
-export const relayFsm = (variant: RelayCase) => `
+export const relayFsm = (variant: RelayCase, composerCallsPath?: string) => `
 import { fromPromise, setup } from 'xstate';
+${composerCallsPath === undefined || variant === 'defect' ? '' : "import { appendFileSync } from 'node:fs';"}
 
 export const concurrentRoleSets = [] as const;
 
@@ -40,6 +41,7 @@ ${
   variant === 'defect'
     ? ''
     : `function composeReceipt(receipt: string): string {
+  ${composerCallsPath === undefined ? '' : `appendFileSync(${JSON.stringify(composerCallsPath)}, 'called\\n');`}
   if (typeof receipt !== 'string') throw new Error('receipt is required at runtime');
   return ${JSON.stringify('Review the receipt.\n> Receipt: ')} + receipt;
 }`

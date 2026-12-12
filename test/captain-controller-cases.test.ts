@@ -37,6 +37,13 @@ type ControllerOptions = {
   helper?: boolean;
   workflowWait?: boolean;
   shadowFallback?: boolean;
+  omitRuntimeArm?: boolean;
+  missingResult?: string;
+  extraResult?: string;
+  recovery?: boolean;
+  extraStates?: string;
+  failedMembers?: string;
+  errorArms?: string;
 };
 
 function controller(options: ControllerOptions = {}) {
@@ -49,7 +56,11 @@ function controller(options: ControllerOptions = {}) {
     deliver: 'Deliver.',
     runtime: 'Run a host action.',
   };
+  if (options.recovery) result.recover = 'Recover.';
+  if (options.missingResult) delete result[options.missingResult];
+  if (options.extraResult) result[options.extraResult] = 'Unexpected action.';
   const arms = Object.keys(result).flatMap((key) => {
+    if (key === 'runtime' && options.omitRuntimeArm) return [];
     let predicate = `event.output.guard === ${JSON.stringify(key)}`;
     if (key === 'start' && options.attachmentTest)
       predicate += ` && (${options.attachmentTest})`;
@@ -73,7 +84,7 @@ function controller(options: ControllerOptions = {}) {
   const guards = Object.keys(result).map(
     (key) => `${key}: ({ event }) => isResult(event, ${JSON.stringify(key)})`,
   );
-  return `import { createMachine, fromPromise } from 'xstate';
+  return `import { assign, createMachine, enqueueActions, fromPromise, raise, sendTo } from 'xstate';
 function isResult(event, key) { return event.output?.guard === key; }
 export const machine = createMachine({
   id: 'captain', initial: 'hub',
@@ -85,7 +96,7 @@ export const machine = createMachine({
         src: 'captain',
         input: () => ({ stateId: 'deciding', sourceItem: 'CTRL-1', prompt: 'Choose the action.', result: ${JSON.stringify(result)} }),
         onDone: [${arms.join(', ')}],
-        onError: [{ target: 'failed' }],
+        onError: ${options.errorArms ?? "[{ target: 'failed' }]"},
       },
     },
     reporting: {
@@ -97,12 +108,14 @@ export const machine = createMachine({
         onError: 'failed',
       },
     },
-    failed: { id: 'failed', tags: 'playbook.parked', meta: { playbook: { stateId: 'failed' } } },
+    failed: { id: 'failed', tags: 'playbook.parked', meta: { playbook: { stateId: 'failed' } }, ${options.failedMembers ?? ''} },
     stopped: { id: 'stopped', type: 'final' },
     ${options.workflowWait ? "awaitBossReply: { tags: 'playbook.parked', on: { BOSS_REPLY: 'hub' } }," : ''}
+    ${options.extraStates ?? ''}
   },
 }, {
   actors: { captain: fromPromise(async () => { throw Error('do not start a Captain'); }) },
+  actions: { literalAssign: assign({ flag: true }) },
   guards: { ${guards.join(', ')} },
 });`;
 }
@@ -139,6 +152,147 @@ describe('controller completion facts (verification-44, verification-53, verific
       expect.stringMatching(/controller.*declares.*Boss-reply wait/i),
     );
   });
+
+  it.each([
+    [
+      'delegated-player invocation',
+      "delegated: { id: 'delegated', invoke: { src: 'player', input: { role: 'writer', result: { done: 'Done.' } }, onDone: 'hub' } },",
+    ],
+    [
+      'nested-playbook invocation',
+      "child: { id: 'child', invoke: { src: 'playbook', input: { playbookId: 'review', text: 'Review.' }, onDone: 'hub' } },",
+    ],
+    [
+      'parallel state',
+      "group: { id: 'group', type: 'parallel', onDone: 'hub', states: { left: { type: 'final' }, right: { type: 'final' } } },",
+    ],
+  ])('rejects a %s in a controller', async (surface, extraStates) => {
+    expect((await inspect({ extraStates })).findings).toContainEqual(
+      expect.stringContaining(`controller machine declares ${surface}`),
+    );
+  });
+
+  it.each([false, true])(
+    'suppresses ordinary wait and interrupt defects for controller near-misses (recover=%s)',
+    async (recovery) => {
+      for (const change of [
+        { missingResult: 'runtime' },
+        { extraResult: 'other' },
+      ]) {
+        const { findings } = await inspect({
+          ...change,
+          recovery,
+          extraStates:
+            "nested: { initial: 'idle', states: { idle: { on: { BOSS_INTERRUPT: '#hub' } } } },",
+        });
+        expect(findings).toContainEqual(
+          expect.stringMatching(
+            new RegExp(
+              `state deciding:.*near-miss.*${'missingResult' in change ? 'missing "runtime"' : 'extra "other"'}.*requires exactly respond, resume, start, switch, dismiss, deliver, runtime${recovery ? ', recover' : ''}$`,
+            ),
+          ),
+        );
+        expect(findings).not.toContainEqual(
+          expect.stringMatching(/awaitBossReply|root BOSS_INTERRUPT/i),
+        );
+      }
+    },
+  );
+
+  const missingRuntime = expect.stringMatching(
+    /state deciding:.*result "runtime".*no accepting/i,
+  );
+
+  it('rejects a declared valid result that selects the defensive fallback', async () => {
+    expect((await inspect({ omitRuntimeArm: true })).findings).toContainEqual(
+      missingRuntime,
+    );
+  });
+
+  it.each([
+    ['entry', 'assign({ flag: true })'],
+    ['exit', 'assign({ flag: true })'],
+    ['entry', "'literalAssign'"],
+    ['exit', "'literalAssign'"],
+  ])(
+    'keeps a parked fallback defensive with %s action %s',
+    async (member, action) => {
+      const { findings } = await inspect({
+        omitRuntimeArm: true,
+        failedMembers: `${member}: ${action},`,
+      });
+      expect(findings).toContainEqual(missingRuntime);
+    },
+  );
+
+  it.each(['entry', 'exit'])(
+    'leaves a fallback with an opaque %s action unproved without running it',
+    async (member) => {
+      const { findings, information } = await inspect({
+        omitRuntimeArm: true,
+        failedMembers: `${member}: () => { throw Error('action must never run'); },`,
+      });
+      expect(findings).toEqual([]);
+      expect(information).toContainEqual(
+        expect.stringMatching(/result "runtime".*continuation.*unproved/i),
+      );
+    },
+  );
+
+  it.each([
+    [
+      'a guarded final error arm',
+      { errorArms: "[{ guard: () => true, target: 'failed' }]" },
+    ],
+    [
+      'a nonfinal shared error arm',
+      {
+        errorArms:
+          "[{ guard: ({ event }) => event.error === 'known', target: 'failed' }, { target: 'hub' }]",
+      },
+    ],
+    [
+      'an invoked fallback',
+      {
+        failedMembers:
+          "invoke: { src: 'captain', input: { result: { done: 'Done.' } }, onDone: 'hub' },",
+      },
+    ],
+    [
+      'child states',
+      { failedMembers: "initial: 'idle', states: { idle: {} }," },
+    ],
+    ['an eventless exit', { failedMembers: "always: 'hub'," }],
+    ['a delayed exit', { failedMembers: "after: { 0: 'hub' }," }],
+    ...['entry', 'exit'].flatMap((member) =>
+      [
+        "raise({ type: 'ESCAPE' })",
+        "sendTo(({ self }) => self, { type: 'ESCAPE' })",
+        "enqueueActions(({ enqueue }) => enqueue.raise({ type: 'ESCAPE' }))",
+      ].map(
+        (
+          action,
+        ): readonly [string, Pick<ControllerOptions, 'failedMembers'>] => [
+          `${member} ${action.split('(')[0]}`,
+          {
+            failedMembers: `${member}: ${action}, on: { ESCAPE: 'hub' },`,
+          },
+        ],
+      ),
+    ),
+  ] as const)(
+    'counts the fallback as an action continuation with %s',
+    async (_name, options) => {
+      const { findings, information } = await inspect({
+        ...options,
+        omitRuntimeArm: true,
+      });
+      expect(findings).toEqual([]);
+      expect(information).not.toContainEqual(
+        expect.stringMatching(/result "runtime".*continuation.*unproved/i),
+      );
+    },
+  );
 
   it('rejects a controller fallback shadowed by an unconditional action arm', async () => {
     const { findings } = await inspect({ shadowFallback: true });
