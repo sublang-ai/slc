@@ -5,8 +5,8 @@
 
 ## Status
 
-Planned on `feat/commit-message-check` against the design in `dc9031e`, revised in `854a4f0`.
-Implementation, independent REVIEW, owner acceptance and manual publication are pending.
+Implemented on `feat/commit-message-check` against the design in `dc9031e`, revised in `854a4f0`.
+Independent REVIEW, owner acceptance and manual publication are pending.
 
 ## Intent
 
@@ -15,13 +15,13 @@ Adopt Playbook's check under [DR-060](../decisions/060-merge-on-green.md).
 
 ## Deliverables
 
-- [ ] Playbook's standalone checker reporting each offending commit and line [[git-9](../packages/git.md#git-9)].
-- [ ] Enforcement before push [[continuous-integration-10](../packages/continuous-integration.md#continuous-integration-10)] and in the existing `quality` job on pull requests [[continuous-integration-13](../packages/continuous-integration.md#continuous-integration-13)].
-- [ ] Integration coverage of message rules and ranges [[git-10](../packages/git.md#git-10)], the workflow audit [[continuous-integration-6](../packages/continuous-integration.md#continuous-integration-6)] and both enforcement paths [[continuous-integration-14](../packages/continuous-integration.md#continuous-integration-14)].
+- [x] Playbook's standalone checker reporting each offending commit and line [[git-9](../packages/git.md#git-9)].
+- [x] Enforcement before push [[continuous-integration-10](../packages/continuous-integration.md#continuous-integration-10)] and in the existing `quality` job on pull requests [[continuous-integration-13](../packages/continuous-integration.md#continuous-integration-13)].
+- [x] Integration coverage of message rules and ranges [[git-10](../packages/git.md#git-10)], the workflow audit [[continuous-integration-6](../packages/continuous-integration.md#continuous-integration-6)] and both enforcement paths [[continuous-integration-14](../packages/continuous-integration.md#continuous-integration-14)].
 
 ## Tasks
 
-1. [ ] Copy `scripts/check-commit-messages.sh` unchanged from Playbook `7373d500`. Wire it into `scripts/prepush.sh` and `.github/workflows/ci.yml`, updating `scripts/verify-ci-workflow.mjs` to audit the full-history checkout and PR-only step while preserving the other gates. Adapt Playbook's tests to `test/commit-message-check.test.ts` and `test/merge-gate.test.mjs`, cover the additional cases in the local specs and reconcile any necessary spec or map corrections in the same commit.
+1. [x] Copy `scripts/check-commit-messages.sh` unchanged from Playbook `7373d500`. Wire it into `scripts/prepush.sh` and `.github/workflows/ci.yml`, updating `scripts/verify-ci-workflow.mjs` to audit the full-history checkout and PR-only step while preserving the other gates. Adapt Playbook's tests to `test/commit-message-check.test.ts` and `test/merge-gate.test.mjs`, cover the additional cases in the local specs and reconcile any necessary spec or map corrections in the same commit.
 
 ## Verification
 

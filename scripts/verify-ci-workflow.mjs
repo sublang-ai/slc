@@ -106,8 +106,18 @@ const step = (name) => {
   return matches[0];
 };
 
+const messageCheck = {
+  name: 'Verify pull-request commit messages',
+  if: "github.event_name == 'pull_request'",
+  env: {
+    BASE_SHA: '${{ github.event.pull_request.base.sha }}',
+    HEAD_SHA: '${{ github.event.pull_request.head.sha }}',
+  },
+  run: 'bash scripts/check-commit-messages.sh "$BASE_SHA" "$HEAD_SHA"',
+};
 const orderedSteps = [
   'Check out repository',
+  messageCheck.name,
   'Set up Node.js',
   'Install locked dependencies',
   'Verify CI workflow',
@@ -144,7 +154,11 @@ for (const name of orderedSteps) {
     undefined,
     `${name} must finish before the next quality gate`,
   );
-  assert.equal(candidate.if, undefined, `${name} must run unconditionally`);
+  if (name === messageCheck.name) {
+    assert.deepEqual(candidate, messageCheck);
+  } else {
+    assert.equal(candidate.if, undefined, `${name} must run unconditionally`);
+  }
   assert.equal(
     candidate['working-directory'],
     undefined,
@@ -154,10 +168,10 @@ for (const name of orderedSteps) {
 
 const checkout = step('Check out repository');
 assert.equal(checkout.uses, 'actions/checkout@v6');
-assert.equal(
+assert.deepEqual(
   checkout.with,
-  undefined,
-  'CI checkout must not select a sibling repository or mutable ref',
+  { 'fetch-depth': 0 },
+  'CI must fetch full history without overriding the repository or ref',
 );
 
 const setup = step('Set up Node.js');
