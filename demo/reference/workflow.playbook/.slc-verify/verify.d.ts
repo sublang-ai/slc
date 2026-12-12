@@ -29,12 +29,8 @@ export interface GearsItem {
 export interface CaptainState {
   stateId: string;
   sourceItem: string;
-  /**
-   * Semantic actor kind after preserving legacy `captain` + player bindings.
-   * `script` appears only in coverage-driving views built from script states,
-   * never in captain-binding enumeration or pins.
-   */
-  actor: 'captain' | 'player' | 'script';
+  /** Semantic actor kind after preserving legacy captain + player bindings. */
+  actor: 'captain' | 'player';
   /** Immutable schema-1 delegated-player binding. */
   player: string;
   /** Canonical schema-3 local-role binding. */
@@ -209,10 +205,6 @@ export declare function enumerateCaptainStates(
 export declare function enumeratePlaybookStates(
   config: MachineConfigLike,
 ): PlaybookInvocationState[];
-/** Collects child targets for the legacy transition check's host catalog. */
-export declare function childTargetsForCoverage(
-  config: MachineConfigLike,
-): string[];
 /**
  * Enumerates typed `script` actor calls across the complete state tree
  * (gears2fsm.md "Setup"; DR-013). A script state carries `stateId`,

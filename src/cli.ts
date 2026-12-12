@@ -73,12 +73,11 @@ const check = async (): Promise<number> => {
     env: process.env,
     seed: false,
   });
-  const coverage = resolveCoverageConfig(process.env, file.config);
+  resolveCoverageConfig(process.env, file.config);
   if (kind === 'fsm') {
     values[2] ??= null;
-    values[3] = coverage;
-    values[4] = definitionsDir;
-    values[5] = fresh;
+    values[3] = definitionsDir;
+    values[4] = fresh;
   }
   if (kind === 'link') values.push(true);
   const information: string[] = [];

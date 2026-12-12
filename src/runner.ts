@@ -123,7 +123,6 @@ import {
   checkGearsFsmChildRelays,
   checkGearsResultContract,
   emitFsmCoverageTest,
-  FsmCoverageDeadlineError,
   emitFsmIntrospectionTest,
   emitGearsFsmConformanceTest,
   emitPromptContractTest,
@@ -224,7 +223,6 @@ type FsmAdvisory = (fsm: string, finding: string) => void;
 async function runSlcCore(
   invocation: Invocation,
   deps: SlcDeps,
-  coverage: Readonly<Required<CoverageBudget>>,
   onFsmAdvisory: FsmAdvisory,
 ): Promise<SlcResult> {
   const finish = (result: SlcResult): SlcResult => {
@@ -249,9 +247,7 @@ async function runSlcCore(
   try {
     switch (invocation.kind) {
       case 'complete':
-        return finish(
-          await runCompletion(invocation, deps, coverage, onFsmAdvisory),
-        );
+        return finish(await runCompletion(invocation, deps, onFsmAdvisory));
       case 'full':
         // The reserved playbook pipeline supplies a default link target
         // (self-hosting-13): a bare full run becomes a full-link against the
@@ -266,24 +262,17 @@ async function runSlcCore(
                 options: [],
               },
               deps,
-              coverage,
               onFsmAdvisory,
             ),
           );
         }
-        return finish(await runFull(invocation, deps, coverage, onFsmAdvisory));
+        return finish(await runFull(invocation, deps, onFsmAdvisory));
       case 'phase':
-        return finish(
-          await runSinglePhase(invocation, deps, coverage, onFsmAdvisory),
-        );
+        return finish(await runSinglePhase(invocation, deps, onFsmAdvisory));
       case 'link':
-        return finish(
-          await runDirectLink(invocation, deps, coverage, onFsmAdvisory),
-        );
+        return finish(await runDirectLink(invocation, deps, onFsmAdvisory));
       case 'full-link':
-        return finish(
-          await runFullLink(invocation, deps, coverage, onFsmAdvisory),
-        );
+        return finish(await runFullLink(invocation, deps, onFsmAdvisory));
     }
   } catch (error) {
     const message = messageOf(error);
@@ -297,7 +286,6 @@ async function runSlcCore(
 async function runFull(
   invocation: Extract<Invocation, { kind: 'full' }>,
   deps: SlcDeps,
-  coverage: Readonly<Required<CoverageBudget>>,
   onFsmAdvisory: FsmAdvisory,
 ): Promise<SlcResult> {
   const cwd = runCwd(deps);
@@ -323,7 +311,6 @@ async function runFull(
       invocation.output === null ? undefined : resolve(cwd, invocation.output),
   });
   const { steps } = buildCompileSteps({
-    coverage,
     pipeline,
     plan,
     source,
@@ -336,7 +323,7 @@ async function runFull(
     onFsmAdvisory,
   });
   const verification = {
-    coverage,
+    onFsmAdvisory,
     pipeline: invocation.pipeline,
     definitionsDir: pipeline.dir,
     plan,
@@ -371,7 +358,6 @@ function incrementalRun(
 async function runSinglePhase(
   invocation: Extract<Invocation, { kind: 'phase' }>,
   deps: SlcDeps,
-  coverage: Readonly<Required<CoverageBudget>>,
   onFsmAdvisory: FsmAdvisory,
 ): Promise<SlcResult> {
   const cwd = runCwd(deps);
@@ -407,7 +393,6 @@ async function runSinglePhase(
   const sourceFidelity = invocation.pipeline !== RESERVED_SLC_PIPELINE;
   const checks = {
     sourceFidelity,
-    coverage,
     signal: deps.signal,
     onFsmAdvisory,
   };
@@ -440,7 +425,6 @@ async function runSinglePhase(
 async function runDirectLink(
   invocation: Extract<Invocation, { kind: 'link' }>,
   deps: SlcDeps,
-  coverage: Readonly<Required<CoverageBudget>>,
   onFsmAdvisory: FsmAdvisory,
 ): Promise<SlcResult> {
   const cwd = runCwd(deps);
@@ -462,7 +446,6 @@ async function runDirectLink(
   return executeSteps(
     [
       linkStep({
-        coverage,
         pipeline,
         link,
         definitionPath: pipeline.linkFile as string,
@@ -482,7 +465,6 @@ async function runDirectLink(
 async function runFullLink(
   invocation: Extract<Invocation, { kind: 'full-link' }>,
   deps: SlcDeps,
-  coverage: Readonly<Required<CoverageBudget>>,
   onFsmAdvisory: FsmAdvisory,
 ): Promise<SlcResult> {
   const cwd = runCwd(deps);
@@ -505,7 +487,6 @@ async function runFullLink(
   // Compile chain: the exit artifact becomes the object artifact (pipeline-15).
   const plan = planArtifacts({ phases: pipeline.phases, basename, artDir });
   const { steps: compileSteps, fsmSourceGears } = buildCompileSteps({
-    coverage,
     pipeline,
     plan,
     source,
@@ -541,7 +522,6 @@ async function runFullLink(
   const steps = [
     ...compileSteps,
     linkStep({
-      coverage,
       pipeline,
       link,
       definitionPath: pipeline.linkFile as string,
@@ -559,7 +539,7 @@ async function runFullLink(
   ];
 
   const verification = {
-    coverage,
+    onFsmAdvisory,
     pipeline: invocation.pipeline,
     definitionsDir: pipeline.dir,
     plan,
@@ -636,7 +616,6 @@ function runCwd(deps: SlcDeps): string {
 async function runCompletion(
   invocation: Extract<Invocation, { kind: 'complete' }>,
   deps: SlcDeps,
-  coverage: Readonly<Required<CoverageBudget>>,
   onFsmAdvisory: FsmAdvisory,
 ): Promise<SlcResult> {
   const cwd = runCwd(deps);
@@ -714,7 +693,7 @@ async function runCompletion(
       .concat([{ path: pipeline.linkFile as string, phase: 'link' }]),
   );
   const verification = {
-    coverage,
+    onFsmAdvisory,
     pipeline: invocation.pipeline,
     definitionsDir: pipeline.dir,
     plan,
@@ -782,7 +761,7 @@ async function runCompletion(
         if (findings.length === 0)
           findings = await isolatedCheck(
             'fsm',
-            [gears.path, fsm.path, linkTarget, coverage, pipeline.dir],
+            [gears.path, fsm.path, linkTarget, pipeline.dir],
             deps.signal,
             undefined,
             (finding) => onFsmAdvisory(fsm.path, finding),
@@ -1006,7 +985,6 @@ async function emitVerification(
   }
   outputs.push(
     await emitGearsFsmConformanceTest({
-      coverage: ctx.coverage,
       controllerCompletionContract,
       artifactDir: ctx.artDir,
       basename: ctx.basename,
@@ -1069,7 +1047,7 @@ async function emitVerification(
       );
     }
     const coverage = await emitFsmCoverageTest({
-      coverage: ctx.coverage,
+      onAdvisory: (finding) => ctx.onFsmAdvisory(fsm.path, finding),
       controllerCompletionContract,
       artifactDir: ctx.artDir,
       basename: ctx.basename,
@@ -1145,7 +1123,7 @@ async function resolveVerificationSchema(
 }
 
 interface VerificationContext {
-  coverage?: CoverageBudget;
+  onFsmAdvisory: FsmAdvisory;
   pipeline: string;
   definitionsDir: string;
   plan: readonly {
@@ -1327,7 +1305,6 @@ function buildCompileSteps(opts: {
   /** Concrete generated-artifact target, never a compiler phase pin. */
   linkTarget?: string;
   signal?: AbortSignal;
-  coverage?: CoverageBudget;
   onFsmAdvisory: FsmAdvisory;
 }): { steps: PhaseStep[]; fsmSourceGears?: string } {
   const { pipeline, plan, artDir, basename } = opts;
@@ -1426,12 +1403,11 @@ function compileStep(
     sourceFidelity: boolean;
     linkTarget?: string;
     signal?: AbortSignal;
-    coverage?: CoverageBudget;
     fsmSourceGears?: string;
     onFsmAdvisory: FsmAdvisory;
   },
 ): PhaseStep {
-  const { sourceFidelity, linkTarget, signal, coverage, onFsmAdvisory } = opts;
+  const { sourceFidelity, linkTarget, signal, onFsmAdvisory } = opts;
   // Only a text-to-GEARS phase conserves authored Source fragments, and the
   // reserved meta-pipeline compiles definitions under its own fidelity gate
   // (DR-029, phase-execution-51, verification-23).
@@ -1446,7 +1422,7 @@ function compileStep(
           controllerEvidence = undefined;
           return isolatedCheck(
             'fsm',
-            [source, target, linkTarget, coverage, pipeline.dir, fresh],
+            [source, target, linkTarget, pipeline.dir, fresh],
             signal,
             (evidence) => {
               controllerEvidence = evidence;
@@ -1514,7 +1490,6 @@ function compileStep(
           fsmSourceContinuation: fsmPreflight({
             source,
             linkTarget,
-            coverage,
             definitionsDir: pipeline.dir,
             gears: fsmSourceGears,
             signal,
@@ -1544,7 +1519,6 @@ function fsmGearsSibling(pipeline: Pipeline, fsm: string, ext: string): string {
 function fsmPreflight(opts: {
   source: string;
   linkTarget?: string;
-  coverage?: CoverageBudget;
   definitionsDir: string;
   gears: string;
   signal?: AbortSignal;
@@ -1553,13 +1527,7 @@ function fsmPreflight(opts: {
   return () =>
     isolatedCheck(
       'continuation',
-      [
-        opts.source,
-        opts.linkTarget,
-        opts.coverage,
-        opts.definitionsDir,
-        opts.gears,
-      ],
+      [opts.source, opts.linkTarget, opts.definitionsDir, opts.gears],
       opts.signal,
       undefined,
       (finding) => opts.onFsmAdvisory(opts.source, finding),
@@ -1673,7 +1641,6 @@ export async function fsmConformanceFindings(
   target: string,
   linkTarget?: string,
   signal?: AbortSignal,
-  coverage?: CoverageBudget,
   contract: {
     definitionsDir?: string;
     fresh?: boolean;
@@ -1706,26 +1673,22 @@ export async function fsmConformanceFindings(
       contract.fresh,
     );
     const schema = await fsmSchema(config, linkTarget);
-    const findings = [
-      ...schema.findings,
-      ...(schema.artifactSchema === undefined || schema.findings.length > 0
+    signal?.throwIfAborted();
+    if (schema.findings.length > 0) return schema.findings;
+    const result = [
+      ...(schema.artifactSchema === undefined
         ? []
         : checkFsmContinuationInputs(config, schema.artifactSchema)),
+      ...(await checkGearsFsmArtifact(gears, fsm, {
+        sourceText: fsmBytes.toString('utf8'),
+        controllerCompletionContract,
+        onAdvisory: contract.onAdvisory,
+        ...(schema.artifactSchema === undefined
+          ? {}
+          : { artifactSchema: schema.artifactSchema }),
+        signal,
+      })),
     ];
-    signal?.throwIfAborted();
-    const result =
-      findings.length > 0
-        ? findings
-        : await checkGearsFsmArtifact(gears, fsm, {
-            coverage,
-            sourceText: fsmBytes.toString('utf8'),
-            controllerCompletionContract,
-            onAdvisory: contract.onAdvisory,
-            ...(schema.artifactSchema === undefined
-              ? {}
-              : { artifactSchema: schema.artifactSchema }),
-            signal,
-          });
     if (!result.length && controllerCompletionContract !== undefined)
       contract.record?.(
         serializeControllerContractEvidence(
@@ -1736,7 +1699,6 @@ export async function fsmConformanceFindings(
     return result;
   } catch (error) {
     signal?.throwIfAborted();
-    if (error instanceof FsmCoverageDeadlineError) throw error;
     if (messageOf(error).startsWith('environment:')) return [messageOf(error)];
     return [`FSM conformance could not be checked: ${messageOf(error)}`];
   }
@@ -1764,7 +1726,6 @@ export async function fsmContinuationFindings(
   source: string,
   linkTarget?: string,
   signal?: AbortSignal,
-  coverage?: CoverageBudget,
   definitionsDir?: string,
   gearsPath?: string,
   onAdvisory?: (finding: string) => void,
@@ -1789,7 +1750,7 @@ export async function fsmContinuationFindings(
       ? []
       : checkFsmContinuationInputs(config, schema.artifactSchema)),
   ];
-  if (findings.length > 0) return findings;
+  if (schema.findings.length > 0) return findings;
   const sourceText = fsmBytes.toString('utf8');
   if (gearsPath !== undefined) {
     const gears = await readFile(gearsPath, 'utf8').catch(
@@ -1805,7 +1766,7 @@ export async function fsmContinuationFindings(
   signal?.throwIfAborted();
   findings.push(
     ...(await checkFsmCoverage(fsm, {
-      coverage,
+      onAdvisory,
       sourceText,
       controllerCompletionContract,
       ...(schema.artifactSchema === undefined
@@ -1832,7 +1793,6 @@ function linkStep(opts: {
   options: readonly LinkOptionPair[];
   linked: string;
   signal?: AbortSignal;
-  coverage?: CoverageBudget;
   onFsmAdvisory: FsmAdvisory;
   fsmSourceGears?: string;
   entryGearsPath?: string;
@@ -3127,9 +3087,8 @@ export async function runSlc(
   deps: SlcDeps,
 ): Promise<SlcResult> {
   let invocation: Invocation;
-  let coverage: Readonly<Required<CoverageBudget>>;
   try {
-    coverage = resolveCoverageBudget(deps.coverage);
+    resolveCoverageBudget(deps.coverage);
     invocation = parseInvocation(argv);
     if (
       isReservedPipeline(invocation.pipeline) &&
@@ -3158,16 +3117,11 @@ export async function runSlc(
   }
   return managedCompilation(argv, deps, async (_, managedDeps) => {
     const information = new Map<string, Set<string>>();
-    const result = await runSlcCore(
-      invocation,
-      managedDeps,
-      coverage,
-      (fsm, finding) => {
-        const findings = information.get(fsm);
-        if (findings) findings.add(finding);
-        else information.set(fsm, new Set([finding]));
-      },
-    );
+    const result = await runSlcCore(invocation, managedDeps, (fsm, finding) => {
+      const findings = information.get(fsm);
+      if (findings) findings.add(finding);
+      else information.set(fsm, new Set([finding]));
+    });
     if (
       !result.ok &&
       !result.clarification &&
@@ -3208,7 +3162,7 @@ function compilerCheckInstruction(kind: string, paths: string[]): string {
         .join(' '),
     'Use this operation instead of a project or global tsc command. Its toolchain and Node typings are supplied by SLC; do not install dependencies or create a project package.json/tsconfig.',
     'The compiler reruns this gate. Agent summaries or unavailable alternative checks do not decide acceptance.',
-    'Treat bounded search exhaustion as unverified; public JSON coverageWitnesses may supply legal inputs, never patch private context or weaken guards.',
+    'The FSM check reports unproved obligations as information. Correct the named defects. Omit coverageWitnesses requested by older definitions because the checker ignores them.',
   ].join('\n');
 }
 
