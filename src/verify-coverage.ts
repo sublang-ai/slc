@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { types as utilTypes } from 'node:util';
 import type { Node } from '@babel/types';
+import { assign } from 'xstate';
 
 import {
   CONTROLLER_COMPLETION_V1,
@@ -96,6 +97,8 @@ interface ResolvedNode {
   id: string;
   states: Record<string, ResolvedNode>;
   invoke: { id: string }[];
+  entry: unknown[];
+  exit: unknown[];
   transitions: Map<string, BoundTransition[]>;
   always?: BoundTransition[];
   after: (BoundTransition & { eventType: string; delay: string | number })[];
@@ -107,6 +110,7 @@ interface MachineLike {
   root: ResolvedNode;
   implementations?: {
     guards?: Record<string, unknown>;
+    actions?: Record<string, unknown>;
   };
 }
 
@@ -363,12 +367,12 @@ type Primitive = string | number | bigint | boolean | null | undefined;
 
 type Formula =
   | boolean
-  | { kind: 'unknown' }
+  | { kind: 'unknown' | 'opaque' }
   | { kind: 'test'; path: string[]; value: Primitive }
   | { kind: 'not'; inner: Formula }
   | { kind: 'and' | 'or'; left: Formula; right: Formula };
 
-const unknown: Formula = { kind: 'unknown' };
+const opaque: Formula = { kind: 'opaque' };
 
 function not(inner: Formula): Formula {
   return typeof inner === 'boolean'
@@ -462,7 +466,7 @@ interface Guard {
   rejects: Formula;
 }
 
-const opaqueGuard: Guard = { truth: unknown, rejects: unknown };
+const opaqueGuard: Guard = { truth: opaque, rejects: opaque };
 function expressionGuard(
   node: Node,
   bindings: ReadonlyMap<string, readonly string[]>,
@@ -527,8 +531,10 @@ function expressionGuard(
     if (value === undefined || path === undefined || prefix === undefined)
       return opaque;
     const field = [...prefix, ...path.slice(1)];
-    if (field[0] !== 'event' || field.length < 2) return opaque;
-    test = { kind: 'test', path: field.slice(1), value: value.value };
+    if (field[0] === 'context') test = { kind: 'unknown' };
+    else if (field[0] === 'event' && field.length >= 2)
+      test = { kind: 'test', path: field.slice(1), value: value.value };
+    else return opaque;
   }
   return node.operator === '==='
     ? { truth: test, rejects: not(test) }
@@ -861,14 +867,13 @@ function possible(
         }
       } else if (test.kind === 'test') {
         const field = tainted ? undefined : readDomain(domain, test.path);
-        // An open member might even be accessor-backed. Its value is not
-        // constrained by what an earlier observation returned.
+        // An unconstrained field proves nothing about this comparison.
+        // Independent contract facts still apply to later comparisons.
         if (field === undefined) {
           if (requireEvidence) {
             rejected = true;
             break;
           }
-          tainted = true;
           continue;
         }
         const key = JSON.stringify(test.path);
@@ -888,7 +893,10 @@ function possible(
       } else if (requireEvidence) {
         rejected = true;
         break;
-      } else tainted = true;
+      } else if (test.kind === 'opaque') {
+        // A helper or unsupported expression could change the event.
+        tainted = true;
+      }
       if (rejected) break;
     }
     if (!rejected && (!requireEvidence || !tainted) && terms.length === 0)
@@ -1015,8 +1023,65 @@ function continuation(state: State, arm: Arm): boolean | undefined {
   );
 }
 
+const assignResolver = Object.getOwnPropertyDescriptor(
+  assign({}),
+  'resolve',
+)?.value;
+
+/** Inspect XState's bound action without running a callback or a parameter mapper. */
+function sendsEvent(
+  machine: MachineLike,
+  action: unknown,
+): boolean | undefined {
+  if (utilTypes.isProxy(action)) return undefined;
+  const name =
+    typeof action === 'string' ? action : ownChildData(action, 'type');
+  const bound =
+    typeof action === 'function'
+      ? action
+      : typeof name === 'string'
+        ? ownChildData(machine.implementations?.actions, name)
+        : undefined;
+  if (typeof bound !== 'function' || utilTypes.isProxy(bound)) return undefined;
+  const data = Object.getOwnPropertyDescriptors(bound);
+  if (typeof data.resolve?.value !== 'function') return undefined;
+  switch (data.type?.value) {
+    case 'xstate.raise':
+    case 'xstate.sendTo':
+    case 'xstate.enqueueActions':
+      return true;
+    case 'xstate.assign': {
+      const values = data.assignment?.value;
+      if (
+        data.resolve.value !== assignResolver ||
+        'execute' in bound ||
+        (typeof action === 'object' && action !== null && 'params' in action) ||
+        !values ||
+        typeof values !== 'object' ||
+        utilTypes.isProxy(values) ||
+        ![Object.prototype, null].includes(Object.getPrototypeOf(values))
+      )
+        return undefined;
+      // A function-valued assigner may itself send or enqueue an event.
+      for (const key of Object.keys(values)) {
+        const descriptor = Object.getOwnPropertyDescriptor(values, key);
+        if (
+          !descriptor ||
+          !('value' in descriptor) ||
+          typeof descriptor.value === 'function'
+        )
+          return undefined;
+      }
+      return false;
+    }
+    default:
+      return undefined;
+  }
+}
+
 /** A shared parked/error fallback is not an action continuation. */
 function defensiveFallback(
+  machine: MachineLike,
   done: Arm[],
   errors: Arm[],
 ): { arm: Arm; proven: boolean } | undefined {
@@ -1039,12 +1104,11 @@ function defensiveFallback(
     leaf.config.after !== undefined
   )
     return undefined;
-  // A callable action, including an assign callback, may send or enqueue.
-  const proven = [leaf.config.entry, leaf.config.exit].every(
-    (action) =>
-      action === undefined || (Array.isArray(action) && action.length === 0),
+  const effects = [...leaf.resolved.entry, ...leaf.resolved.exit].map(
+    (action) => sendsEvent(machine, action),
   );
-  return { arm: last, proven };
+  if (effects.includes(true)) return undefined;
+  return { arm: last, proven: !effects.includes(undefined) };
 }
 
 function selectedArms(
@@ -1411,7 +1475,9 @@ async function localCoverage(
 
       const decision =
         controller && isControllerDecisionResult(invocation.result);
-      const fallback = decision ? defensiveFallback(done, errors) : undefined;
+      const fallback = decision
+        ? defensiveFallback(machine, done, errors)
+        : undefined;
       const routes = new Map<string, Arm>();
       const routeResults = new Map<Arm, string>();
       for (const [index, result] of cases.entries()) {
