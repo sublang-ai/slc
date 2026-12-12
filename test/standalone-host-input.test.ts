@@ -8,41 +8,32 @@ import {
   checkFsmCoverage,
   checkGearsFsmArtifact,
 } from '../src/verify-coverage.js';
-const coverage = { maxInvocations: 8, maxAttempts: 64, maxDurationMs: 10000 };
-describe('independently supplied verification startup input', () => {
-  it('gives each real actor fresh caller and framework input rather than accumulated mutations', async () => {
-    const seen: number[] = [];
+describe('independently supplied verification startup input (verification-92)', () => {
+  it('does not initialize an actor or use startup data to prove transition paths', async () => {
+    let initialized = 0;
     const machine = setup({
+      types: { input: {} as { path: string } },
       actors: {
         captain: fromPromise(async () => {
-          throw Error('provide');
+          throw Error('actor must never start');
         }),
       },
     }).createMachine({
       initial: 'ready',
-      context: ({ input }: { input: { counter: number } }) => {
-        input.counter++;
-        seen.push(input.counter);
-        return { counter: input.counter };
-      },
-      on: {
-        BOSS_INTERRUPT: {
-          target: '#work',
-          guard: ({ context, event }) =>
-            context.counter >= 2 && event.targetId === 'work',
-        },
+      context: ({ input }) => {
+        initialized++;
+        return { path: input.path };
       },
       states: {
         ready: {
           on: {
             START: {
+              guard: ({ context }) => context.path === 'selected',
               target: 'work',
-              guard: ({ context }) => context.counter >= 2,
             },
           },
         },
         work: {
-          id: 'work',
           invoke: {
             src: 'captain',
             input: () => ({
@@ -52,84 +43,64 @@ describe('independently supplied verification startup input', () => {
               result: { ok: 'Done.' },
             }),
             onDone: 'done',
-            onError: 'failed',
+            onError: 'done',
           },
         },
-        awaitBossReply: { id: 'awaitBossReply', tags: 'playbook.suspended' },
+        awaitBossReply: { tags: 'playbook.parked' },
         done: { type: 'final' },
-        failed: { type: 'final' },
       },
     });
-    const input = { counter: 0 };
-    expect(
-      (
-        await checkFsmCoverage({ machine }, { coverage, machineInput: input })
-      ).join('\n'),
-    ).toMatch(/unproved|unverified/);
-    // Metadata inspection also calls the initializer without configured input;
-    // its NaN is not a reached actor context or a successful proof.
-    expect(seen).toContain(1);
-    expect(
-      seen.some((counter) => Number.isFinite(counter) && counter >= 2),
-    ).toBe(false);
-    expect(input.counter).toBe(0);
-    expect(
-      await checkFsmCoverage(
+    const verify = async (machineInput?: Record<string, unknown>) => {
+      const information: string[] = [];
+      const findings = await checkFsmCoverage(
         { machine },
-        { coverage, machineInput: { counter: 1 } },
-      ),
-    ).toEqual([]);
+        {
+          ...(machineInput ? { machineInput } : {}),
+          onAdvisory: (finding) => information.push(finding),
+        },
+      );
+      return { findings, information };
+    };
+    const without = await verify();
+    expect(without.findings).toEqual([]);
+    expect(without.information).toContainEqual(
+      expect.stringMatching(/ready:.*START.*unproved/i),
+    );
+    expect(await verify({ path: 'selected' })).toEqual(without);
+    expect(initialized).toBe(0);
   });
   it('rejects named array properties used to conceal a hole before actor access', async () => {
     const values = [1] as number[] & { extra?: number };
     values.length = 2;
     values.extra = 2;
     await expect(
-      checkFsmCoverage({}, { coverage, machineInput: { values } }),
+      checkFsmCoverage({}, { machineInput: { values } }),
     ).rejects.toThrow(/machineInput/);
   });
-  it('uses actual caller-supplied definition bytes for the required meta-phase input', async () => {
-    const definition = await readFile(
-      new URL('../pipelines/playbook/link.md', import.meta.url),
-      'utf8',
-    );
-    expect((await checkFsmCoverage(link, { coverage })).join('\n')).toMatch(
-      /unproved|unverified/,
-    );
-    const opts = { coverage, machineInput: { definition } };
-    expect(await checkFsmCoverage(link, opts)).toEqual([]);
-    const gears = await readFile(
-      new URL('../pipelines/playbook/link.slc/link.gears.md', import.meta.url),
-      'utf8',
-    );
-    expect(
-      await checkGearsFsmArtifact(gears, link, { ...opts, artifactSchema: 3 }),
-    ).toEqual([]);
-    const [supplied, absent] = await Promise.all([
-      checkFsmCoverage(link, opts),
-      checkFsmCoverage(link, { coverage }),
+  it('keeps the retained link artifact check valid with independently selected definitions', async () => {
+    const [definition, gears, sourceText] = await Promise.all([
+      readFile(
+        new URL('../pipelines/playbook/link.md', import.meta.url),
+        'utf8',
+      ),
+      readFile(
+        new URL(
+          '../pipelines/playbook/link.slc/link.gears.md',
+          import.meta.url,
+        ),
+        'utf8',
+      ),
+      readFile(
+        new URL('../pipelines/playbook/link.slc/link.fsm.ts', import.meta.url),
+        'utf8',
+      ),
     ]);
-    expect(supplied).toEqual([]);
-    expect(absent.join('\n')).toMatch(/unproved|unverified/);
-    expect(
-      (
-        await checkFsmCoverage(
-          {
-            ...link,
-            coverageWitnesses: {
-              schema: 'sublang.slc.coverage-witnesses.v1',
-              entries: [
-                {
-                  input: { renamedAuthority: { enabled: 'invented' } },
-                  events: [],
-                },
-              ],
-            },
-          },
-          opts,
-        )
-      ).join('\n'),
-    ).toContain('nonempty witness startup options');
+    const options = {
+      machineInput: { definition },
+      sourceText,
+      artifactSchema: 3 as const,
+    };
+    expect(await checkGearsFsmArtifact(gears, link, options)).toEqual([]);
   });
   it.each([
     'enabledPlaybooks',
@@ -152,7 +123,7 @@ describe('independently supplied verification startup input', () => {
         return link.linkMachine;
       },
     };
-    const opts = { coverage, machineInput: { [key]: 'forged' } };
+    const opts = { machineInput: { [key]: 'forged' } };
     await expect(checkFsmCoverage(module, opts)).rejects.toThrow(
       /machineInput/,
     );
@@ -178,7 +149,7 @@ describe('independently supplied verification startup input', () => {
         },
       ),
     ]) {
-      const opts = { coverage, machineInput };
+      const opts = { machineInput };
       await expect(checkFsmCoverage(link, opts)).rejects.toThrow(
         /machineInput/,
       );
@@ -199,7 +170,7 @@ describe('independently supplied verification startup input', () => {
       { count: Infinity },
       { values: Array.from({ length: 4096 }, () => 1) },
     ]) {
-      const opts = { coverage, machineInput };
+      const opts = { machineInput };
       await expect(checkFsmCoverage({}, opts)).rejects.toThrow(/machineInput/);
     }
   });

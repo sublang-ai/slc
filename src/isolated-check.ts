@@ -14,6 +14,7 @@ export async function isolatedCheck(
   args: unknown[],
   signal?: AbortSignal,
   recordControllerEvidence?: (evidence: string) => void,
+  onAdvisory?: (finding: string) => void,
 ): Promise<string[]> {
   signal?.throwIfAborted();
   if (!process.allowedNodeEnvironmentFlags.has('--allow-net'))
@@ -109,14 +110,7 @@ export async function isolatedCheck(
         })().catch(reject);
       };
       const abort = () => end(signal?.reason);
-      const coverage = args.find(
-        (value): value is { maxDurationMs: number } =>
-          !!value &&
-          typeof value === 'object' &&
-          'maxDurationMs' in value &&
-          typeof value.maxDurationMs === 'number',
-      );
-      const limit = Math.max(300000, (coverage?.maxDurationMs ?? 0) + 30000);
+      const limit = 300_000;
       const timer = setTimeout(
         () =>
           end(
@@ -139,6 +133,8 @@ export async function isolatedCheck(
           value.status !== 'completed' ||
           !Array.isArray(value.findings) ||
           !value.findings.every((finding) => typeof finding === 'string') ||
+          !Array.isArray(value.information) ||
+          !value.information.every((finding) => typeof finding === 'string') ||
           !Array.isArray(value.observations)
         ) {
           if (++foreignMessages > 64)
@@ -150,6 +146,7 @@ export async function isolatedCheck(
           return;
         }
         const findings = value.findings as string[];
+        const information = value.information as string[];
         if (
           lifecycle &&
           !findings.length &&
@@ -170,10 +167,12 @@ export async function isolatedCheck(
         signal?.removeEventListener('abort', abort);
         void auditEvent('checker-report', {
           job,
+          information,
           observations: value.observations,
         })
           .then(() => {
             settled = false;
+            for (const finding of information) onAdvisory?.(finding);
             if (
               !findings.length &&
               typeof value.controllerEvidence === 'string'

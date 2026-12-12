@@ -1,3 +1,5 @@
+import { type ControllerCompletionContract } from './controller-contract-value.js';
+import { type CoverageBudget } from './verify-coverage.js';
 /** A GEARS spec item with its acting prompt and optional source-owned results. */
 export interface GearsItem {
   id: string;
@@ -6,7 +8,8 @@ export interface GearsItem {
   prompt: string;
   /**
    * Direct Captain work, delegated player work, or an optimizer-introduced
-   * script item (`Captain shall run:`); absent for playbook calls.
+   * script item (`Captain shall run:`); absent for playbook calls and for
+   * declarative (requirement or test) items, which carry no `Captain shall`.
    */
   actor?: 'captain' | 'player' | 'script';
   /** Target id when this item invokes another playbook rather than a player. */
@@ -26,12 +29,8 @@ export interface GearsItem {
 export interface CaptainState {
   stateId: string;
   sourceItem: string;
-  /**
-   * Semantic actor kind after preserving legacy `captain` + player bindings.
-   * `script` appears only in coverage-driving views built from script states,
-   * never in captain-binding enumeration or pins.
-   */
-  actor: 'captain' | 'player' | 'script';
+  /** Semantic actor kind after preserving legacy captain + player bindings. */
+  actor: 'captain' | 'player';
   /** Immutable schema-1 delegated-player binding. */
   player: string;
   /** Canonical schema-3 local-role binding. */
@@ -202,7 +201,7 @@ export declare function inspectGearsRoleContract(
 export declare function enumerateCaptainStates(
   config: MachineConfigLike,
 ): CaptainState[];
-/** Enumerates typed `playbook` actor calls across the complete state tree. */
+/** Reads typed `playbook` actor bindings for structural introspection. */
 export declare function enumeratePlaybookStates(
   config: MachineConfigLike,
 ): PlaybookInvocationState[];
@@ -215,12 +214,51 @@ export declare function enumeratePlaybookStates(
 export declare function enumerateScriptStates(
   config: MachineConfigLike,
 ): ScriptInvocationState[];
+/**
+ * A declarative item — a requirement or a test — has no unquoted `Captain
+ * shall` line, so the parser assigns it no actor and no nested call; it maps to
+ * no leaf (verification-71; DR-065).
+ */
+export declare function isDeclarativeItem(item: GearsItem): boolean;
+/**
+ * Package-form findings that need no consumer FSM: item IDs equal ignoring
+ * ASCII letter case and declarative items carrying action syntax. Run at the
+ * producer boundary so the phase that can still edit the GEARS repairs them
+ * (verification-68; DR-065).
+ */
+export declare function checkGearsPackageContract(gears: string): string[];
 /** Module-level schema-3 declarations needed beside the machine config. */
 export interface GearsFsmConformanceOptions {
   concurrentRoleSets?: unknown;
   /** Reviewed artifact schema for roleless non-controller machines. */
   artifactSchema?: 1 | 3;
+  /** Exact source supplied by the artifact loader for this machine revision. */
+  sourceText?: string;
 }
+/** Return only demonstrated conformance defects. */
+export declare function checkGearsFsmConformance(
+  gears: string,
+  config: MachineConfigLike,
+  options?: GearsFsmConformanceOptions,
+): string[];
+/** Classify conformance defects independently of unproved literal relays. */
+export declare function prepareGearsFsmConformance(
+  gears: string,
+  config: MachineConfigLike,
+  options?: GearsFsmConformanceOptions,
+): {
+  findings: string[];
+  advisories: string[];
+};
+/** Check literal relays at a supplied-FSM boundary without rechecking GEARS conformance. */
+export declare function checkGearsFsmChildRelays(
+  gears: string,
+  fsm: unknown,
+  options?: {
+    sourceText?: string;
+    onAdvisory?: (finding: string) => void;
+  },
+): string[];
 /** Exact action guards of Playbook 10's controller decision result. */
 export declare const CONTROLLER_ACTION_GUARDS: readonly [
   'respond',
@@ -231,13 +269,14 @@ export declare const CONTROLLER_ACTION_GUARDS: readonly [
   'deliver',
   'runtime',
 ];
-/** Whether a result map has the exact Playbook 10 controller domain union. */
+/** Exact legacy or recovery-capable controller domain. */
 export declare function isControllerDecisionResult(result: unknown): boolean;
-/** A single missing or extra key against Playbook 10's controller domain. */
+/** A single missing or extra key against the matching controller domain. */
 export declare function controllerDecisionNearMiss(result: unknown):
   | {
       missing: string[];
       extra: string[];
+      domain: readonly string[];
     }
   | undefined;
 /** Whether a machine contains Playbook 10's grounded controller decision state. */
@@ -249,18 +288,6 @@ export declare function hasControllerDecisionNearMiss(
 /** Reject tags that prevent the public runtime returning a pending child. */
 export declare function checkFsmChildSuspension(
   config: MachineConfigLike,
-): string[];
-/**
- * Checks GEARS↔FSM conformance and returns human-readable findings (empty when
- * conformant): every GEARS item maps to one state with the same player and the
- * prompt verbatim, every captain state references a known item, and every
- * captain state's `result` map declares the Boss-reply suspension key with its
- * adjudicator contract (verification-1, verification-3; DR-009).
- */
-export declare function checkGearsFsmConformance(
-  gears: string,
-  config: MachineConfigLike,
-  options?: GearsFsmConformanceOptions,
 ): string[];
 /** The `gears2fsm`-mandated root pre-emption event name. */
 export declare const INTERRUPT_EVENT = 'BOSS_INTERRUPT';
@@ -399,6 +426,10 @@ export declare function deriveSubstitutions(
   compose: PromptComposer,
   actor?: CaptainState['actor'],
 ): Record<string, string[]>;
+/** The shared runtime selects its keyed profile from direct root children. */
+export declare function usesKeyedBossQuestionContext(
+  config: MachineConfigLike,
+): boolean;
 /** Known-schema FSM input checks, without requiring a linked composer. */
 export declare function checkFsmContinuationInputs(
   config: MachineConfigLike,
@@ -458,10 +489,14 @@ export declare function generateGearsFsmConformanceTest(opts: {
   fsmModule: string;
   /** Path to the `gears` artifact, relative to the test. */
   gearsFile: string;
+  /** Checked FSM revision containing the child input declarations. */
+  fsmSourceFile?: string;
   /** Import specifier for this checker, relative to the test. */
   verifyModule: string;
   /** Reviewed schema baked into roleless artifact checks when available. */
   artifactSchema?: 1 | 3;
+  coverage?: CoverageBudget;
+  controllerCompletionContract?: ControllerCompletionContract;
   /** Emission-time schema evidence that must remain empty for a valid artifact. */
   schemaFindings?: readonly string[];
 }): string;
@@ -481,8 +516,11 @@ export declare function emitGearsFsmConformanceTest(opts: {
   verifyModule?: string;
   /** Reviewed schema baked into roleless artifact checks when available. */
   artifactSchema?: 1 | 3;
+  coverage?: CoverageBudget;
+  controllerCompletionContract?: ControllerCompletionContract;
   /** Emission-time schema evidence that must remain empty for a valid artifact. */
   schemaFindings?: readonly string[];
+  write?: (path: string, content: string) => Promise<void>;
 }): Promise<string>;
 /**
  * Imports a produced `fsm` artifact module for emission-time derivation. The
@@ -601,13 +639,15 @@ export declare function emitPromptContractTest(opts: {
   verifyModule?: string;
   /** Reviewed schema when the FSM shape alone cannot distinguish generations. */
   artifactSchema?: 1 | 3;
-  /** Actual reviewed full-link target provenance, when the caller has it. */
+  /** Declared engine target provenance, not proof of the artifact's origin. */
   provenance?: unknown;
   /** The full-link target's installed engine declaration, when read (DR-028). */
   runtimeDeclaration?: PlaybookRuntimeDeclaration;
+  write?: (path: string, content: string) => Promise<void>;
 }): Promise<{
   path: string;
   diagnostics: string[];
+  advisories: string[];
 }>;
 /**
  * Emits the introspection test beside a compiled `playbook` artifact
@@ -621,5 +661,6 @@ export declare function emitFsmIntrospectionTest(opts: {
   artifactDir: string;
   basename: string;
   verifyModule?: string;
+  write?: (path: string, content: string) => Promise<void>;
 }): Promise<string>;
 export * from './verify-coverage.js';

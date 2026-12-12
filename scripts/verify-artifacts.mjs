@@ -256,6 +256,7 @@ export const reviewArtifact = async ({
   section('gears↔fsm conformance and transition coverage');
   const conformance = await checkGearsFsmArtifact(gears, fsm, {
     sourceText: fsmBytes.toString('utf8'),
+    onAdvisory: (finding) => log(JSON.stringify({ information: [finding] })),
     ...(callerMachineInput === undefined || findings.length
       ? {}
       : { machineInput: callerMachineInput }),

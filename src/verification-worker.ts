@@ -8,9 +8,10 @@ import {
 } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { messageOf } from './errors.js';
-import type { CoverageBudget } from './verify-coverage.js';
 
 let controllerEvidence: string | undefined;
+const information: string[] = [];
+const onAdvisory = (finding: string) => information.push(finding);
 const observations: Record<string, unknown>[] = [];
 const observe = (operation: string, status: string, detail?: unknown) =>
   observations.push({
@@ -50,15 +51,13 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
     await import('./runner.js');
 
   if (job === 'fsm') {
-    const [source, target, linkTarget, coverage, definitionsDir, fresh] =
-      args as [
-        string,
-        string,
-        string | undefined,
-        CoverageBudget,
-        string | undefined,
-        boolean | undefined,
-      ];
+    const [source, target, linkTarget, definitionsDir, fresh] = args as [
+      string,
+      string,
+      string | undefined,
+      string | undefined,
+      boolean | undefined,
+    ];
     const types = await checkFsmTypeScript(target);
     return types.length
       ? types
@@ -67,10 +66,10 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
           target,
           typeof linkTarget === 'string' ? linkTarget : undefined,
           undefined,
-          coverage,
           {
             definitionsDir,
             fresh,
+            onAdvisory,
             record(evidence) {
               controllerEvidence = evidence;
             },
@@ -78,18 +77,19 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
         );
   }
   if (job === 'continuation') {
-    const [source, target, coverage, definitionsDir] = args as [
+    const [source, target, definitionsDir, gears] = args as [
       string,
       string | undefined,
-      CoverageBudget,
+      string | undefined,
       string | undefined,
     ];
     return fsmContinuationFindings(
       source,
       target ?? undefined,
       undefined,
-      coverage,
       definitionsDir,
+      gears,
+      onAdvisory,
     );
   }
   if (job === 'linked') {
@@ -264,6 +264,7 @@ if (sendReport) {
           token,
           status: 'completed',
           findings,
+          information,
           observations,
           controllerEvidence,
         });
@@ -278,11 +279,9 @@ if (sendReport) {
           complete(await check(job, args));
         } catch (error) {
           complete([
-            error instanceof Error && error.name === 'FsmCoverageDeadlineError'
-              ? `unverified: bounded coverage duration exhausted: ${messageOf(error)}`
-              : messageOf(error).startsWith('environment:')
-                ? messageOf(error)
-                : `checker-failed: ${messageOf(error)}`,
+            messageOf(error).startsWith('environment:')
+              ? messageOf(error)
+              : `checker-failed: ${messageOf(error)}`,
           ]);
         }
       })();

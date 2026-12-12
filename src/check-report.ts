@@ -20,24 +20,12 @@ export function checkExceptionCategory(
 export function checkFailureCategory(
   findings: readonly string[],
 ): CheckFailureCategory {
-  const substantive = findings.filter(
-    (finding) =>
-      !/^[^\s:]+: FSM playbook text remains unverified: [^\n]*; conformance stopped before replay$/.test(
-        finding,
-      ),
-  );
-  // Skipped relay checks describe obligations left open by another finding.
-  const text = (substantive.length > 0 ? substantive : findings).join('\n');
+  const text = findings.join('\n');
   const messages = text
     .split('\n')
     .map((line) => line.replace(/^[ \t]*-[ \t]*/, '').trim());
   if (/artifact: forbidden verification side effect/i.test(text))
     return 'artifact';
-  const establishedChildDefect = messages.some((message) =>
-    /^[^\s:]+: FSM playbook text (?!remains unverified:|could not prove )/.test(
-      message,
-    ),
-  );
   for (const [prefix, category] of [
     ['cancell?ed', 'canceled'],
     ['environment', 'environment'],
@@ -45,7 +33,6 @@ export function checkFailureCategory(
     ['unverified', 'unverified'],
     ['artifact', 'artifact'],
   ] as const) {
-    if (category === 'unverified' && establishedChildDefect) return 'artifact';
     if (
       messages.some((message) =>
         new RegExp('^' + prefix + ':', 'i').test(message),
@@ -54,12 +41,6 @@ export function checkFailureCategory(
       return category;
   }
   if (/\bTS\d{4,5}:/.test(text)) return 'artifact';
-  if (
-    /remains unverified|remains unproved|exhausted.*(?:budget|depth|attempt)|no reachable entry/i.test(
-      text,
-    )
-  )
-    return 'unverified';
   if (
     messages.some((message) =>
       /^(?:cancell?ed\b|aborted\b|interrupted\b|caller cancell?ed\b|agent call stalled:.*aborted by the stall watchdog)/i.test(

@@ -144,7 +144,7 @@ When showing `playbook` compilation help, the executable shall describe automati
 
 ### cli-54
 
-When invoked as `slc check types <target>`, `slc check fsm <gears> <fsm> [runtime-contract]`, `slc check link <linked> <fsm>`, or `slc check entry <entry> <fsm>`, the CLI shall run the corresponding isolated check without selecting an Agent, emit a JSON finding report on standard output, and exit zero on acceptance and nonzero on refusal, treating an otherwise successful FSM check with only informational coverage obligations as accepted and reporting those obligations individually [[verification-73](verification.md#verification-73)], applying these definition-selection rules [[verification-88](verification.md#verification-88)]:
+When invoked as `slc check types <target>`, `slc check fsm <gears> <fsm> [runtime-contract]`, `slc check link <linked> <fsm>`, or `slc check entry <entry> <fsm>`, the CLI shall run the corresponding isolated check without selecting an Agent, emit a JSON report on standard output with mandatory `findings` and an independent `information` array of informational coverage obligations [[verification-73](verification.md#verification-73)], and exit zero on acceptance and nonzero on refusal, applying these definition-selection rules [[verification-88](verification.md#verification-88)]:
 
 | Option | Behavior |
 | --- | --- |

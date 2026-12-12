@@ -5,7 +5,7 @@
 
 ## Status
 
-Accepted.
+Accepted, revised (2026-12-11).
 Amends [DR-024](024-playbook-10-schema-3-adoption.md).
 Amended by [DR-071](071-fsm-coverage-scope.md).
 
@@ -18,7 +18,8 @@ The exact seven-action controller discriminator would classify that Captain as a
 
 Recognize exactly two structural controller domains: the existing seven actions, and those same actions plus `recover`.
 Use this shared discriminator for conformance, prompt and local transition checks, retaining near-miss diagnostics and rejection of arbitrary extensions.
-Recognize the final unguarded result arm into the same parked leaf as the final unguarded error arm as defensive error routing when no earlier result arm targets that leaf and it has no invocation, child states, `always` or `after` transition, or actions on entry or exit that raise, send or enqueue an event.
+Recognize the final unguarded result arm into the same parked leaf as the final unguarded error arm as defensive error routing only when no earlier result arm targets that leaf and the route is passive.
+Check the exits, result arm and entries along that route, including newly entered ancestors, for activity that could continue the action [[verification-6](../packages/verification.md#verification-6)].
 A valid result known to select that fallback has no accepting action continuation.
 Prove duplicate action acceptance on valid results and arm impossibility on all deliverable events under [DR-071](071-fsm-coverage-scope.md).
 

@@ -16,7 +16,11 @@ import { messageOf } from './errors.js';
 import { resolveCoverageConfig } from './app.js';
 import { loadConfigFile } from './config-file.js';
 import { isolatedCheck } from './isolated-check.js';
-import { checkFailureCategory } from './check-report.js';
+import {
+  checkExceptionCategory,
+  checkFailureCategory,
+  type CheckFailureCategory,
+} from './check-report.js';
 import { resolve } from 'node:path';
 import { interruptSignal, run } from './index.js';
 
@@ -69,24 +73,39 @@ const check = async (): Promise<number> => {
     env: process.env,
     seed: false,
   });
-  const coverage = resolveCoverageConfig(process.env, file.config);
+  resolveCoverageConfig(process.env, file.config);
   if (kind === 'fsm') {
     values[2] ??= null;
-    values[3] = coverage;
-    values[4] = definitionsDir;
-    values[5] = fresh;
+    values[3] = definitionsDir;
+    values[4] = fresh;
   }
   if (kind === 'link') values.push(true);
-  const findings = await isolatedCheck(item.job, values, signal);
+  const information: string[] = [];
+  let findings: string[];
+  let category: CheckFailureCategory | undefined;
+  try {
+    findings = await isolatedCheck(
+      item.job,
+      values,
+      signal,
+      undefined,
+      (finding) => information.push(finding),
+    );
+    if (findings.length) category = checkFailureCategory(findings);
+    else signal.throwIfAborted();
+  } catch (error) {
+    const message = messageOf(error);
+    findings = [message];
+    category = checkExceptionCategory(message, signal);
+  }
   await new Promise<void>((resolveOutput, rejectOutput) =>
     process.stdout.write(
       JSON.stringify({
         schema: 'sublang.slc.check.v1',
         status: findings.length ? 'failed' : 'verified',
-        ...(findings.length
-          ? { category: checkFailureCategory(findings) }
-          : {}),
+        ...(category === undefined ? {} : { category }),
         findings,
+        information,
       }) + '\n',
       (error) => (error ? rejectOutput(error) : resolveOutput()),
     ),

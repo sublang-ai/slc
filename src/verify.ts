@@ -22,7 +22,6 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { importFreshArtifact } from '@sublang/playbook/artifact-environment';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -37,6 +36,12 @@ import {
   resolveCoverageBudget,
   type CoverageBudget,
 } from './verify-coverage.js';
+import {
+  checkLiteralChildText,
+  createChildInputInspector,
+  ownChildData,
+  type InspectedChildInput,
+} from './verify-literal-child.js';
 
 /** A GEARS spec item with its acting prompt and optional source-owned results. */
 export interface GearsItem {
@@ -68,12 +73,8 @@ export interface GearsItem {
 export interface CaptainState {
   stateId: string;
   sourceItem: string;
-  /**
-   * Semantic actor kind after preserving legacy `captain` + player bindings.
-   * `script` appears only in coverage-driving views built from script states,
-   * never in captain-binding enumeration or pins.
-   */
-  actor: 'captain' | 'player' | 'script';
+  /** Semantic actor kind after preserving legacy captain + player bindings. */
+  actor: 'captain' | 'player';
   /** Immutable schema-1 delegated-player binding. */
   player: string;
   /** Canonical schema-3 local-role binding. */
@@ -339,7 +340,7 @@ export function parseGearsItems(gears: string): GearsItem[] {
     playbookId: string;
     playbookIdContext: string;
     parallelGroup: string;
-    prompt: string[];
+    prompt: { text: string; separator: string }[];
     resultsEligible: boolean;
     resultDeclared: boolean;
     inResults: boolean;
@@ -354,7 +355,15 @@ export function parseGearsItems(gears: string): GearsItem[] {
           : current.captainActs
             ? 'Captain'
             : '';
-      const prompt = current.prompt.join('\n');
+      const lines = current.prompt;
+      const literalChild = current.playbookId !== '';
+      const prompt = lines
+        .map(
+          ({ text, separator }, index) =>
+            text +
+            (index === lines.length - 1 ? '' : literalChild ? separator : '\n'),
+        )
+        .join('');
       const dynamicText = DYNAMIC_TEXT.exec(prompt);
       const playbookCall =
         current.playbookId !== '' || current.playbookIdContext !== '';
@@ -417,7 +426,13 @@ export function parseGearsItems(gears: string): GearsItem[] {
     }
     current = null;
   };
-  for (const line of gears.split(/\r?\n/)) {
+  for (const sourceLine of gears.split(/(?<=\n)/)) {
+    const separator = sourceLine.endsWith('\r\n')
+      ? '\r\n'
+      : sourceLine.endsWith('\n')
+        ? '\n'
+        : '';
+    const line = sourceLine.slice(0, sourceLine.length - separator.length);
     const heading = ITEM_HEADING.exec(line);
     if (heading !== null) {
       flush();
@@ -495,7 +510,7 @@ export function parseGearsItems(gears: string): GearsItem[] {
     }
     const quote = BLOCKQUOTE.exec(line);
     if (quote !== null) {
-      current.prompt.push(quote[1]);
+      current.prompt.push({ text: quote[1], separator });
       current.resultsEligible = true;
       continue;
     }
@@ -801,6 +816,7 @@ interface PlaybookBinding {
   state: PlaybookInvocationState;
   node: StateNodeRef;
   invoke: InvokeLike;
+  inspected: InspectedChildInput;
 }
 
 /** Walks every state node depth-first in declaration order. */
@@ -1162,143 +1178,178 @@ export function enumerateCaptainStates(
 
 function enumeratePlaybookBindings(
   config: MachineConfigLike,
+  mode: 'local' | 'conformance' | 'introspection',
+  sourceText?: string,
 ): PlaybookBinding[] {
   const out: PlaybookBinding[] = [];
-  const initial = initialMachineContext(config) ?? {};
-  for (const node of walkStateNodes(config)) {
-    for (const invoke of normalizeInvokes(node.state.invoke)) {
-      if (invokeSource(invoke.src) !== 'playbook') continue;
-      const inspected = invocationInput(invoke, initial, true);
-      if ('error' in inspected) {
-        out.push({
-          state: malformedPlaybookState(
-            publicStateId(node, undefined),
-            `invoke.input threw during introspection: ${inspected.error}`,
-            node,
-          ),
-          node,
-          invoke,
-        });
-        continue;
-      }
-      if ('invalid' in inspected) {
-        out.push({
-          state: malformedPlaybookState(
-            publicStateId(node, undefined),
-            typeof invoke.input === 'function'
-              ? 'invoke.input returned a non-object'
-              : 'invoke.input is not a function',
-            node,
-          ),
-          node,
-          invoke,
-        });
-        continue;
-      }
-      const fields = inspected.value;
-      const bindingFindings: string[] = [];
-      if (!isNonEmptyString(fields.stateId)) {
-        bindingFindings.push('invoke.input.stateId is not a non-empty string');
-      }
-      const dynamic =
-        Object.hasOwn(fields, 'playbookIdContext') ||
-        Object.hasOwn(fields, 'textContext');
-      if (dynamic) {
-        if (!isNonEmptyString(fields.playbookIdContext)) {
-          bindingFindings.push(
-            'invoke.input.playbookIdContext is not a non-empty string',
-          );
-        }
-        if (!isNonEmptyString(fields.textContext)) {
-          bindingFindings.push(
-            'invoke.input.textContext is not a non-empty string',
-          );
-        }
-        if (
-          isNonEmptyString(fields.playbookIdContext) &&
-          isNonEmptyString(fields.textContext)
-        ) {
-          const playbookIdSentinel = sentinelFor(fields.playbookIdContext);
-          const textSentinel = sentinelFor(fields.textContext);
-          const wired = invocationInput(
-            invoke,
-            {
-              ...initial,
-              [fields.playbookIdContext]: playbookIdSentinel,
-              [fields.textContext]: textSentinel,
-            },
-            true,
-          );
-          if ('error' in wired) {
-            bindingFindings.push(
-              `invoke.input threw during dynamic context introspection: ${wired.error}`,
-            );
-          } else if ('invalid' in wired) {
-            bindingFindings.push(
-              'invoke.input returned a non-object during dynamic context introspection',
-            );
-          } else {
-            if (wired.value.playbookId !== playbookIdSentinel) {
-              bindingFindings.push(
-                `invoke.input.playbookId is not wired from context.${fields.playbookIdContext}`,
-              );
-            }
-            if (wired.value.text !== textSentinel) {
-              bindingFindings.push(
-                `invoke.input.text is not wired from context.${fields.textContext}`,
-              );
-            }
-          }
-        }
-      } else {
-        if (!isNonEmptyString(fields.playbookId)) {
-          bindingFindings.push(
-            'invoke.input.playbookId is not a non-empty string',
-          );
-        }
-        if (typeof fields.text !== 'string') {
-          bindingFindings.push('invoke.input.text is not a string');
-        }
-      }
-      bindingFindings.push(...stateIdConsistencyFindings(node, fields.stateId));
-      if (Object.keys(node.state.states ?? {}).length > 0) {
-        bindingFindings.push(
-          'playbook invocation is declared on a compound state instead of a leaf',
-        );
-      }
+  const invocations = playbookInvocations(config);
+  if (!invocations.length) return out;
+  const inspectInput = createChildInputInspector(sourceText);
+  const initial =
+    mode === 'introspection'
+      ? (initialMachineContext(config) ?? {})
+      : undefined;
+  for (const { node, invoke, index } of invocations) {
+    const input = ownChildData(invoke, 'input');
+    const sample =
+      initial === undefined
+        ? undefined
+        : invocationInput(invoke, initial, true);
+    if (sample !== undefined && !('value' in sample)) {
+      const finding =
+        'error' in sample
+          ? `invoke.input threw during introspection: ${sample.error}`
+          : typeof input === 'function'
+            ? 'invoke.input returned a non-object'
+            : 'invoke.input is not a function';
       out.push({
         state: {
-          stateId: publicStateId(node, fields),
-          playbookId:
-            !dynamic && isNonEmptyString(fields.playbookId)
-              ? fields.playbookId
-              : '',
-          text: !dynamic && typeof fields.text === 'string' ? fields.text : '',
-          ...(isNonEmptyString(fields.playbookIdContext)
-            ? { playbookIdContext: fields.playbookIdContext }
-            : {}),
-          ...(isNonEmptyString(fields.textContext)
-            ? { textContext: fields.textContext }
-            : {}),
-          ...(isNonEmptyString(fields.sourceItem)
-            ? { sourceItem: fields.sourceItem }
-            : {}),
+          stateId: publicStateId(node, undefined),
+          playbookId: '',
+          text: '',
           ...nestedStatePath(node),
-          ...(bindingFindings.length > 0 ? { bindingFindings } : {}),
+          bindingFindings: [finding],
         },
         node,
         invoke,
+        inspected: { fields: {}, unknown: new Set() },
       });
+      continue;
     }
+    const inspected: InspectedChildInput =
+      sample === undefined
+        ? inspectInput(input, node.path, index)
+        : { fields: sample.value, unknown: new Set() };
+    const { fields, unknown } = inspected;
+    const bindingFindings: string[] = [];
+    if (inspected.invalid)
+      bindingFindings.push(
+        'invoke.input is not a function or a plain data object',
+      );
+    if (!unknown.has('stateId') && !isNonEmptyString(fields.stateId)) {
+      bindingFindings.push('invoke.input.stateId is not a non-empty string');
+    }
+    const dynamic =
+      Object.hasOwn(fields, 'playbookIdContext') ||
+      Object.hasOwn(fields, 'textContext');
+    if (dynamic) {
+      if (!isNonEmptyString(fields.playbookIdContext)) {
+        bindingFindings.push(
+          'invoke.input.playbookIdContext is not a non-empty string',
+        );
+      }
+      if (!isNonEmptyString(fields.textContext)) {
+        bindingFindings.push(
+          'invoke.input.textContext is not a non-empty string',
+        );
+      }
+      if (
+        mode !== 'local' &&
+        isNonEmptyString(fields.playbookIdContext) &&
+        isNonEmptyString(fields.textContext)
+      ) {
+        const playbookIdSentinel = sentinelFor(fields.playbookIdContext);
+        const textSentinel = sentinelFor(fields.textContext);
+        const wired = invocationInput(
+          invoke,
+          {
+            ...(initial ?? initialMachineContext(config)),
+            [fields.playbookIdContext]: playbookIdSentinel,
+            [fields.textContext]: textSentinel,
+          },
+          true,
+        );
+        if ('error' in wired)
+          bindingFindings.push(
+            `invoke.input threw during dynamic context introspection: ${wired.error}`,
+          );
+        else if ('invalid' in wired)
+          bindingFindings.push(
+            'invoke.input returned a non-object during dynamic context introspection',
+          );
+        else {
+          if (ownChildData(wired.value, 'playbookId') !== playbookIdSentinel) {
+            bindingFindings.push(
+              `invoke.input.playbookId is not wired from context.${fields.playbookIdContext}`,
+            );
+          }
+          if (ownChildData(wired.value, 'text') !== textSentinel) {
+            bindingFindings.push(
+              `invoke.input.text is not wired from context.${fields.textContext}`,
+            );
+          }
+        }
+      }
+    } else {
+      if (!unknown.has('playbookId') && !isNonEmptyString(fields.playbookId)) {
+        bindingFindings.push(
+          'invoke.input.playbookId is not a non-empty string',
+        );
+      }
+      if (!unknown.has('text') && typeof fields.text !== 'string') {
+        bindingFindings.push('invoke.input.text is not a string');
+      }
+    }
+    bindingFindings.push(...stateIdConsistencyFindings(node, fields.stateId));
+    if (Object.keys(node.state.states ?? {}).length > 0) {
+      bindingFindings.push(
+        'playbook invocation is declared on a compound state instead of a leaf',
+      );
+    }
+    out.push({
+      state: {
+        stateId: publicStateId(node, fields),
+        playbookId:
+          !dynamic && isNonEmptyString(fields.playbookId)
+            ? fields.playbookId
+            : '',
+        text: !dynamic && typeof fields.text === 'string' ? fields.text : '',
+        ...(isNonEmptyString(fields.playbookIdContext)
+          ? { playbookIdContext: fields.playbookIdContext }
+          : {}),
+        ...(isNonEmptyString(fields.textContext)
+          ? { textContext: fields.textContext }
+          : {}),
+        ...(isNonEmptyString(fields.sourceItem)
+          ? { sourceItem: fields.sourceItem }
+          : {}),
+        ...nestedStatePath(node),
+        ...(bindingFindings.length > 0 ? { bindingFindings } : {}),
+      },
+      node,
+      invoke,
+      inspected,
+    });
   }
   return out;
 }
 
-/** Enumerates typed `playbook` actor calls across the complete state tree. */
+function playbookInvocations(
+  config: MachineConfigLike,
+): { node: StateNodeRef; invoke: InvokeLike; index: number }[] {
+  return walkStateNodes(config).flatMap((node) => {
+    const raw = ownChildData(node.state, 'invoke');
+    const candidates =
+      Array.isArray(raw) && !nodeTypes.isProxy(raw) ? raw : [raw];
+    return Array.from({ length: candidates.length }, (_, index) => {
+      const invoke: unknown = Object.getOwnPropertyDescriptor(
+        candidates,
+        index,
+      )?.value;
+      return invokeSource(ownChildData(invoke, 'src')) === 'playbook'
+        ? [{ node, invoke: invoke as InvokeLike, index }]
+        : [];
+    }).flat();
+  });
+}
+
+/** Reads typed `playbook` actor bindings for structural introspection. */
 export function enumeratePlaybookStates(
   config: MachineConfigLike,
 ): PlaybookInvocationState[] {
-  return enumeratePlaybookBindings(config).map(({ state }) => state);
+  return enumeratePlaybookBindings(config, 'introspection').map(
+    ({ state }) => state,
+  );
 }
 
 /**
@@ -1411,20 +1462,6 @@ function malformedCaptainState(
   };
 }
 
-function malformedPlaybookState(
-  stateId: string,
-  finding: string,
-  node: StateNodeRef,
-): PlaybookInvocationState {
-  return {
-    stateId,
-    playbookId: '',
-    text: '',
-    ...nestedStatePath(node),
-    bindingFindings: [finding],
-  };
-}
-
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
 }
@@ -1533,24 +1570,201 @@ export function checkGearsPackageContract(gears: string): string[] {
   ];
 }
 
-function gearsPlaybookSignature(item: GearsItem): string {
-  return item.playbookIdContext === undefined
-    ? JSON.stringify(['static', item.playbookId, item.prompt])
-    : JSON.stringify([
-        'dynamic',
-        item.playbookIdContext,
-        item.textContext ?? null,
-      ]);
+function childTarget(call: GearsItem | PlaybookInvocationState): string {
+  return call.playbookIdContext === undefined
+    ? JSON.stringify(['static', call.playbookId])
+    : JSON.stringify(['dynamic', call.playbookIdContext, call.textContext]);
 }
 
-function statePlaybookSignature(state: PlaybookInvocationState): string {
-  return state.playbookIdContext === undefined
-    ? JSON.stringify(['static', state.playbookId, state.text])
-    : JSON.stringify([
-        'dynamic',
-        state.playbookIdContext,
-        state.textContext ?? null,
-      ]);
+function matchPlaybookBindings(
+  items: readonly GearsItem[],
+  config: MachineConfigLike,
+  sourceText: string | undefined,
+  checkDynamicWiring: boolean,
+) {
+  const citation = gearsSourceItemResolver(items);
+  const bindings = enumeratePlaybookBindings(
+    config,
+    checkDynamicWiring ? 'conformance' : 'local',
+    sourceText,
+  );
+  const playbookStates = bindings.map(({ state }) =>
+    state.sourceItem === undefined
+      ? state
+      : {
+          ...state,
+          sourceItem: citation.resolve(state.sourceItem),
+        },
+  );
+  const bindingOf = new Map(
+    playbookStates.map((state, index) => [state, bindings[index]]),
+  );
+  const playbookItems = items.filter(isPlaybookItem);
+  const matchedPlaybookStates = new Set<PlaybookInvocationState>();
+  const playbookMatchesByItem = new Map<GearsItem, PlaybookInvocationState[]>();
+  const playbookItemsByState = new Map<PlaybookInvocationState, string[]>();
+  const addPlaybookMatch = (
+    item: GearsItem,
+    state: PlaybookInvocationState,
+  ): void => {
+    const matchedStates = playbookMatchesByItem.get(item);
+    if (matchedStates === undefined) {
+      playbookMatchesByItem.set(item, [state]);
+    } else {
+      matchedStates.push(state);
+    }
+    const matchedItems = playbookItemsByState.get(state);
+    if (matchedItems === undefined) {
+      playbookItemsByState.set(state, [item.id]);
+    } else {
+      matchedItems.push(item.id);
+    }
+    matchedPlaybookStates.add(state);
+  };
+
+  // An explicit sourceItem is authoritative, including when its target or text
+  // drifted; retaining that pairing lets conformance report the precise drift.
+  for (const state of playbookStates) {
+    if (state.sourceItem === undefined) continue;
+    for (const item of playbookItems) {
+      if (item.id === state.sourceItem) addPlaybookMatch(item, state);
+    }
+  }
+
+  // Uncited calls can appear in a different order from their GEARS items.
+  // Resolve dynamic signatures and group literal calls by target first.
+  const remaining = new Map<string, GearsItem[]>();
+  for (const item of playbookItems) {
+    if (playbookMatchesByItem.has(item)) continue;
+    const key = childTarget(item);
+    const group = remaining.get(key) ?? [];
+    group.push(item);
+    remaining.set(key, group);
+  }
+  for (const [target, group] of remaining) {
+    const states = playbookStates.filter(
+      (state) =>
+        state.sourceItem === undefined && childTarget(state) === target,
+    );
+    if (states.length === 0) continue;
+    if (
+      group[0].playbookIdContext !== undefined ||
+      (group.length === 1 && states.length === 1)
+    ) {
+      group
+        .slice(0, states.length)
+        .forEach((item, i) => addPlaybookMatch(item, states[i]));
+      continue;
+    }
+
+    // Prefer established renderings. An open composer can fit more than one
+    // template, so allow an earlier choice to move to another compatible call.
+    const choices = new Map(
+      group.map((item) => {
+        const exact: PlaybookInvocationState[] = [];
+        const proved: PlaybookInvocationState[] = [];
+        const unproved: PlaybookInvocationState[] = [];
+        for (const state of states) {
+          const text = bindingOf.get(state)?.inspected.text;
+          const report = checkLiteralChildText(item.prompt, text);
+          if (report.findings.length) continue;
+          if (report.advisories.length) unproved.push(state);
+          else if (text?.bytes === item.prompt) exact.push(state);
+          else proved.push(state);
+        }
+        return [item, [exact, proved, unproved]];
+      }),
+    );
+    const paired = new Map<PlaybookInvocationState, GearsItem>();
+    function pair(
+      item: GearsItem,
+      seen: Set<PlaybookInvocationState>,
+    ): boolean {
+      for (const options of choices.get(item)!) {
+        const free = options.find((state) => !paired.has(state));
+        if (free) {
+          paired.set(free, item);
+          return true;
+        }
+        for (const state of options) {
+          if (seen.has(state)) continue;
+          seen.add(state);
+          if (pair(paired.get(state)!, seen)) {
+            paired.set(state, item);
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+    // Preserve declaration order among equivalent choices. Only unmatched
+    // pairs after maximum matching have an unavoidable text contradiction.
+    for (const item of group) pair(item, new Set());
+    for (const [state, item] of paired) addPlaybookMatch(item, state);
+    const unmatched = states.filter((state) => !paired.has(state));
+    for (const item of group) {
+      if (playbookMatchesByItem.has(item)) continue;
+      const state = unmatched.shift();
+      if (state !== undefined) addPlaybookMatch(item, state);
+    }
+  }
+
+  // An opaque target may cover a remaining literal item. Keep this prospective
+  // pairing informational while still reporting an actual cardinality surplus.
+  const uncertain = new Set<GearsItem>();
+  for (const item of playbookItems) {
+    if (item.playbookIdContext !== undefined || playbookMatchesByItem.has(item))
+      continue;
+    const state = playbookStates.find(
+      (candidate) =>
+        candidate.sourceItem === undefined &&
+        !matchedPlaybookStates.has(candidate) &&
+        candidate.playbookIdContext === undefined &&
+        bindingOf.get(candidate)?.inspected.unknown.has('playbookId'),
+    );
+    if (state !== undefined) {
+      uncertain.add(item);
+      addPlaybookMatch(item, state);
+    }
+  }
+  return {
+    playbookStates,
+    playbookMatchesByItem,
+    playbookItemsByState,
+    matchedPlaybookStates,
+    bindingOf,
+    uncertain,
+  };
+}
+
+function childRelayReport(children: ReturnType<typeof matchPlaybookBindings>): {
+  findings: string[];
+  advisories: string[];
+} {
+  const findings: string[] = [];
+  const advisories: string[] = [];
+  for (const [item, states] of children.playbookMatchesByItem) {
+    if (item.playbookIdContext !== undefined) continue;
+    for (const state of states) {
+      const binding = children.bindingOf.get(state);
+      const unknownTarget =
+        binding?.inspected.unknown.has('playbookId') === true;
+      const checked = checkLiteralChildText(
+        item.prompt,
+        children.uncertain.has(item) || state.playbookIdContext !== undefined
+          ? undefined
+          : binding?.inspected.text,
+      );
+      const prefix = `${item.id}: FSM playbook text `;
+      findings.push(...checked.findings.map((finding) => prefix + finding));
+      advisories.push(...checked.advisories.map((finding) => prefix + finding));
+      if (unknownTarget && checked.advisories.length === 0)
+        advisories.push(
+          `${item.id}: FSM playbook target could not be established from the effective invocation`,
+        );
+    }
+  }
+  return { findings, advisories };
 }
 
 /** Module-level schema-3 declarations needed beside the machine config. */
@@ -1558,28 +1772,44 @@ export interface GearsFsmConformanceOptions {
   concurrentRoleSets?: unknown;
   /** Reviewed artifact schema for roleless non-controller machines. */
   artifactSchema?: 1 | 3;
+  /** Exact source supplied by the artifact loader for this machine revision. */
+  sourceText?: string;
 }
 
-/** Conservative synchronous check; no reached-context evidence is assumed. */
+/** Return only demonstrated conformance defects. */
 export function checkGearsFsmConformance(
   gears: string,
   config: MachineConfigLike,
   options: GearsFsmConformanceOptions = {},
 ): string[] {
-  return gearsFsmConformance(gears, config, options);
+  return prepareGearsFsmConformance(gears, config, options).findings;
 }
 
-/** Structural findings plus binding-local work for the shared bounded replay. */
+/** Classify conformance defects independently of unproved literal relays. */
 export function prepareGearsFsmConformance(
   gears: string,
   config: MachineConfigLike,
   options: GearsFsmConformanceOptions = {},
-): { findings: string[]; literalChecks: ReachedLiteralChildChecks } {
-  const literalChecks = new ReachedLiteralChildChecks();
-  return {
-    findings: gearsFsmConformance(gears, config, options, literalChecks),
-    literalChecks,
-  };
+): { findings: string[]; advisories: string[] } {
+  return gearsFsmConformance(gears, config, options);
+}
+
+/** Check literal relays at a supplied-FSM boundary without rechecking GEARS conformance. */
+export function checkGearsFsmChildRelays(
+  gears: string,
+  fsm: unknown,
+  options: { sourceText?: string; onAdvisory?: (finding: string) => void } = {},
+): string[] {
+  const items = parseGearsItems(gears);
+  const children = matchPlaybookBindings(
+    items,
+    findMachineConfig(fsm),
+    options.sourceText,
+    false,
+  );
+  const { findings, advisories } = childRelayReport(children);
+  advisories.forEach((finding) => options.onAdvisory?.(finding));
+  return findings;
 }
 
 /** Exact action guards of Playbook 10's controller decision result. */
@@ -1680,7 +1910,11 @@ export function checkFsmChildSuspension(config: MachineConfigLike): string[] {
     typeof tags === 'string'
       ? tags === 'playbook.busy'
       : tags?.includes('playbook.busy') === true;
-  return enumeratePlaybookBindings(config).flatMap(({ node, state }) => {
+  return playbookInvocations(config).flatMap(({ node, invoke }) => {
+    const dataId = ownChildData(ownChildData(invoke, 'input'), 'stateId');
+    const stateId = isNonEmptyString(dataId)
+      ? dataId
+      : publicStateId(node, undefined);
     const locations = [
       ...(busy(config.tags) ? ['machine root'] : []),
       ...nodes
@@ -1695,7 +1929,7 @@ export function checkFsmChildSuspension(config: MachineConfigLike): string[] {
     return locations.length === 0
       ? []
       : [
-          `FSM playbook state ${state.stateId}: playbook.busy on ${locations.join(', ')} prevents returning a suspended child call; remove that tag from the call state and its ancestors`,
+          `FSM playbook state ${stateId}: playbook.busy on ${locations.join(', ')} prevents returning a suspended child call; remove that tag from the call state and its ancestors`,
         ];
   });
 }
@@ -1712,13 +1946,9 @@ export function checkFsmChildSuspension(config: MachineConfigLike): string[] {
 function gearsFsmConformance(
   gears: string,
   config: MachineConfigLike,
-  options: GearsFsmConformanceOptions = {},
-  reached?: ReachedLiteralChildChecks,
-): string[] {
+  options: GearsFsmConformanceOptions,
+): { findings: string[]; advisories: string[] } {
   const items = parseGearsItems(gears);
-  // Every comparison below reads a state's sourceItem in its GEARS item's own
-  // spelling; the original playbook bindings stay for reached-input replay,
-  // which compares the FSM's own spelling with the runtime input.
   const citation = gearsSourceItemResolver(items);
   const roleContract = inspectGearsRoleContract(gears);
   const controller = isControllerMachine(config);
@@ -1751,48 +1981,25 @@ function gearsFsmConformance(
       .filter(({ pinActor }) => pinActor)
       .map(({ state }) => state),
   );
-  const playbookBindings = enumeratePlaybookBindings(config);
-  const playbookStates = playbookBindings.map(({ state }) =>
-    state.sourceItem === undefined
-      ? state
-      : { ...state, sourceItem: citation.resolve(state.sourceItem) },
+  const children = matchPlaybookBindings(
+    items,
+    config,
+    options.sourceText,
+    true,
   );
-  const playbookBindingOf = new Map(
-    playbookStates.map((state, index) => [state, playbookBindings[index]]),
-  );
-  const initialContext = initialMachineContext(config);
-  const literalChecks = new Map<
-    PlaybookInvocationState,
-    Map<string, string | undefined>
-  >();
-  const literalFinding = (
-    item: GearsItem,
-    state: PlaybookInvocationState,
-  ): string | undefined => {
-    let checked = literalChecks.get(state);
-    if (checked === undefined) literalChecks.set(state, (checked = new Map()));
-    if (!checked.has(item.prompt)) {
-      const binding = playbookBindingOf.get(state);
-      const staticCheck =
-        binding !== undefined && reached === undefined
-          ? literalPlaybookTextFinding(item.prompt, binding, initialContext)
-          : undefined;
-      checked.set(
-        item.prompt,
-        binding === undefined
-          ? 'has no inspectable invocation'
-          : reached !== undefined
-            ? reached.check(item, binding, initialContext)
-            : (staticCheck?.finding ?? staticCheck?.pending),
-      );
-    }
-    return checked.get(item.prompt);
-  };
+  const {
+    playbookStates,
+    playbookMatchesByItem,
+    playbookItemsByState,
+    matchedPlaybookStates,
+    bindingOf,
+  } = children;
+  const relayReport = childRelayReport(children);
   const scriptStates = enumerateScriptStates(config).map((state) => ({
     ...state,
     sourceItem: citation.resolve(state.sourceItem),
   }));
-  const findings: string[] = [...citation.findings];
+  const findings: string[] = [...citation.findings, ...relayReport.findings];
 
   if (
     typeof config.meta === 'object' &&
@@ -1878,121 +2085,6 @@ function gearsFsmConformance(
     else matched.push(state);
   }
 
-  const playbookItems = items.filter(isPlaybookItem);
-  const matchedPlaybookStates = new Set<PlaybookInvocationState>();
-  const playbookMatchesByItem = new Map<GearsItem, PlaybookInvocationState[]>();
-  const playbookItemsByState = new Map<PlaybookInvocationState, string[]>();
-  const addPlaybookMatch = (
-    item: GearsItem,
-    state: PlaybookInvocationState,
-  ): void => {
-    const matchedStates = playbookMatchesByItem.get(item);
-    if (matchedStates === undefined) {
-      playbookMatchesByItem.set(item, [state]);
-    } else {
-      matchedStates.push(state);
-    }
-    const matchedItems = playbookItemsByState.get(state);
-    if (matchedItems === undefined) {
-      playbookItemsByState.set(state, [item.id]);
-    } else {
-      matchedItems.push(item.id);
-    }
-    matchedPlaybookStates.add(state);
-  };
-
-  // An explicit sourceItem is authoritative, including when its target or text
-  // drifted; retaining that pairing lets conformance report the precise drift.
-  for (const state of playbookStates) {
-    if (state.sourceItem === undefined) continue;
-    for (const item of playbookItems) {
-      if (item.id === state.sourceItem) addPlaybookMatch(item, state);
-    }
-  }
-
-  // The PlaybookInput contract does not require sourceItem. Pair otherwise
-  // indistinguishable calls by signature and declaration order, comparing each
-  // signature as a multiset. Equal duplicate cardinalities are conformant;
-  // surplus items or states remain unmatched and are reported below.
-  const itemsBySignature = new Map<string, GearsItem[]>();
-  for (const item of playbookItems) {
-    if ((playbookMatchesByItem.get(item)?.length ?? 0) > 0) continue;
-    const key = gearsPlaybookSignature(item);
-    const grouped = itemsBySignature.get(key);
-    if (grouped === undefined) itemsBySignature.set(key, [item]);
-    else grouped.push(item);
-  }
-  const statesBySignature = new Map<string, PlaybookInvocationState[]>();
-  for (const state of playbookStates) {
-    if (state.sourceItem !== undefined) continue;
-    const key = statePlaybookSignature(state);
-    const grouped = statesBySignature.get(key);
-    if (grouped === undefined) statesBySignature.set(key, [state]);
-    else grouped.push(state);
-  }
-  for (const [key, groupedItems] of itemsBySignature) {
-    const groupedStates = statesBySignature.get(key) ?? [];
-    const pairs = Math.min(groupedItems.length, groupedStates.length);
-    for (let index = 0; index < pairs; index += 1) {
-      addPlaybookMatch(groupedItems[index], groupedStates[index]);
-    }
-  }
-
-  // Composed literal inputs have no static text signature. The optional
-  // sourceItem remains optional: match otherwise unbound calls by their whole
-  // observable template, never by guessed context-field names.
-  for (const item of playbookItems) {
-    if (item.playbookIdContext !== undefined || playbookMatchesByItem.has(item))
-      continue;
-    const state = playbookStates.find((candidate) => {
-      if (
-        candidate.sourceItem !== undefined ||
-        matchedPlaybookStates.has(candidate) ||
-        candidate.playbookIdContext !== undefined ||
-        candidate.playbookId !== item.playbookId
-      )
-        return false;
-      // Unproved pairs cannot establish sourceItem-less one-to-one binding.
-      const { finding, pending } = literalPlaybookTextFinding(
-        item.prompt,
-        playbookBindingOf.get(candidate)!,
-        initialContext,
-      );
-      return finding === undefined && pending === undefined;
-    });
-    if (state !== undefined) addPlaybookMatch(item, state);
-  }
-
-  if (reached !== undefined) {
-    // A unique literal target can provisionally identify a legacy child call.
-    // The composed text still requires static or reached template evidence.
-    const unmatched = playbookItems.filter(
-      (item) =>
-        item.playbookIdContext === undefined &&
-        !playbookMatchesByItem.has(item),
-    );
-    for (const item of unmatched) {
-      if (
-        unmatched.some(
-          (other) => other !== item && other.playbookId === item.playbookId,
-        )
-      )
-        continue;
-      const candidates = playbookStates.filter(
-        (state) =>
-          state.sourceItem === undefined &&
-          state.playbookIdContext === undefined &&
-          state.playbookId === item.playbookId &&
-          !matchedPlaybookStates.has(state),
-      );
-      if (
-        candidates.length === 1 &&
-        typeof playbookBindingOf.get(candidates[0])?.invoke.input === 'function'
-      )
-        addPlaybookMatch(item, candidates[0]);
-    }
-  }
-
   for (const item of items) {
     if (isDeclarativeItem(item)) {
       // A requirement or test item maps to no leaf; only machine syntax that
@@ -2029,14 +2121,13 @@ function gearsFsmConformance(
           );
         }
       } else {
-        if (state.playbookId !== item.playbookId) {
+        if (
+          !bindingOf.get(state)?.inspected.unknown.has('playbookId') &&
+          state.playbookId !== item.playbookId
+        ) {
           findings.push(
             `${item.id}: FSM playbook "${state.playbookId ?? ''}" is not GEARS playbook "${item.playbookId ?? ''}"`,
           );
-        }
-        const textFinding = literalFinding(item, state);
-        if (textFinding !== undefined) {
-          findings.push(`${item.id}: FSM playbook text ${textFinding}`);
         }
       }
       continue;
@@ -2145,7 +2236,9 @@ function gearsFsmConformance(
     id: string,
   ): string =>
     `${kind} ${state.stateId} cites declarative GEARS item ${id}, which has no \`Captain shall\` acting clause`;
-  const playbookItemIds = new Set(playbookItems.map((item) => item.id));
+  const playbookItemIds = new Set(
+    items.filter(isPlaybookItem).map((item) => item.id),
+  );
   const scriptItemIds = new Set(
     items.filter((item) => item.actor === 'script').map((item) => item.id),
   );
@@ -2222,7 +2315,7 @@ function gearsFsmConformance(
       );
     }
   }
-  return findings;
+  return { findings, advisories: relayReport.advisories };
 }
 
 /*
@@ -2372,7 +2465,7 @@ function invokeSource(src: unknown): string | null {
 export function pinIntrospection(config: MachineConfigLike): IntrospectionPins {
   const nodes = walkStateNodes(config);
   const captainBindings = enumerateCaptainBindings(config);
-  const playbookBindings = enumeratePlaybookBindings(config);
+  const playbookBindings = enumeratePlaybookBindings(config, 'introspection');
   const invokingPaths = new Set([
     ...captainBindings.map(({ node }) => node.statePath),
     ...playbookBindings.map(({ node }) => node.statePath),
@@ -2385,11 +2478,7 @@ export function pinIntrospection(config: MachineConfigLike): IntrospectionPins {
       ...(binding.state.statePath !== undefined
         ? { path: binding.state.statePath }
         : {}),
-      // Captain-binding enumeration never yields `script`; the widened
-      // CaptainState union exists only for coverage-driving views.
-      ...(binding.pinActor && binding.state.actor !== 'script'
-        ? { actor: binding.state.actor }
-        : {}),
+      ...(binding.pinActor ? { actor: binding.state.actor } : {}),
       sourceItem: binding.state.sourceItem,
       player: binding.state.player,
       ...(binding.state.role !== undefined ? { role: binding.state.role } : {}),
@@ -3801,809 +3890,6 @@ function boundedJsonSnippet(value: string, offset: number): string {
   return JSON.stringify(value.slice(offset, offset + 24));
 }
 
-/** Literal-child probes keep record containers and observe scalar paths only.
- * Virtual absent leaves do not add keys to unrelated typed records. */
-function literalScalarContext(
-  base: Record<string, unknown>,
-  values: Record<string, string>,
-  reads?: Set<string>,
-  virtualPresence = true,
-  capture?: (record: Record<string, unknown>) => void,
-  structures?: Set<string>,
-  aliases?: ReadonlyMap<object, object>,
-  captureStructure?: (field: string) => void,
-  observeRead?: (
-    path: readonly string[],
-    value: unknown,
-    presence?: true,
-  ) => void,
-): { context: Record<string, unknown>; failure: () => string | undefined } {
-  let failure: string | undefined;
-  const wrapped = new Map<object, Record<string, unknown>>();
-  const isRecord = (value: unknown): value is Record<string, unknown> =>
-    typeof value === 'object' &&
-    value !== null &&
-    !nodeTypes.isProxy(value) &&
-    (Object.getPrototypeOf(value) === Object.prototype ||
-      Object.getPrototypeOf(value) === null);
-  const wrap = (
-    record: Record<string, unknown>,
-    path: string[],
-    ancestors: Set<object>,
-  ): Record<string, unknown> => {
-    if (nodeTypes.isProxy(record)) {
-      failure ??= 'proxy record';
-      return {};
-    }
-    if (path.length > 32 || ancestors.has(record)) {
-      failure ??=
-        path.length > 32
-          ? 'record reads exceed 32 levels'
-          : 'cyclic record reads';
-      return record;
-    }
-    const prior = wrapped.get(record);
-    if (prior !== undefined) return prior;
-    capture?.(record);
-    const seen = new Set([...ancestors, record]);
-    const copy = Object.create(Object.getPrototypeOf(record)) as Record<
-      string,
-      unknown
-    >;
-    for (const key of Reflect.ownKeys(record)) {
-      const descriptor = Object.getOwnPropertyDescriptor(record, key)!;
-      // Keep own keys/prototypes, without a __proto__ assignment or a frozen
-      // source descriptor preventing a nested observational proxy.
-      Object.defineProperty(copy, key, { ...descriptor, configurable: true });
-    }
-    const proxy = new Proxy(copy, {
-      get(target, property) {
-        const value = Reflect.get(target, property);
-        if (typeof property !== 'string') return value;
-        const nested = [...path, property];
-        // A path is an opaque observation identity, never a placeholder name.
-        const field = JSON.stringify(nested);
-        observeRead?.(nested, value);
-        if (value === undefined || typeof value === 'string') reads?.add(field);
-        if (Object.hasOwn(values, field)) return values[field];
-        if (value !== null && typeof value === 'object') {
-          if (nodeTypes.isProxy(value)) {
-            failure ??= 'proxy record';
-            return value;
-          }
-          if (Array.isArray(value) || isRecord(value)) {
-            if (structures !== undefined && !structures.has(field)) {
-              structures.add(field);
-              captureStructure?.(field);
-            }
-          }
-          const alias = aliases?.get(value);
-          if (alias !== undefined) return alias;
-        }
-        return isRecord(value) ? wrap(value, nested, seen) : value;
-      },
-      has(target, property) {
-        if (typeof property === 'string')
-          observeRead?.([...path, property], undefined, true);
-        return virtualPresence || Reflect.has(target, property);
-      },
-    });
-    wrapped.set(record, proxy);
-    return proxy;
-  };
-  return { context: wrap(base, [], new Set()), failure: () => failure };
-}
-
-/** One diagnostic for every unproved expanded composition (verification-39). */
-const UNPROVED_CHILD_COMPOSITION =
-  'could not prove the complete expanded GEARS child-input composition; check literal text, relay substitution/quoting/omission, canonical compact JSON for structured relays, and comma-joined string lists';
-
-/** One invocation rendered an empty labelled relay line both ways (DR-067). */
-const MIXED_EMPTY_LABELLED_RELAYS =
-  'mixes kept and omitted empty labelled child-input relay lines';
-
-interface StaticLiteralChildCheck {
-  finding?: string;
-  pending?: string;
-  pendingRelays?: ReadonlySet<string>;
-}
-
-interface StaticChildSlot {
-  token: string;
-  quoted: boolean;
-  standalone: boolean;
-  value?: string;
-}
-
-function staticChildSlotMatches(slot: StaticChildSlot, value: string): boolean {
-  if (slot.standalone && value === '') return slot.value === undefined;
-  return slot.quoted
-    ? literalChildTextMatches(quotedChildPayload(value), slot.value)
-    : slot.value === value;
-}
-
-/** Match literal segments independently of slot correctness, including repetitions.
- * Opaque slot contents and omitted lines can locate segments, but prove no mapping. */
-function matchStaticChildSlots(
-  prompt: string,
-  text: string,
-  forms: readonly string[],
-  allowOpaque: boolean,
-): StaticChildSlot[] | 'limit' | undefined {
-  type Part = { literal: string } | { slot: number } | { omitTo: number };
-  const parts: Part[] = [];
-  const slots: StaticChildSlot[] = [];
-  for (const line of prompt.split(/(?<=\n)/)) {
-    const standalone = STANDALONE_RELAY_LINE.test(line);
-    const optional =
-      standalone || LABELLED_RELAY_LINE.test(line) ? { omitTo: 0 } : undefined;
-    if (optional !== undefined) parts.push(optional);
-    let offset = 0;
-    for (const match of line.matchAll(PLACEHOLDER)) {
-      parts.push({ literal: line.slice(offset, match.index) });
-      parts.push({ slot: slots.length });
-      slots.push({
-        token: match[0],
-        quoted: line.startsWith('> '),
-        standalone,
-      });
-      offset = match.index + match[0].length;
-    }
-    parts.push({ literal: line.slice(offset) });
-    if (optional !== undefined) optional.omitTo = parts.length;
-  }
-  interface Position {
-    part: number;
-    offset: number;
-    slots: Map<number, string>;
-  }
-  const todo: Position[] = [{ part: 0, offset: 0, slots: new Map() }];
-  let steps = 0;
-  while (todo.length > 0 && steps++ < 4096) {
-    const current = todo.pop()!;
-    const part = parts[current.part];
-    if (part === undefined) {
-      if (current.offset === text.length)
-        return slots.map((slot, index) => ({
-          ...slot,
-          value: current.slots.get(index),
-        }));
-      continue;
-    }
-    const next = current.part + 1;
-    if ('literal' in part) {
-      if (text.startsWith(part.literal, current.offset))
-        todo.push({
-          ...current,
-          part: next,
-          offset: current.offset + part.literal.length,
-        });
-      continue;
-    }
-    if ('omitTo' in part) {
-      todo.push({ ...current, part: part.omitTo }, { ...current, part: next });
-      continue;
-    }
-    const following = parts[next];
-    const suffix =
-      following !== undefined && 'literal' in following
-        ? following.literal
-        : '';
-    const ends = new Set<number>();
-    if (allowOpaque && suffix !== '') {
-      const end = text.indexOf(suffix, current.offset);
-      if (end >= 0) ends.add(end);
-    } else if (allowOpaque && next === parts.length - 1) {
-      ends.add(text.length);
-    }
-    const slot = slots[part.slot];
-    for (const form of new Set([...forms, slot.token, ''])) {
-      const expected = slot.quoted
-        ? quotedChildPayload(form)
-        : { text: form, optionalSpaces: [] };
-      for (const end of literalChildTextEnds(expected, text, current.offset))
-        if (text.startsWith(suffix, end)) ends.add(end);
-    }
-    for (const end of ends)
-      todo.push({
-        part: next,
-        offset: end,
-        slots: new Map(current.slots).set(
-          part.slot,
-          text.slice(current.offset, end),
-        ),
-      });
-  }
-  return todo.length > 0 ? 'limit' : undefined;
-}
-
-/** Verify the FSM-owned composer; child inputs reach the bridge already rendered. */
-function literalPlaybookTextFinding(
-  prompt: string,
-  binding: PlaybookBinding,
-  initial: Record<string, unknown> | undefined,
-): StaticLiteralChildCheck {
-  const input = binding.invoke.input;
-  const lines = prompt.split(/(?<=\n)/);
-  const requiredRelays = requiredChildRelays(lines);
-  const unresolved = (token: string): string =>
-    `leaves quoted child-input relay ${token} unresolved`;
-  if (typeof input !== 'function') {
-    if (binding.state.text !== prompt)
-      return {
-        finding: 'does not preserve the complete GEARS child-input template',
-      };
-    const token = requiredRelays.values().next().value;
-    return token === undefined ? {} : { finding: unresolved(token) };
-  }
-  let matchingLimit = false;
-  const pending = (
-    reason?: string,
-    pendingRelays?: ReadonlySet<string>,
-  ): StaticLiteralChildCheck => ({
-    pending: [
-      UNPROVED_CHILD_COMPOSITION,
-      ...(reason === undefined ? [] : [reason]),
-      ...(matchingLimit
-        ? ['static template matching exceeded 4096 steps']
-        : []),
-    ].join('; '),
-    pendingRelays,
-  });
-  const base = initial ?? {};
-  const fields = new Set<string>();
-  const reads = new Map<string, { value: unknown; path: readonly string[] }>();
-  let hasPresenceRead = false;
-  const probe = (values: Record<string, string>) => {
-    const observed = literalScalarContext(
-      base,
-      values,
-      fields,
-      false,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      (path, value, presence) => {
-        if (presence) {
-          hasPresenceRead = true;
-        } else {
-          reads.set(JSON.stringify(path), { value, path });
-        }
-      },
-    );
-    const result = invocationInput(binding.invoke, observed.context);
-    const failure = observed.failure();
-    return {
-      failure,
-      text:
-        failure === undefined &&
-        'value' in result &&
-        result.value.playbookId === binding.state.playbookId &&
-        result.value.stateId === binding.state.stateId &&
-        typeof result.value.text === 'string'
-          ? result.value.text
-          : undefined,
-    };
-  };
-  const baseline = probe({});
-  if (baseline.failure !== undefined)
-    return pending(`unsupported composition (${baseline.failure})`);
-  let values: Record<string, string> = {};
-  let primary = baseline;
-  for (let pass = 1; pass < 4; pass++) {
-    if (reads.size > 128)
-      return pending('unsupported composition (more than 128 context reads)');
-    const before = fields.size;
-    values = Object.fromEntries(
-      [...fields].map((field) => [field, sentinelFor(field)]),
-    );
-    primary = probe(values);
-    if (primary.failure !== undefined)
-      return pending(`unsupported composition (${primary.failure})`);
-    if (fields.size === before) break;
-    if (pass === 3)
-      return pending(
-        'unsupported composition (context reads did not stabilize in four probes)',
-      );
-  }
-  if (reads.size > 128)
-    return pending('unsupported composition (more than 128 context reads)');
-  if (primary.text === undefined || baseline.text === undefined)
-    return pending('input evaluation or literal identity changed');
-  const formsOf = (values: readonly string[]) =>
-    values.flatMap((value) => [value, JSON.stringify(value)]);
-  const originals = [...reads.values()].flatMap(({ value }) =>
-    typeof value === 'string' ? [value] : [],
-  );
-  const forms = [...formsOf(originals), '[]', '{}'];
-  const match = (
-    text: string | undefined,
-    values: Record<string, string> = {},
-  ) => {
-    if (text === undefined) return undefined;
-    const recognized = [...forms, ...formsOf(Object.values(values))];
-    const result =
-      matchStaticChildSlots(prompt, text, recognized, false) ??
-      matchStaticChildSlots(prompt, text, recognized, true);
-    if (result === 'limit') {
-      matchingLimit = true;
-      return undefined;
-    }
-    return result;
-  };
-  const initialSlots = match(baseline.text);
-  const slots = match(primary.text, values);
-  if (initialSlots === undefined || slots === undefined) return pending();
-
-  const traced = new Map<string, { field: string; encoded: boolean }>(
-    Object.entries(values).flatMap(([field, value]) => [
-      [value, { field, encoded: false }] as const,
-      [JSON.stringify(value), { field, encoded: true }] as const,
-    ]),
-  );
-  const traceOf = (value: string | undefined) =>
-    value === undefined ? undefined : traced.get(value);
-  const relayed = new Set(
-    slots.flatMap(({ value }) => traceOf(value)?.field ?? []),
-  );
-  const parentPaths = new Set(
-    [...reads.values()].flatMap(({ path }) =>
-      path.slice(1).map((_, index) => JSON.stringify(path.slice(0, index + 1))),
-    ),
-  );
-  const hasControl = () =>
-    hasPresenceRead ||
-    [...reads.keys()].some(
-      (field) => !relayed.has(field) && !parentPaths.has(field),
-    );
-  const soloProbes = new Map<string, StaticChildSlot[] | undefined>();
-  const isolated = (
-    field: string,
-    index: number,
-    encoded: boolean,
-  ): boolean => {
-    const original = reads.get(field)?.value;
-    if (
-      hasControl() ||
-      typeof original !== 'string' ||
-      !staticChildSlotMatches(
-        initialSlots[index],
-        encoded ? JSON.stringify(original) : original,
-      )
-    )
-      return false;
-    if (!soloProbes.has(field)) {
-      const variant = { [field]: values[field] };
-      soloProbes.set(field, match(probe(variant).text, variant));
-    }
-    return (
-      !hasControl() &&
-      soloProbes.get(field)?.[index]?.value === slots[index].value
-    );
-  };
-
-  const mapping = new Map<string, string>();
-  const first = new Map<string, number>();
-  const findings = new Set<string>();
-  const pendingRelays = new Set<string>();
-  for (const [index, { token, value }] of slots.entries()) {
-    const trace = traceOf(value);
-    const previous = first.get(token);
-    if (previous === undefined) first.set(token, index);
-    if (previous !== undefined && slots[previous].value !== value) {
-      const previousTrace = traceOf(slots[previous].value);
-      const independent = (slot: number, observed: typeof trace): boolean =>
-        observed === undefined
-          ? slots[slot].value === token && initialSlots[slot].value === token
-          : isolated(observed.field, slot, observed.encoded);
-      if (
-        !hasControl() &&
-        independent(previous, previousTrace) &&
-        independent(index, trace)
-      )
-        findings.add(`uses inconsistent context substitutions for ${token}`);
-      else pendingRelays.add(token);
-    } else if (trace?.encoded) {
-      if (isolated(trace.field, index, true))
-        findings.add(
-          `JSON-encodes initialized string substitution for ${token}`,
-        );
-      else pendingRelays.add(token);
-    } else if (trace !== undefined) {
-      mapping.set(token, trace.field);
-    } else if (value !== token || requiredRelays.has(token)) {
-      if (
-        !hasControl() &&
-        value === token &&
-        initialSlots[index].value === token
-      )
-        findings.add(unresolved(token));
-      else pendingRelays.add(token);
-    }
-  }
-  if (findings.size > 0 || pendingRelays.size > 0) {
-    return {
-      finding: findings.size === 0 ? undefined : [...findings].join('; '),
-      ...(pendingRelays.size === 0
-        ? {}
-        : pending(
-            `${[...pendingRelays].map((token) => `relay ${token}`).join(', ')} needs reached evidence`,
-            pendingRelays,
-          )),
-    };
-  }
-  const multilineFields = new Set(
-    [...requiredRelays].flatMap((token) => mapping.get(token) ?? []),
-  );
-  const tokens = [...new Set(slots.map(({ token }) => token))].join(' ');
-  const payloads = Object.fromEntries(
-    [...fields].map((field) => [
-      field,
-      `«${field}:literal» $& $$ $\x60 $' ${tokens}` +
-        (multilineFields.has(field) ? LITERAL_CHILD_PROBE_CONTINUATIONS : ''),
-    ]),
-  );
-  // Compare established initial string slots even if other slots have no
-  // initial value. A control can select different slot text before probing.
-  for (const slot of initialSlots) {
-    const field = mapping.get(slot.token);
-    const original = field === undefined ? undefined : reads.get(field)?.value;
-    if (typeof original === 'string' && !staticChildSlotMatches(slot, original))
-      return pending(
-        `relay ${slot.token} needs reached evidence`,
-        new Set([slot.token]),
-      );
-  }
-
-  const trial = (
-    values: Record<string, string>,
-    description: string,
-  ): StaticLiteralChildCheck => {
-    const { text } = probe(values);
-    if (
-      literalChildTextMatches(
-        renderLiteralChildTemplate(prompt, mapping, (field) => values[field]),
-        text,
-      )
-    )
-      return {};
-    if (text === undefined || hasControl())
-      return pending(`could not prove ${description}`);
-    const slots = match(text, values);
-    if (slots === undefined) return pending(`could not prove ${description}`);
-    const independent = new Map<string, StaticChildSlot[] | undefined>();
-    const defects = new Set<string>();
-    const unresolved = new Set<string>();
-    for (const [index, slot] of slots.entries()) {
-      const field = mapping.get(slot.token);
-      if (field === undefined || staticChildSlotMatches(slot, values[field]))
-        continue;
-      if (typeof reads.get(field)?.value === 'string' && !hasControl()) {
-        if (!independent.has(field)) {
-          const variant = { [field]: values[field] };
-          independent.set(field, match(probe(variant).text, variant));
-        }
-        const observed = independent.get(field)?.[index];
-        if (
-          !hasControl() &&
-          observed !== undefined &&
-          observed.value === slot.value
-        ) {
-          defects.add(slot.token);
-          continue;
-        }
-      }
-      unresolved.add(slot.token);
-    }
-    return {
-      finding:
-        defects.size === 0
-          ? undefined
-          : `does not preserve ${description} for ${[...defects].join(', ')}`,
-      ...(defects.size === 0 || unresolved.size > 0
-        ? pending(
-            `could not prove ${description}`,
-            unresolved.size === 0 ? undefined : unresolved,
-          )
-        : {}),
-    };
-  };
-  const substitutions = trial(
-    payloads,
-    'literal substitutions and quoted continuation lines',
-  );
-  if (
-    substitutions.finding !== undefined ||
-    substitutions.pending !== undefined
-  )
-    return substitutions;
-
-  const emptyFields = lines.flatMap((line) => {
-    const token = STANDALONE_RELAY_LINE.exec(line)?.[1];
-    return token === undefined ? [] : (mapping.get(token) ?? []);
-  });
-  if (emptyFields.length > 0) {
-    const emptyValues = {
-      ...payloads,
-      ...Object.fromEntries(emptyFields.map((field) => [field, ''])),
-    };
-    return trial(emptyValues, 'source-defined empty standalone relay omission');
-  }
-  return {};
-}
-
-/** A complete relay line of a child-input template, with its separator. */
-const STANDALONE_RELAY_LINE = /^> (<[^\s<>`]{1,60}>)(?:\r?\n)?$/;
-const LABELLED_RELAY_LINE = /^> [^<>\r\n]+: (<[^\s<>`]{1,60}>)(?:\r?\n)?$/;
-const LITERAL_CHILD_PROBE_CONTINUATIONS =
-  '\n\nsecond\r\n\r\n \t\n \t\r\nlast\r\n';
-
-function requiredChildRelays(lines: readonly string[]): Set<string> {
-  return new Set(
-    lines.flatMap(
-      (line) =>
-        STANDALONE_RELAY_LINE.exec(line)?.[1] ??
-        LABELLED_RELAY_LINE.exec(line)?.[1] ??
-        [],
-    ),
-  );
-}
-
-interface LiteralChildText {
-  text: string;
-  /** Offsets in the rendered text of spaces permitted on empty continuations. */
-  optionalSpaces: number[];
-}
-
-function quotedChildPayload(value: string): LiteralChildText {
-  const optionalSpaces: number[] = [];
-  let inserted = 0;
-  const text = value.replace(/\r?\n/g, (separator, offset: number) => {
-    const next = offset + separator.length;
-    if (
-      next === value.length ||
-      value.startsWith('\n', next) ||
-      value.startsWith('\r\n', next)
-    )
-      optionalSpaces.push(next + inserted + 1);
-    inserted += 2;
-    return `${separator}> `;
-  });
-  return { text, optionalSpaces };
-}
-
-/** Match an exact prefix, allowing the optional space after each empty marker.
- * Before the next optional space the required segment ends in `>`, so at most
- * one starting offset matches it. Only the final segment can match both. */
-function literalChildTextEnds(
-  expected: LiteralChildText,
-  actual: string,
-  offset = 0,
-): number[] {
-  let start = 0;
-  let candidates = [offset];
-  for (const end of expected.optionalSpaces) {
-    const chunk = expected.text.slice(start, end);
-    const match = candidates.find((candidate) =>
-      actual.startsWith(chunk, candidate),
-    );
-    if (match === undefined) return [];
-    const next = match + chunk.length;
-    candidates = actual[next] === ' ' ? [next + 1, next] : [next];
-    start = end + 1;
-  }
-  const last = expected.text.slice(start);
-  return candidates.flatMap((candidate) =>
-    actual.startsWith(last, candidate) ? [candidate + last.length] : [],
-  );
-}
-
-function literalChildTextMatches(
-  expected: LiteralChildText | undefined,
-  actual: unknown,
-): boolean {
-  return (
-    typeof actual === 'string' &&
-    expected !== undefined &&
-    (expected.text === actual ||
-      (expected.optionalSpaces.length > 0 &&
-        literalChildTextEnds(expected, actual).includes(actual.length)))
-  );
-}
-
-function includesLiteralChildPayload(text: string, value: string): boolean {
-  if (text.includes(value)) return true;
-  if (!value.includes('\n')) return false;
-  const quoted = quotedChildPayload(value);
-  const first = quoted.text.slice(0, quoted.optionalSpaces[0]);
-  for (
-    let start = text.indexOf(first);
-    start !== -1;
-    start = text.indexOf(first, start + 1)
-  ) {
-    if (literalChildTextEnds(quoted, text, start).length > 0) return true;
-  }
-  return false;
-}
-
-/** Exact whole-template renderer shared by initial and reached-case proofs.
- * An empty standalone relay line is always omitted; an empty labelled one is
- * kept with its label, or omitted too where a reached invocation does so. */
-function renderLiteralChildTemplate(
-  prompt: string,
-  mapping: ReadonlyMap<string, string>,
-  valueOf: (field: string) => unknown,
-  omitEmptyLabels = false,
-): LiteralChildText | undefined {
-  if (
-    [...mapping.values()].some((field) => {
-      const value = valueOf(field);
-      return value !== undefined && typeof value !== 'string';
-    })
-  )
-    return undefined;
-  const empty = (token: string | undefined): boolean => {
-    const field = token === undefined ? undefined : mapping.get(token);
-    return (
-      field !== undefined &&
-      (valueOf(field) === undefined || valueOf(field) === '')
-    );
-  };
-  // Whether a labelled line is omitted after the last line kept with content.
-  let trailing = false;
-  const kept = prompt.split(/(?<=\n)/).filter((line) => {
-    if (empty(STANDALONE_RELAY_LINE.exec(line)?.[1])) return false;
-    if (omitEmptyLabels && empty(LABELLED_RELAY_LINE.exec(line)?.[1])) {
-      trailing = true;
-      return false;
-    }
-    if (!/^\r?\n$/.test(line)) trailing = false;
-    return true;
-  });
-  // The blank lines such an omission leaves at the end go with it (DR-067).
-  const template = trailing
-    ? kept.join('').replace(/(?:\r?\n)+$/, '')
-    : kept.join('');
-  let text = '';
-  let cursor = 0;
-  const optionalSpaces: number[] = [];
-  for (const { 0: token, index: offset } of template.matchAll(PLACEHOLDER)) {
-    const field = mapping.get(token);
-    if (field === undefined) continue;
-    const value = (valueOf(field) ?? '') as string;
-    text += template.slice(cursor, offset);
-    if (template.startsWith('> ', template.lastIndexOf('\n', offset - 1) + 1)) {
-      const quoted = quotedChildPayload(value);
-      for (const space of quoted.optionalSpaces)
-        optionalSpaces.push(text.length + space);
-      text += quoted.text;
-    } else text += value;
-    cursor = offset + token.length;
-  }
-  return { text: text + template.slice(cursor), optionalSpaces };
-}
-
-/** A finite provisional match. Omitted lines never constitute mapping evidence.
- * With `omitLabels`, a labelled relay line may be absent as a standalone one
- * may, and the text may end where only blank lines and absent relay lines, one
- * of them labelled, follow a line's content (DR-067). The exact rendering is
- * decided by the reached-case validation, never by this match. */
-function reachedTemplateMatch(
-  prompt: string,
-  requiredRelays: ReadonlySet<string>,
-  text: string,
-  payloads: readonly string[],
-  fixed: ReadonlyMap<string, string>,
-  omitLabels = false,
-  evidence?: { exhausted?: boolean; token?: string },
-  provedSpellings?: ReadonlySet<string>,
-): Map<string, string> | undefined {
-  type Part =
-    | { literal: string; blank?: boolean }
-    | { token: string; quoted: boolean }
-    | { optional: Part[]; labelled: boolean };
-  const parts: Part[] = [];
-  for (const line of prompt.split(/(?<=\n)/)) {
-    const chunk: Part[] = [];
-    let offset = 0;
-    for (const match of line.matchAll(PLACEHOLDER)) {
-      chunk.push({ literal: line.slice(offset, match.index) });
-      chunk.push({ token: match[0], quoted: line.startsWith('> ') });
-      offset = match.index + match[0].length;
-    }
-    chunk.push({ literal: line.slice(offset), blank: /^\r?\n$/.test(line) });
-    if (STANDALONE_RELAY_LINE.test(line))
-      parts.push({ optional: chunk, labelled: false });
-    else if (omitLabels && LABELLED_RELAY_LINE.test(line))
-      parts.push({ optional: chunk, labelled: true });
-    else parts.push(...chunk);
-  }
-  const droppedTail = (rest: readonly Part[]): boolean =>
-    rest.every(
-      (part) => 'optional' in part || ('literal' in part && part.blank),
-    ) && rest.some((part) => 'optional' in part && part.labelled);
-  let attempts = 0;
-  let furthestMismatch = -1;
-  const walk = (
-    remaining: readonly Part[],
-    offset: number,
-    values: Map<string, string>,
-  ): Map<string, string> | undefined => {
-    if (++attempts > 4096) {
-      if (evidence) evidence.exhausted = true;
-      return undefined;
-    }
-    if (remaining.length === 0)
-      return offset === text.length ? values : undefined;
-    const [part, ...rest] = remaining;
-    if ('literal' in part) {
-      if (text.startsWith(part.literal, offset))
-        return walk(rest, offset + part.literal.length, values);
-      if (evidence && offset > furthestMismatch) {
-        furthestMismatch = offset;
-        evidence.token = undefined;
-      }
-      const content = part.literal.replace(/\r?\n$/, '');
-      return !part.blank &&
-        content !== part.literal &&
-        text.length === offset + content.length &&
-        text.endsWith(content) &&
-        droppedTail(rest)
-        ? values
-        : undefined;
-    }
-    if ('optional' in part)
-      return (
-        walk([...part.optional, ...rest], offset, values) ??
-        walk(rest, offset, values)
-      );
-    const knownValue = values.get(part.token) ?? fixed.get(part.token);
-    // An explicit relay may render its own spelling only as observed data.
-    const candidates =
-      knownValue !== undefined
-        ? [knownValue]
-        : requiredRelays.has(part.token)
-          ? payloads
-          : [part.token, ...payloads];
-    let consumed = false;
-    for (const value of new Set(candidates)) {
-      if (attempts > 4096) break;
-      if (
-        provedSpellings !== undefined &&
-        value === part.token &&
-        requiredRelays.has(part.token) &&
-        !provedSpellings.has(part.token)
-      )
-        continue;
-      const ends =
-        part.quoted && value.includes('\n')
-          ? literalChildTextEnds(quotedChildPayload(value), text, offset)
-          : text.startsWith(value, offset)
-            ? [offset + value.length]
-            : [];
-      for (const end of ends) {
-        consumed ||= end > offset;
-        const found = walk(
-          rest,
-          end,
-          new Map([...values, [part.token, value]]),
-        );
-        if (found !== undefined) return found;
-      }
-    }
-    if (!consumed && evidence && offset >= furthestMismatch) {
-      furthestMismatch = offset;
-      evidence.token = part.token;
-    }
-    return undefined;
-  };
-  return (
-    walk(parts, 0, new Map()) ??
-    (text === '' && droppedTail(parts) ? new Map() : undefined)
-  );
-}
-
 function literalPathValue(
   context: Record<string, unknown>,
   field: string,
@@ -4931,811 +4217,6 @@ function literalJsonUnchanged(facts: LiteralJsonFacts): boolean {
   );
 }
 
-/** A mapped structure's rendering: joined elements for a list, else JSON. */
-function reachedRelayText(
-  work: ReachedLiteralWork,
-  field: string,
-  graph: LiteralJsonGraph | undefined,
-): string | undefined {
-  const value = graph?.values.get(field);
-  return work.lists.has(field) ? value?.list : value?.text;
-}
-
-/** Locate empty tokens whose mapping an earlier case could not establish. */
-function unmappedEmptyRelays(
-  work: ReachedLiteralWork,
-  text: string,
-  valueOf: (field: string) => unknown,
-  evidence: { exhausted?: boolean },
-): string[] {
-  const matched = reachedTemplateMatch(
-    work.item.prompt,
-    work.requiredRelays,
-    text,
-    [''],
-    new Map(
-      [...work.mapping].map(([token, field]) => [
-        token,
-        String(valueOf(field) ?? ''),
-      ]),
-    ),
-    work.emptyLabels !== 'kept',
-    evidence,
-  );
-  return [...(matched ?? [])].flatMap(([token, value]) =>
-    value === '' && !work.mapping.has(token) ? [token] : [],
-  );
-}
-
-interface ReachedLiteralWork {
-  item: GearsItem;
-  binding: PlaybookBinding;
-  requiredRelays: Set<string>;
-  staticPendingRelays?: ReadonlySet<string>;
-  /** Search cutoffs that actually applied to this invocation. */
-  limitations: Set<string>;
-  unverified?: string;
-  mapping: Map<string, string>;
-  structured: Set<string>;
-  /** Fields relayed as a comma-joined string list; never also `structured`. */
-  lists: Set<string>;
-  /** How this invocation renders every empty labelled relay line, once a
-   * reached case or probe has shown which of the two it uses (DR-067). */
-  emptyLabels?: 'kept' | 'omitted';
-  validated: boolean;
-  cases: {
-    context: Record<string, unknown>;
-    text: string;
-    influences: ReadonlySet<string>;
-    structures: ReadonlySet<string>;
-    jsonFacts: LiteralJsonFacts;
-    records: Map<object, PropertyDescriptorMap>;
-    /** Tokens this case left empty while it waited for a list mapping. */
-    awaited: Set<string>;
-  }[];
-  failure?: string;
-}
-
-/** Invocation object identity prevents evidence sharing between sibling calls. */
-export class ReachedLiteralChildChecks {
-  private readonly work = new Map<InvokeLike, ReachedLiteralWork>();
-
-  check(
-    item: GearsItem,
-    binding: PlaybookBinding,
-    initial: Record<string, unknown> | undefined,
-  ): string | undefined {
-    const { finding, pending, pendingRelays } = literalPlaybookTextFinding(
-      item.prompt,
-      binding,
-      initial,
-    );
-    if (pending !== undefined && !this.work.has(binding.invoke))
-      this.work.set(binding.invoke, {
-        item,
-        binding,
-        requiredRelays: requiredChildRelays(item.prompt.split(/(?<=\n)/)),
-        staticPendingRelays: pendingRelays,
-        limitations: new Set(),
-        mapping: new Map(),
-        structured: new Set(),
-        lists: new Set(),
-        validated: false,
-        cases: [],
-      });
-    return finding;
-  }
-
-  pending(): boolean {
-    return [...this.work.keys()].some((invoke) => this.needs(invoke));
-  }
-
-  tracks(invoke: object): boolean {
-    return this.work.has(invoke as InvokeLike);
-  }
-
-  needs(invoke: object): boolean {
-    const work = this.work.get(invoke as InvokeLike);
-    return (
-      work !== undefined &&
-      !work.validated &&
-      work.failure === undefined &&
-      work.unverified === undefined
-    );
-  }
-
-  searchLimited(invoke: object, limitation: string): void {
-    this.work.get(invoke as InvokeLike)?.limitations.add(limitation);
-  }
-
-  inputFailed(invoke: object): void {
-    const work = this.work.get(invoke as InvokeLike);
-    if (work !== undefined)
-      work.failure ??=
-        'could not evaluate the child input at real entry' +
-        (work.requiredRelays.size
-          ? ` for ${[...work.requiredRelays].join(', ')}`
-          : '');
-  }
-
-  observe(
-    invoke: object,
-    context: Record<string, unknown>,
-    actual: Record<string, unknown>,
-  ): void {
-    const work = this.work.get(invoke as InvokeLike);
-    if (
-      work === undefined ||
-      work.failure !== undefined ||
-      work.unverified !== undefined
-    )
-      return;
-    if (work.cases.length >= 64) {
-      work.unverified = 'exhausted 64 pending reached cases';
-      return;
-    }
-    const { binding, item } = work;
-    const fields = new Set<string>();
-    const structures = new Set<string>();
-    const records = new Map<object, PropertyDescriptorMap>();
-    const jsonFacts = new Map<
-      object,
-      { prototype: object | null; extensible: boolean }
-    >();
-    const observed = literalScalarContext(
-      context,
-      {},
-      fields,
-      false,
-      (record) => {
-        if (!records.has(record))
-          records.set(record, Object.getOwnPropertyDescriptors(record));
-      },
-      structures,
-      undefined,
-      (field) => {
-        const snapshot = literalJsonGraph(context, new Set([field]), records);
-        for (const [value, facts] of snapshot?.facts ?? [])
-          if (!jsonFacts.has(value)) jsonFacts.set(value, facts);
-      },
-    );
-    const input = invocationInput(binding.invoke, observed.context);
-    const observationFailure = observed.failure();
-    if (
-      observationFailure !== undefined ||
-      new Set([...fields, ...structures]).size > 128
-    ) {
-      work.unverified =
-        observationFailure ?? 'more than 128 observed context reads';
-      return;
-    }
-    if (!('value' in input)) {
-      work.unverified = 'unsupported reached context observation';
-      return;
-    }
-    if (
-      input.value.text !== actual.text ||
-      input.value.stateId !== actual.stateId ||
-      input.value.playbookId !== actual.playbookId ||
-      typeof actual.text !== 'string' ||
-      actual.stateId !== binding.state.stateId ||
-      actual.playbookId !== binding.state.playbookId ||
-      (binding.state.sourceItem !== undefined &&
-        actual.sourceItem !== binding.state.sourceItem)
-    ) {
-      work.failure =
-        'has unsupported composition (reached input or literal identity changed)';
-      return;
-    }
-    if (!literalRecordsUnchanged(records) || !literalJsonUnchanged(jsonFacts)) {
-      work.failure =
-        'has unsupported composition (observed structured context changed during input)';
-      return;
-    }
-    let inspectionFailure: string | undefined;
-    const structured = literalJsonGraph(
-      context,
-      structures,
-      records,
-      undefined,
-      (reason) => {
-        inspectionFailure = reason;
-      },
-    );
-    if (inspectionFailure !== undefined)
-      work.limitations.add(inspectionFailure);
-    const fieldText = (field: string, graph = structured): unknown =>
-      work.structured.has(field) || work.lists.has(field)
-        ? literalPathValue(context, field, records) === undefined
-          ? undefined
-          : (reachedRelayText(work, field, graph) ?? null)
-        : literalPathValue(context, field, records);
-    const payloads = [...fields].flatMap((field) => {
-      const value = literalPathValue(context, field, records);
-      return value === undefined
-        ? ['']
-        : typeof value === 'string'
-          ? [value]
-          : [];
-    });
-    payloads.push(
-      ...[...(structured?.values.values() ?? [])].map((value) => value.text),
-      // A string list fills a slot as its joined elements, the empty list as
-      // the empty string. A provisional candidate is never mapping evidence.
-      ...[...(structured?.values.values() ?? [])].flatMap(
-        (value) => value.list ?? [],
-      ),
-    );
-    const match = (
-      text: string,
-      candidates: string[],
-      fixed: Map<string, string>,
-      provedSpellings?: ReadonlySet<string>,
-    ): Map<string, string> | undefined => {
-      const evidence: { exhausted?: boolean; token?: string } = {};
-      const result = reachedTemplateMatch(
-        item.prompt,
-        work.requiredRelays,
-        text,
-        candidates,
-        fixed,
-        work.emptyLabels !== 'kept',
-        evidence,
-        provedSpellings,
-      );
-      if (result === undefined) {
-        if (evidence.exhausted)
-          work.unverified = 'exhausted 4,096 reached-template matching steps';
-        else if (inspectionFailure !== undefined)
-          work.unverified = inspectionFailure;
-        else if (provedSpellings !== undefined)
-          work.failure =
-            'prints a required relay unchanged at reached entry without observable substitution' +
-            (evidence.token ? ` when matching ${evidence.token}` : '');
-        else
-          work.failure =
-            'does not preserve the complete expanded GEARS child-input composition at reached entry' +
-            (evidence.token ? ` when matching ${evidence.token}` : '');
-      }
-      return result;
-    };
-    // A provisional match can refute text which has no admissible rendering.
-    // Acceptance still needs a consistent mapping from real reads and probes.
-    const provisional = match(actual.text, payloads, new Map());
-    if (!provisional) return;
-    const provedSpellings = new Set<string>();
-    const tokensFor = (fields: readonly string[]): string => {
-      const tokens = [...work.mapping]
-        .filter(([, field]) => fields.includes(field))
-        .map(([token]) => token);
-      return tokens.length ? ` for ${tokens.join(', ')}` : '';
-    };
-    const influences = new Set<string>();
-    const acceptMapping = (
-      token: string,
-      field: string,
-      kind: 'scalar' | 'json' | 'list',
-    ): boolean => {
-      const previous = work.mapping.get(token);
-      if (previous === undefined && work.validated) {
-        work.failure = `changes its reached context substitution for ${token} after validation`;
-        return false;
-      }
-      const known = work.structured.has(field)
-        ? 'json'
-        : work.lists.has(field)
-          ? 'list'
-          : 'scalar';
-      if (
-        (previous !== undefined && (previous !== field || known !== kind)) ||
-        // One field is relayed as canonical JSON or as a joined list, never both.
-        (known !== 'scalar' && kind !== 'scalar' && known !== kind)
-      ) {
-        work.failure = `uses inconsistent context substitutions for ${token}`;
-        return false;
-      }
-      work.mapping.set(token, field);
-      if (kind === 'json') work.structured.add(field);
-      if (kind === 'list') work.lists.add(field);
-      influences.add(field);
-      if (work.requiredRelays.has(token) && fieldText(field) === token)
-        provedSpellings.add(token);
-      return true;
-    };
-    const probedStructures = new Set<object>();
-    for (const [field, value] of structured?.values ?? []) {
-      if (probedStructures.has(value.value)) continue;
-      probedStructures.add(value.value);
-      const leaf = value.leaves[0];
-      if (leaf === undefined) continue;
-      const variant = literalJsonGraph(context, structures, records, {
-        ...leaf,
-        value: sentinelFor(field),
-      });
-      const encoded = variant?.values.get(field)?.text;
-      if (variant === undefined || encoded === undefined) continue;
-      const result = invocationInput(
-        binding.invoke,
-        literalScalarContext(
-          context,
-          {},
-          undefined,
-          false,
-          undefined,
-          undefined,
-          variant.aliases,
-        ).context,
-      );
-      if (
-        !('value' in result) ||
-        typeof result.value.text !== 'string' ||
-        result.value.text === actual.text
-      )
-        continue;
-      // Canonical JSON is tried first. Only a text not carrying it may relay a
-      // list of strings as its elements joined by `, ` (DR-066).
-      const carriesCanonical = result.value.text.includes(encoded);
-      const joined = carriesCanonical
-        ? undefined
-        : value.list === undefined
-          ? undefined
-          : variant.values.get(field)?.list;
-      if (
-        !carriesCanonical &&
-        (joined === undefined ||
-          !includesLiteralChildPayload(result.value.text, joined))
-      )
-        continue;
-      if (
-        result.value.stateId !== binding.state.stateId ||
-        result.value.playbookId !== binding.state.playbookId ||
-        result.value.sourceItem !== actual.sourceItem
-      ) {
-        work.failure = 'has unsupported composition (literal identity changed)';
-        return;
-      }
-      const fixed = new Map(
-        [...work.mapping].map(([token, mapped]) => [
-          token,
-          String(fieldText(mapped, variant) ?? ''),
-        ]),
-      );
-      const relayed = joined ?? encoded;
-      const matched = match(
-        result.value.text,
-        [
-          relayed,
-          ...payloads,
-          ...[...variant.values.values()].map((value) => value.text),
-          ...(joined === undefined
-            ? []
-            : [...variant.values.values()].flatMap(
-                (value) => value.list ?? [],
-              )),
-        ],
-        fixed,
-      );
-      if (matched === undefined) return;
-      for (const [token, text] of matched) {
-        if (text !== relayed) continue;
-        if (joined === undefined && !work.requiredRelays.has(token)) {
-          work.failure = `has unsupported structured inline substitution for ${token}`;
-          return;
-        }
-        if (
-          !acceptMapping(token, field, joined === undefined ? 'json' : 'list')
-        )
-          return;
-      }
-    }
-    for (const field of fields) {
-      const marker = sentinelFor(field);
-      const candidate = literalScalarContext(
-        context,
-        { [field]: marker },
-        undefined,
-        false,
-        undefined,
-        undefined,
-        work.structured.size + work.lists.size > 0
-          ? structured?.aliases
-          : undefined,
-      );
-      const result = invocationInput(binding.invoke, candidate.context);
-      if (
-        candidate.failure() !== undefined ||
-        !('value' in result) ||
-        typeof result.value.text !== 'string'
-      )
-        continue;
-      const text = result.value.text;
-      if (
-        text === actual.text ||
-        (!text.includes(marker) && !text.includes(JSON.stringify(marker)))
-      )
-        continue;
-      if (
-        result.value.stateId !== binding.state.stateId ||
-        result.value.playbookId !== binding.state.playbookId ||
-        result.value.sourceItem !== actual.sourceItem
-      ) {
-        work.failure = 'has unsupported composition (literal identity changed)';
-        return;
-      } // A control-only read is not a relay.
-      const fixed = new Map(
-        [...work.mapping].map(([token, mapped]) => [
-          token,
-          mapped === field ? marker : String(fieldText(mapped) ?? ''),
-        ]),
-      );
-      const matched = match(text, [marker, ...payloads], fixed);
-      if (matched === undefined) return;
-      for (const [token, value] of matched) {
-        if (value !== marker) continue;
-        if (!acceptMapping(token, field, 'scalar')) return;
-      }
-    }
-    // A control can have the token's spelling without supplying its value.
-    // Keep other complete parses eligible if the first match was ambiguous.
-    if (
-      [...provisional].some(
-        ([token, value]) =>
-          token === value &&
-          work.requiredRelays.has(token) &&
-          !provedSpellings.has(token),
-      ) &&
-      !match(actual.text, payloads, new Map(), provedSpellings)
-    )
-      return;
-    // Do not merge cases by read paths: a later mapping may reveal an unread
-    // nonempty payload in an earlier context. Every actual case is validated.
-    work.cases.push({
-      context,
-      text: actual.text,
-      influences,
-      structures,
-      jsonFacts,
-      records,
-      awaited: new Set(),
-    });
-    if (![...work.requiredRelays].every((token) => work.mapping.has(token)))
-      return;
-    for (const reached of work.cases) {
-      if (
-        !literalRecordsUnchanged(reached.records) ||
-        !literalJsonUnchanged(reached.jsonFacts)
-      ) {
-        work.failure =
-          'has unsupported composition (observed context changed before proof)';
-        return;
-      }
-      const baseline = invocationInput(
-        binding.invoke,
-        literalScalarContext(reached.context, {}, undefined, false).context,
-      );
-      if (
-        !('value' in baseline) ||
-        baseline.value.text !== reached.text ||
-        baseline.value.stateId !== binding.state.stateId ||
-        baseline.value.playbookId !== binding.state.playbookId ||
-        baseline.value.sourceItem !== actual.sourceItem
-      ) {
-        work.failure =
-          'has unsupported composition (reached input changed before proof)';
-        return;
-      }
-      const graph = literalJsonGraph(
-        reached.context,
-        reached.structures,
-        reached.records,
-      );
-      const reachedValue = (field: string, json = graph): unknown =>
-        work.structured.has(field) || work.lists.has(field)
-          ? literalPathValue(reached.context, field, reached.records) ===
-            undefined
-            ? undefined
-            : (reachedRelayText(work, field, json) ?? null)
-          : literalPathValue(reached.context, field, reached.records);
-      const render = (
-        values: Record<string, string>,
-        json: typeof graph,
-        omitEmptyLabels: boolean,
-      ): LiteralChildText | undefined =>
-        renderLiteralChildTemplate(
-          item.prompt,
-          work.mapping,
-          (field) =>
-            Object.hasOwn(values, field)
-              ? values[field]
-              : reachedValue(field, json),
-          omitEmptyLabels,
-        );
-      // One invocation keeps every empty labelled relay line or omits every
-      // one (DR-067). The first text the two renderings tell apart fixes
-      // which; a later text that follows the other one is a mixture.
-      const owed = (
-        text: unknown,
-        values: Record<string, string>,
-        json = graph,
-      ) => {
-        const kept = render(values, json, false);
-        const omitted = render(values, json, true);
-        const matchesKept = literalChildTextMatches(kept, text);
-        const matchesOmitted = literalChildTextMatches(omitted, text);
-        if (matchesKept !== matchesOmitted) {
-          const observed = matchesKept ? 'kept' : 'omitted';
-          work.emptyLabels ??= observed;
-          if (work.emptyLabels !== observed)
-            work.failure = MIXED_EMPTY_LABELLED_RELAYS;
-        }
-        const omits = work.emptyLabels === 'omitted';
-        return {
-          expected: omits ? omitted : kept,
-          matches: omits ? matchesOmitted : matchesKept,
-        };
-      };
-      const baselineProof = owed(reached.text, {});
-      if (work.failure !== undefined) return;
-      if (!baselineProof.matches) {
-        // An empty list establishes no mapping. Before any proof, its case
-        // stays pending for a nonempty reached list, which then validates it.
-        const emptyMatch: { exhausted?: boolean } = {};
-        const emptyTokens =
-          baselineProof.expected === undefined || work.validated
-            ? []
-            : unmappedEmptyRelays(work, reached.text, reachedValue, emptyMatch);
-        if (emptyMatch.exhausted) {
-          work.unverified = 'exhausted 4,096 reached-template matching steps';
-          return;
-        }
-        if (emptyTokens.length) {
-          const mapped = new Set(work.mapping.values());
-          const hasEmptyList = [...(graph?.values ?? [])].some(
-            ([field, value]) =>
-              value.list === '' &&
-              value.leaves.length === 0 &&
-              !mapped.has(field),
-          );
-          if (!hasEmptyList)
-            work.unverified = `no reached mapping for empty ${emptyTokens.join(', ')}`;
-          else for (const token of emptyTokens) reached.awaited.add(token);
-          return;
-        }
-        if (baselineProof.expected === undefined)
-          work.unverified = 'unsupported or uncaptured reached relay value';
-        else {
-          // A fixed mapping may now identify the relay an earlier case lost.
-          const fixed = new Map(
-            [...work.mapping].map(([token, field]) => [
-              token,
-              String(reachedValue(field) ?? ''),
-            ]),
-          );
-          const evidence: { token?: string; exhausted?: boolean } = {};
-          reachedTemplateMatch(
-            item.prompt,
-            work.requiredRelays,
-            reached.text,
-            [],
-            fixed,
-            work.emptyLabels !== 'kept',
-            evidence,
-          );
-          work.failure =
-            'does not preserve the complete expanded GEARS child-input composition at reached entry' +
-            (evidence.token ? ` for ${evidence.token}` : '');
-        }
-        return;
-      }
-      // Waiting was granted to an empty list alone. A token that turned out
-      // to be anything else keeps the finding its case had without the wait.
-      for (const token of reached.awaited) {
-        const field = work.mapping.get(token);
-        const value =
-          field === undefined ? undefined : graph?.values.get(field);
-        if (
-          field === undefined ||
-          !work.lists.has(field) ||
-          value?.list !== '' ||
-          value.leaves.length > 0
-        ) {
-          work.unverified = `no reached empty-list mapping for ${token}`;
-          return;
-        }
-      }
-      const verifyPayload = (
-        values: Record<string, string>,
-        empty: boolean,
-      ): boolean => {
-        const candidate = literalScalarContext(
-          reached.context,
-          values,
-          undefined,
-          false,
-          undefined,
-          undefined,
-          work.structured.size + work.lists.size > 0
-            ? graph?.aliases
-            : undefined,
-        );
-        const result = invocationInput(binding.invoke, candidate.context);
-        const proof = owed(
-          'value' in result ? result.value.text : undefined,
-          values,
-        );
-        if (work.failure !== undefined) return false;
-        if (
-          candidate.failure() === undefined &&
-          'value' in result &&
-          result.value.stateId === binding.state.stateId &&
-          result.value.playbookId === binding.state.playbookId &&
-          result.value.sourceItem === actual.sourceItem &&
-          proof.matches
-        )
-          return true;
-        if (candidate.failure() !== undefined || !('value' in result)) {
-          work.unverified =
-            'unsupported scalar substitution probe' +
-            tokensFor(Object.keys(values));
-        } else {
-          work.failure =
-            (empty
-              ? 'does not preserve source-defined empty standalone relay omission'
-              : 'does not preserve literal substitutions and quoted continuation lines') +
-            tokensFor(Object.keys(values));
-        }
-        return false;
-      };
-      const activeFields = [...new Set(work.mapping.values())].filter((field) =>
-        reached.influences.has(field),
-      );
-      for (const field of new Set(work.mapping.values())) {
-        const list = work.lists.has(field);
-        if (!list && !work.structured.has(field)) continue;
-        const value = graph?.values.get(field);
-        if (
-          value === undefined &&
-          literalPathValue(reached.context, field, reached.records) !==
-            undefined
-        ) {
-          work.unverified = 'unsupported structured JSON inspection';
-          return;
-        }
-        const holds = (mutation: LiteralJsonMutation): boolean => {
-          const variant = literalJsonGraph(
-            reached.context,
-            reached.structures,
-            reached.records,
-            mutation,
-          );
-          if (variant === undefined) {
-            work.unverified = 'unsupported structured JSON inspection';
-            return false;
-          }
-          const result = invocationInput(
-            binding.invoke,
-            literalScalarContext(
-              reached.context,
-              {},
-              undefined,
-              false,
-              undefined,
-              undefined,
-              variant.aliases,
-            ).context,
-          );
-          const proof = owed(
-            'value' in result ? result.value.text : undefined,
-            {},
-            variant,
-          );
-          if (work.failure !== undefined) return false;
-          if (
-            'value' in result &&
-            result.value.stateId === binding.state.stateId &&
-            result.value.playbookId === binding.state.playbookId &&
-            result.value.sourceItem === actual.sourceItem &&
-            proof.matches
-          )
-            return true;
-          if (!('value' in result))
-            work.unverified =
-              'unsupported structured substitution probe' + tokensFor([field]);
-          else
-            work.failure =
-              (list
-                ? 'does not preserve comma-joined string-list substitutions'
-                : 'does not preserve canonical structured JSON substitutions') +
-              tokensFor([field]);
-          return false;
-        };
-        // Every string leaf, hence every element of a list, takes two values.
-        for (const leaf of value?.leaves ?? [])
-          for (const literal of list
-            ? [
-                `«Element» $& $$ $\x60 $' ${[...work.mapping.keys()].join(' ')}`,
-                '«Distinct» " \\ [x]',
-              ]
-            : ['«structured» $& <payload>\nsecond', '«distinct» " \\ \r\nlast'])
-            if (!holds({ ...leaf, value: literal })) return;
-        // Replacing elements never shows what stands between two of them, so
-        // one reached element alone proves no separator, order or selection.
-        // A further last element on the detached copy does, in every case;
-        // its two values sort before and after ordinary text, in mixed case.
-        const elements = list ? value?.leaves[0]?.owner : undefined;
-        if (elements !== undefined)
-          for (const append of ['!Appended " \\ $$', '«Appended» $& [y]'])
-            if (!holds({ owner: elements, append })) return;
-      }
-      const scalarFields = activeFields.filter(
-        (field) => !work.structured.has(field) && !work.lists.has(field),
-      );
-      const quotedFields = new Set(
-        [...work.requiredRelays].map((token) => work.mapping.get(token)),
-      );
-      // Empty-line omission is a contract of complete quoted relay slots.
-      // Inline slots take two distinct single-line values; their reached
-      // text, including any actual empty payload, is always checked above.
-      for (const field of scalarFields) {
-        const multiline = quotedFields.has(field);
-        for (const value of [
-          `«literal» $& $$ $\x60 $' ${[...work.mapping.keys()].join(' ')}${multiline ? LITERAL_CHILD_PROBE_CONTINUATIONS : ''}`,
-          multiline ? '' : '«distinct»',
-        ]) {
-          if (!verifyPayload({ [field]: value }, value === '')) return;
-        }
-      }
-      if (
-        !literalRecordsUnchanged(reached.records) ||
-        !literalJsonUnchanged(reached.jsonFacts)
-      ) {
-        work.failure =
-          'has unsupported composition (observed context changed during proof)';
-        return;
-      }
-      const emptyFields = scalarFields.filter((field) =>
-        quotedFields.has(field),
-      );
-      if (
-        emptyFields.length > 1 &&
-        !verifyPayload(
-          Object.fromEntries(emptyFields.map((field) => [field, ''])),
-          true,
-        )
-      )
-        return;
-    }
-    work.validated = true;
-    work.cases = []; // Descriptor facts have passed; release stopped actor contexts.
-  }
-
-  findings(stoppedBeforeReplay = false): string[] {
-    return [...this.work.values()].flatMap((work) => {
-      const prefix = `${work.item.id}: FSM playbook text`;
-      if (work.failure !== undefined) return [`${prefix} ${work.failure}`];
-      if (work.validated && work.unverified === undefined) return [];
-      const missing =
-        stoppedBeforeReplay && work.staticPendingRelays
-          ? [...work.staticPendingRelays]
-          : [...work.requiredRelays].filter(
-              (token) => !work.mapping.has(token),
-            );
-      const obligation =
-        'complete expanded GEARS child-input composition' +
-        (missing.length ? ` for ${missing.join(', ')}` : '');
-      const reasons = stoppedBeforeReplay
-        ? ['conformance stopped before replay']
-        : [
-            work.unverified ?? 'missing reached mapping evidence',
-            ...work.limitations,
-          ];
-      return [
-        `${prefix} remains unverified: ${obligation}; ${reasons.join('; ')}`,
-      ];
-    });
-  }
-}
-
 /** Findings when a composed prompt does not preserve the domain body (verification-5). */
 function bodyFindings(
   state: CaptainState,
@@ -5812,7 +4293,9 @@ export const VERIFY_MODULE = '@sublang/slc/verify';
  */
 export function findMachineConfig(fsmModule: unknown): MachineConfigLike {
   if (typeof fsmModule === 'object' && fsmModule !== null) {
-    for (const value of Object.values(fsmModule)) {
+    for (const key of Object.keys(fsmModule)) {
+      if (key === 'coverageWitnesses') continue;
+      const value = (fsmModule as Record<string, unknown>)[key];
       if (typeof value === 'object' && value !== null && 'config' in value) {
         const config = (value as { config?: unknown }).config;
         if (
@@ -5849,7 +4332,7 @@ export function generateGearsFsmConformanceTest(opts: {
   fsmModule: string;
   /** Path to the `gears` artifact, relative to the test. */
   gearsFile: string;
-  /** Source text used by the same bounded entry search as coverage. */
+  /** Checked FSM revision containing the child input declarations. */
   fsmSourceFile?: string;
   /** Import specifier for this checker, relative to the test. */
   verifyModule: string;
@@ -5860,7 +4343,7 @@ export function generateGearsFsmConformanceTest(opts: {
   /** Emission-time schema evidence that must remain empty for a valid artifact. */
   schemaFindings?: readonly string[];
 }): string {
-  const coverage = resolveCoverageBudget(opts.coverage);
+  resolveCoverageBudget(opts.coverage);
   const controllerCompletionContract = resolveControllerCompletionContract(
     opts.controllerCompletionContract,
   );
@@ -5873,10 +4356,9 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { checkGearsFsmConformanceAsync, fsmCoverageTestTimeout } from ${sourceString(opts.verifyModule)};
+import { checkGearsFsmConformanceAsync } from ${sourceString(opts.verifyModule)};
 import * as fsm from ${sourceString(opts.fsmModule)};
 
-const coverage = ${JSON.stringify(coverage)};
 const controllerCompletionContract = ${JSON.stringify(controllerCompletionContract)};
 
 const SCHEMA_FINDINGS: readonly string[] = ${JSON.stringify(opts.schemaFindings ?? [], null, 2)};
@@ -5893,8 +4375,8 @@ describe(${sourceString(`${opts.basename}: GEARS↔FSM conformance`)}, () => {
     );
     expect(
       await checkGearsFsmConformanceAsync(gears, fsm, {
-        coverage,
         controllerCompletionContract,
+        onAdvisory: (finding) => console.info(JSON.stringify({ information: [finding] })),
         sourceText: readFileSync(fileURLToPath(new URL(${sourceString(opts.fsmSourceFile ?? opts.fsmModule.replace(/\.js$/, '.ts'))}, import.meta.url)), 'utf8'),
         ${
           opts.artifactSchema === undefined
@@ -5903,7 +4385,7 @@ describe(${sourceString(`${opts.basename}: GEARS↔FSM conformance`)}, () => {
         }
       }),
     ).toEqual([]);
-  }, fsmCoverageTestTimeout(fsm, coverage, controllerCompletionContract));
+  });
 });
 `;
 }
@@ -5960,6 +4442,11 @@ export async function emitGearsFsmConformanceTest(opts: {
  * module cache.
  */
 export async function loadFsmModule(fsmPath: string): Promise<unknown> {
+  // Only the compiler's artifact loader needs the installed runtime.
+  const loader = '@sublang/playbook/artifact-environment';
+  const { importFreshArtifact } = (await import(
+    loader
+  )) as typeof import('@sublang/playbook/artifact-environment');
   return importFreshArtifact(resolve(fsmPath));
 }
 
@@ -6640,7 +5127,5 @@ export async function emitFsmIntrospectionTest(opts: {
   return path;
 }
 
-// Transition-coverage verification (verification-6) lives in its own module — it
-// depends on `xstate` to drive the machine — and is re-exported here so every
-// generated test imports one checker module (`@sublang/slc/verify`).
+// Generated suites import local coverage from the same portable checker entry.
 export * from './verify-coverage.js';

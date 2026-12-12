@@ -11,6 +11,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  realpath,
   rm,
   symlink,
   writeFile,
@@ -27,6 +28,7 @@ import { loadBuildHistory, recordBuild } from '../src/build-history.js';
 import { verifierSupportFiles } from '../src/verify-support.js';
 import { hashBytes } from '../src/hash.js';
 import { readCaptainFixtures } from './captain-controller-fixture.js';
+import { relayFsm, relayGears } from './fixtures/local-relay-artifact.js';
 
 const exec = promisify(execFile);
 const repository = fileURLToPath(new URL('..', import.meta.url));
@@ -59,12 +61,9 @@ describe('public retained-bundle completion (completion-6/7)', () => {
       SLC_REVIEWER_AGENT: '',
       SLC_REVIEWER_MODEL: '',
       SLC_REVIEWER_EFFORT: '',
-      // This maintained two-review demo needs more than the default eight
-      // actual invocations, plus a finite allowance for alternate prefixes.
-      // Product defaults remain covered independently by coverage-budget.test.
-      SLC_COVERAGE_MAX_INVOCATIONS: '64',
-      SLC_COVERAGE_MAX_ATTEMPTS: '1024',
-      SLC_COVERAGE_MAX_DURATION_MS: '900000',
+      SLC_COVERAGE_MAX_INVOCATIONS: '',
+      SLC_COVERAGE_MAX_ATTEMPTS: '',
+      SLC_COVERAGE_MAX_DURATION_MS: '',
     };
   });
 
@@ -123,6 +122,146 @@ describe('public retained-bundle completion (completion-6/7)', () => {
     await expect(access(join(cwd, `${name}.mjs`))).rejects.toThrow();
   }
 
+  it.each(['information', 'defect', 'mixed'] as const)(
+    'keeps %s separate in standalone verification and managed completion',
+    async (variant) => {
+      name = 'relays';
+      bundle = join(cwd, `${name}.playbook`);
+      await mkdir(bundle);
+      const source = join(bundle, `${name}.text.md`);
+      const gears = join(bundle, `${name}.gears.md`);
+      const fsm = join(bundle, `${name}.fsm.ts`);
+      const linked = join(bundle, `${name}.playbook.ts`);
+      await Promise.all([
+        writeFile(
+          source,
+          '# Review relays\n\nRoles:\n\nReview the supplied receipts.\n',
+        ),
+        writeFile(gears, relayGears(variant)),
+        writeFile(
+          fsm,
+          relayFsm(variant).replace(
+            "onDone: 'done',",
+            variant === 'defect'
+              ? "onDone: 'done',"
+              : `onDone: [
+                  { guard: ({ context }) => context.receipt === 'after the predecessor', target: 'done' },
+                  ${variant === 'mixed' ? "{ guard: () => false, target: 'failed' }," : ''}
+                  'done',
+                ],`,
+          ),
+        ),
+        writeFile(
+          linked,
+          `import { createXStatePlaybookRuntime } from '@sublang/playbook/xstate-runtime';
+import { relayMachine } from './relays.fsm.ts';
+
+export function validateOptions(options: unknown) {
+  if (options !== undefined &&
+      (options === null || typeof options !== 'object' || Reflect.ownKeys(options).length !== 0))
+    throw new TypeError('Review relays declares no options');
+  return {};
+}
+export default createXStatePlaybookRuntime(relayMachine, {
+  label: 'Review relays',
+  compat: { artifactSchema: 3, runtimeAbi: 1 },
+  snapshotOptions: validateOptions,
+  machineInput: () => ({}),
+  entryEvent: { type: 'CALL_DYNAMIC', textField: 'receipt' },
+  roleStates: {},
+  outcomeAuthority: { governedPlayerStates: {} },
+});
+`,
+        ),
+      ]);
+      const standalone = await exec(
+        process.execPath,
+        [cli, 'check', 'fsm', gears, fsm],
+        { cwd, env },
+      )
+        .then((result) => ({ ...result, code: 0 }))
+        .catch(
+          (error: { code: number; stdout: string; stderr: string }) => error,
+        );
+      const accepted = variant === 'information';
+      const information =
+        variant === 'defect'
+          ? []
+          : [
+              expect.stringContaining('RELAY-1:'),
+              expect.stringMatching(/state dynamic:.*onDone arm.*unproved/i),
+            ];
+      const findings = accepted
+        ? []
+        : [
+            expect.stringContaining('RELAY-2:'),
+            ...(variant === 'mixed'
+              ? [
+                  expect.stringMatching(
+                    /state dynamic:.*onDone arm.*impossible/i,
+                  ),
+                ]
+              : []),
+          ];
+      expect(standalone.code, standalone.stdout + standalone.stderr).toBe(
+        accepted ? 0 : 1,
+      );
+      expect(JSON.parse(standalone.stdout)).toMatchObject({
+        status: accepted ? 'verified' : 'failed',
+        ...(accepted ? {} : { category: 'artifact' }),
+        findings: expect.arrayContaining(findings),
+        information: expect.arrayContaining(information),
+      });
+      expect(standalone.stdout).not.toContain('known only at runtime');
+
+      const result = await invoke();
+      expect(result.ok, result.stderr).toBe(accepted);
+      const checkedFsm = await realpath(fsm);
+      if (accepted) {
+        expect(result.stdout).toContain(
+          join(await realpath(cwd), `${name}.mjs`),
+        );
+        await exec(
+          process.execPath,
+          [
+            join(repository, 'node_modules', 'vitest', 'vitest.mjs'),
+            'run',
+            `${name}.gears-fsm.test.ts`,
+            `${name}.fsm.coverage.test.ts`,
+          ],
+          { cwd: bundle, env },
+        );
+      } else {
+        expect(result.stdout).toBe('');
+        expect(result.stderr).toContain('RELAY-2:');
+        await noDerivedFiles();
+      }
+      expect(
+        result.stderr.includes(
+          `FSM coverage information for ${checkedFsm}: RELAY-1:`,
+        ),
+      ).toBe(variant !== 'defect');
+      const attempts = join(bundle, '.slc', 'attempts');
+      const [attempt] = await readdir(attempts);
+      const saved = JSON.parse(
+        await readFile(join(attempts, attempt, 'result.json'), 'utf8'),
+      );
+      expect(saved.ok).toBe(accepted);
+      expect(saved.coverageInformation).toEqual(
+        variant === 'defect'
+          ? undefined
+          : expect.arrayContaining(
+              information.map((finding) => ({
+                fsm: checkedFsm,
+                finding,
+              })),
+            ),
+      );
+      if (!accepted) expect(saved.cause?.category).toBe('artifact');
+    },
+    30_000,
+  );
+
   it.each(['en', 'zh'])(
     'checks and performs the actual %s retained entry without credentials or history',
     async (lang) => {
@@ -130,12 +269,15 @@ describe('public retained-bundle completion (completion-6/7)', () => {
       const before = await readFile(join(bundle, `${name}.fsm.ts`));
       const result = await invoke();
       expect(result.ok, result.stderr).toBe(true);
-      for (const suffix of ['gears-fsm.test.ts', 'fsm.coverage.test.ts']) {
-        expect(
-          await readFile(join(bundle, `${name}.${suffix}`), 'utf8'),
-        ).toContain(
-          '"maxInvocations":64,"maxAttempts":1024,"maxDurationMs":900000',
-        );
+      if (lang === 'en') {
+        const coverage = join(bundle, `${name}.fsm.coverage.test.ts`);
+        const originalCoverage = await readFile(coverage);
+        env.SLC_COVERAGE_MAX_INVOCATIONS = '64';
+        env.SLC_COVERAGE_MAX_ATTEMPTS = '1';
+        env.SLC_COVERAGE_MAX_DURATION_MS = '1';
+        const repeated = await invoke();
+        expect(repeated.ok, repeated.stderr).toBe(true);
+        expect(await readFile(coverage)).toEqual(originalCoverage);
       }
       expect(result.stdout.trim().split('\n')).toHaveLength(
         verifierSupportFiles(bundle).length + 6,
@@ -266,11 +408,12 @@ export default createXStatePlaybookRuntime(captainMachine, {
       fsmSha256: hashBytes(captain.reconciled),
       controllerCompletionContract: identifier,
     });
-    for (const testPath of [coverage, conformance]) {
-      expect(await readFile(testPath, 'utf8')).toContain(
-        `const controllerCompletionContract = ${JSON.stringify(identifier)};`,
-      );
-    }
+    expect(await readFile(coverage, 'utf8')).toContain(
+      `controllerCompletionContract: ${JSON.stringify(identifier)},`,
+    );
+    expect(await readFile(conformance, 'utf8')).toContain(
+      `const controllerCompletionContract = ${JSON.stringify(identifier)};`,
+    );
 
     function review(...args: string[]) {
       return exec(
@@ -291,19 +434,12 @@ export default createXStatePlaybookRuntime(captainMachine, {
       expect(stdout).toContain('PASS: no findings');
     }
     await rm(receipt);
-    const defaultReview = review();
-    await expect(defaultReview).rejects.toMatchObject({
-      code: 1,
-      stdout: expect.stringContaining(
-        'controller completion contract: unmarked',
-      ),
-    });
-    await expect(defaultReview).rejects.toMatchObject({
-      code: 1,
-      stdout: expect.stringContaining(
-        'state deciding: result "respond" has no reachable accepting transition',
-      ),
-    });
+    const { stdout: defaultReview } = await review();
+    expect(defaultReview).toContain('controller completion contract: unmarked');
+    expect(defaultReview).toContain('PASS: no findings');
+    expect(defaultReview).toMatch(
+      /"information":\s*\[.*state deciding:.*unproved/i,
+    );
     await writeFile(receipt, receiptText);
     const relocated = join(root, 'relocated');
     await cp(bundle, relocated, { recursive: true });
@@ -661,8 +797,8 @@ export default createXStatePlaybookRuntime(captainMachine, {
       await writeFile(
         fsm,
         (await readFile(fsm, 'utf8')).replace(
-          "scriptSucceeded: ({ event }) => scriptOutputOf(event)?.guard === 'ok'",
-          'scriptSucceeded: () => false',
+          "{ guard: 'scriptSucceeded', target: 'implement' }",
+          "{ guard: () => false, target: 'implement' }",
         ),
       );
     if (fault === 'schema')

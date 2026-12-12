@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
 
+import type { ChildProcess } from 'node:child_process';
+import { channel } from 'node:diagnostics_channel';
+import { appendFileSync } from 'node:fs';
 import {
   mkdir,
   mkdtemp,
@@ -21,7 +24,7 @@ import {
 } from '../src/config.js';
 import type { PhaseExecutor } from '../src/execution.js';
 import { runSlc, type SlcDeps } from '../src/runner.js';
-import { loadFsmModule } from '../src/verify.js';
+import { relayFsm, relayGears } from './fixtures/local-relay-artifact.js';
 
 const repository = dirname(dirname(fileURLToPath(import.meta.url)));
 const GEARS =
@@ -178,11 +181,13 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
     },
   });
 
-  it('rejects keyed-only flat continuation before constructing a protected consumer', async () => {
-    const supplied = fsm(false).replace(
+  const keyedContinuation = (content: string) =>
+    content.replace(
       'pendingBossQuestion: context.pendingBossQuestion, bossReply: context.bossReply,',
       'pendingBossQuestion: (context as unknown as { pendingBossQuestions?: Record<string, unknown> }).pendingBossQuestions?.work, bossReply: (context as unknown as { bossReplies?: Record<string, string> }).bossReplies?.work,',
     );
+  it('rejects keyed-only flat continuation before constructing a protected consumer', async () => {
+    const supplied = keyedContinuation(fsm(false));
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, supplied);
     const result = await runSlc(
@@ -363,6 +368,157 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
     },
   );
 
+  it.each(['information', 'defect', 'mixed'] as const)(
+    'routes %s at post-acceptance recheck and supplied-FSM preflight',
+    async (variant) => {
+      await writeFile(source, relayGears(variant));
+      const fsm = relayFsm(variant);
+      const accepted = variant === 'information';
+      const assertDisposition = (
+        result: Awaited<ReturnType<typeof runSlc>>,
+        fsm: string,
+      ) => {
+        const diagnostic = result.diagnostics.join('\n');
+        expect(result.ok, diagnostic).toBe(accepted);
+        expect(diagnostic).not.toContain('known only at runtime');
+        if (!accepted) {
+          expect(result.cause?.category).toBe('artifact');
+          expect(diagnostic).toContain('RELAY-2:');
+        }
+        if (variant === 'defect')
+          expect(result.coverageInformation).toBeUndefined();
+        else {
+          expect(result.coverageInformation).toEqual([
+            { fsm, finding: expect.stringContaining('RELAY-1:') },
+          ]);
+          expect(diagnostic).toContain(
+            `FSM coverage information for ${fsm}: RELAY-1:`,
+          );
+        }
+      };
+
+      const produced = await runSlc(
+        ['flow', source],
+        deps({
+          async run(request) {
+            if (request.kind !== 'compile') throw new Error('unexpected link');
+            calls.push(request.definitionPath);
+            await writeFile(
+              request.target,
+              request.source === source ? fsm : 'export const output = true;',
+            );
+            return { status: 'ok' };
+          },
+        }),
+      );
+      assertDisposition(produced, target);
+      expect(calls).toHaveLength(accepted ? 2 : 1);
+
+      calls.length = 0;
+      const supplied = join(root, 'task.fsm.ts');
+      await writeFile(supplied, fsm);
+      const preflight = await runSlc(
+        ['flow.fsm2output', supplied],
+        deps(writing('export const output = true;')),
+      );
+      assertDisposition(preflight, supplied);
+      expect(calls).toHaveLength(accepted ? 1 : 0);
+
+      if (!accepted) {
+        const runtime = join(root, 'runtime.ts');
+        await writeFile(
+          join(pipeline, 'link.md'),
+          definition('fsm', 'playbook'),
+        );
+        await writeFile(runtime, 'export {};');
+        let selections = 0;
+        const linked = await runSlc(['flow.link', supplied, runtime], {
+          cwd: root,
+          resolver: () => [pipeline],
+          get executor() {
+            selections++;
+            throw new Error('consumer must not be selected');
+          },
+        });
+        assertDisposition(linked, supplied);
+        expect(selections).toBe(0);
+      }
+    },
+  );
+
+  it.each([
+    ['information', false],
+    ['information', true],
+    ['mixed', true],
+  ] as const)(
+    'sends only the named relay defect to Coder repair for %s with reviewer=%s',
+    async (variant, reviewer) => {
+      await writeFile(source, relayGears(variant));
+      const reviewerCalls: number[] = [];
+      const factory: AdapterFactory = (agent) => ({
+        agent,
+        async isAvailable() {
+          return true;
+        },
+        async *run(prompt) {
+          let result: string;
+          if (agent === 'codex') {
+            calls.push(prompt);
+            const first = calls.length === 1;
+            const fsm = relayFsm(variant);
+            await writeFile(
+              target,
+              first ? fsm : fsm.replace(".join('; ')", ".join(', ')"),
+            );
+            result = first
+              ? 'Wrote FSM.'
+              : envelope('Corrected the commit list separator.');
+          } else {
+            reviewerCalls.push(calls.length);
+            result = 'NO_FINDINGS';
+          }
+          yield {
+            type: 'done',
+            agent,
+            timestamp: 1,
+            sessionId: `${agent}-session`,
+            payload: {
+              status: 'success',
+              result,
+              usage: { inputTokens: 0, outputTokens: 0, toolUses: 0 },
+              durationMs: 1,
+            },
+          } as never;
+        },
+      });
+      const result = await runSlc(
+        ['flow.gears2fsm', source],
+        deps(
+          createConfiguredExecutor(
+            {
+              agent: 'codex',
+              ...(reviewer ? { reviewer: { agent: 'claude-code' } } : {}),
+            },
+            { cwd: root, adapterFactory: factory },
+          ),
+        ),
+      );
+      expect(result.ok, result.diagnostics.join('\n')).toBe(true);
+      expect(result.coverageInformation).toEqual([
+        { fsm: target, finding: expect.stringContaining('RELAY-1:') },
+      ]);
+      expect(calls).toHaveLength(variant === 'mixed' ? 2 : 1);
+      expect(reviewerCalls).toEqual(reviewer ? [calls.length] : []);
+      if (variant === 'mixed') {
+        const findings = calls[1].slice(calls[1].lastIndexOf('FINDINGS:'));
+        expect(findings.match(/^\d+\. .*$/gm)).toEqual([
+          expect.stringMatching(/^1\. RELAY-2:/),
+        ]);
+        expect(findings).not.toContain('RELAY-1:');
+      }
+    },
+  );
+
   it('keeps an unclassified supplied direct-Captain FSM eligible for its consumer', async () => {
     const input = join(root, 'task.fsm.ts');
     const direct = directCaptainFsm(fsm(false));
@@ -434,7 +590,7 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
     ['object', 'clean'],
     ['link target', 'throw'],
   ] as const)(
-    'prevents import-time changes to the %s before a %s preflight can select its consumer',
+    'prevents import-time changes to the %s before %s preflight can select its consumer',
     async (protectedKind, outcome) => {
       const input = join(root, 'task.fsm.ts');
       const runtime = join(root, 'runtime.ts');
@@ -488,6 +644,73 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
     },
   );
 
+  it('prioritizes an external definition mutation during informational supplied-FSM preflight', async () => {
+    const input = join(root, 'task.fsm.ts');
+    const consumerDefinition = join(pipeline, 'fsm2output.md');
+    const originalDefinition = await readFile(consumerDefinition, 'utf8');
+    await writeFile(source, relayGears('information'));
+    const content = relayFsm('information');
+    await writeFile(input, content);
+    const mutation = '\n// changed externally during preflight\n';
+    let informationalReports = 0;
+    const listeners = new Map<ChildProcess, (report: unknown) => void>();
+    const onChild = (message: unknown) => {
+      const child = (message as { process: ChildProcess }).process;
+      const onReport = (report: unknown) => {
+        const value = report as {
+          job?: string;
+          findings?: unknown[];
+          information?: string[];
+        };
+        if (
+          value.job !== 'continuation' ||
+          value.findings?.length !== 0 ||
+          !value.information?.some((finding) => finding.includes('RELAY-1:'))
+        )
+          return;
+        informationalReports++;
+        // The diagnostic subscriber runs before the runner registers its IPC
+        // listener. Mutate in this process after the real information-only
+        // report arrives, before the runner can audit its protected inputs.
+        appendFileSync(consumerDefinition, mutation);
+      };
+      listeners.set(child, onReport);
+      child.on('message', onReport);
+    };
+    const children = channel('child_process');
+    children.subscribe(onChild);
+    let selections = 0;
+    try {
+      const result = await runSlc(['flow.fsm2output', input], {
+        cwd: root,
+        resolver: () => [pipeline],
+        get executor() {
+          selections++;
+          throw new Error('must not select consumer after preflight mutation');
+        },
+      });
+      expect(informationalReports).toBe(1);
+      expect(result.coverageInformation).toEqual([
+        { fsm: input, finding: expect.stringContaining('RELAY-1:') },
+      ]);
+      expect(result.ok).toBe(false);
+      expect(selections).toBe(0);
+      expect(result.diagnostics[0]).toContain(
+        `protected path "${consumerDefinition}" changed during the run`,
+      );
+      expect(result.diagnostics.join('\n')).not.toContain(
+        'forbidden verification side effect',
+      );
+      expect(await readFile(consumerDefinition, 'utf8')).toBe(
+        originalDefinition + mutation,
+      );
+      expect(await readFile(input, 'utf8')).toBe(content);
+    } finally {
+      children.unsubscribe(onChild);
+      for (const [child, listener] of listeners) child.off('message', listener);
+    }
+  });
+
   it.each(['source', 'definition'])(
     'fails generic protection after a correction mutates the %s',
     async (protectedKind) => {
@@ -536,24 +759,123 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
       expect(result.diagnostics.join('\n')).toContain(protectedPath);
     },
   );
-  const coverageDefect = () =>
+  const coverageInformation = () =>
     fsm(false).replace(
-      "output?.guard === 'done'",
-      "output?.guard === 'impossible'",
+      "      id: 'work',",
+      `      id: 'work',
+      on: { NO_ACTION: { guard: ({ context }) => context.bossIntent === 'after prior work', target: 'done' } },`,
     );
+  // A parallel child of the root selects keyed replies even for work
+  // outside that group. Keep the scalar variant for the preflight control.
+  const coverageDefect = (keyed = true) =>
+    (keyed ? keyedContinuation(coverageInformation()) : coverageInformation())
+      .replace(
+        "{ guard: 'playerDone', target: 'done' }",
+        "{ guard: () => false, target: 'group' }",
+      )
+      .replace(
+        '    awaitBossReply: {',
+        `    group: {
+      id: 'group', meta: { playbook: { stateId: 'group' } },
+      type: 'parallel',
+      states: {
+        left: { id: 'left', meta: { playbook: { stateId: 'left' } }, type: 'final' },
+        right: { id: 'right', meta: { playbook: { stateId: 'right' } }, type: 'final' },
+      },
+      onDone: { guard: () => false, target: 'done' },
+    },
+    awaitBossReply: {`,
+      );
+  const disabledJoin = /parallel state group: onDone join is impossible/i;
+  const localObligation = expect.stringMatching(
+    /state work:.*NO_ACTION.*unproved/i,
+  );
 
-  it('rejects an exact coverage defect after custom producer acceptance before downstream work', async () => {
-    const result = await runSlc(
-      ['flow', source],
-      deps(writing(coverageDefect())),
-    );
-    expect(result.ok).toBe(false);
-    expect(calls).toHaveLength(1);
-    expect(result.diagnostics.join('\n')).toContain('state work');
-    expect(result.diagnostics.join('\n')).toContain('done');
-    expect(result.clarification).toBeUndefined();
-    expect(await readFile(source, 'utf8')).toBe(GEARS);
-  });
+  it.each(['continuation', 'busy-tag'] as const)(
+    'refuses a supplied %s defect before checking mixed coverage or relays',
+    async (gate) => {
+      const input = join(root, 'task.fsm.ts');
+      const content =
+        gate === 'continuation'
+          ? coverageDefect(false)
+          : relayFsm('mixed').replace(
+              "tags: ['playbook.suspended']",
+              "tags: ['playbook.suspended', 'playbook.busy']",
+            );
+      if (gate === 'busy-tag') await writeFile(source, relayGears('mixed'));
+      await writeFile(input, content);
+      let selections = 0;
+      const result = await runSlc(['flow.fsm2output', input], {
+        cwd: root,
+        resolver: () => [pipeline],
+        get executor() {
+          selections++;
+          throw new Error('consumer must not be selected');
+        },
+      });
+      const diagnostic = result.diagnostics.join('\n');
+      expect(result.ok, diagnostic).toBe(false);
+      expect(result.cause?.category).toBe('artifact');
+      expect(selections).toBe(0);
+      expect(diagnostic).toContain(
+        gate === 'continuation'
+          ? 'invoke.input does not carry pendingBossQuestion/bossReply'
+          : 'playbook.busy',
+      );
+      expect(result.coverageInformation).toBeUndefined();
+      expect(diagnostic).not.toMatch(/NO_ACTION|onDone join|RELAY-[12]/);
+      expect(await readFile(input, 'utf8')).toBe(content);
+    },
+  );
+
+  it.each([false, true])(
+    'preserves local coverage information at post-acceptance recheck and supplied preflight (defect=%s)',
+    async (defect) => {
+      const content = defect ? coverageDefect() : coverageInformation();
+      const adapter: PhaseExecutor = {
+        async run(request) {
+          if (request.kind !== 'compile') throw new Error('unexpected link');
+          calls.push(request.definitionPath);
+          await writeFile(
+            request.target,
+            request.source === source ? content : 'export const output = true;',
+          );
+          return { status: 'ok' };
+        },
+      };
+      const produced = await runSlc(['flow', source], deps(adapter));
+      expect(produced.ok, produced.diagnostics.join('\n')).toBe(!defect);
+      expect(calls).toHaveLength(defect ? 1 : 2);
+      expect(produced.coverageInformation).toContainEqual({
+        fsm: target,
+        finding: localObligation,
+      });
+      if (defect) {
+        expect(produced.cause?.category).toBe('artifact');
+        expect(produced.diagnostics.join('\n')).toMatch(
+          /state work:.*onDone arm.*impossible/i,
+        );
+        expect(produced.diagnostics.join('\n')).toMatch(disabledJoin);
+      } else expect(produced.outputs).toContain(target);
+      expect(await readFile(source, 'utf8')).toBe(GEARS);
+
+      calls.length = 0;
+      const supplied = join(root, 'task.fsm.ts');
+      await writeFile(supplied, content);
+      const checked = await runSlc(
+        ['flow.fsm2output', supplied],
+        deps(adapter),
+      );
+      expect(checked.ok, checked.diagnostics.join('\n')).toBe(!defect);
+      if (defect) expect(checked.diagnostics.join('\n')).toMatch(disabledJoin);
+      expect(calls).toHaveLength(defect ? 0 : 1);
+      expect(checked.coverageInformation).toContainEqual({
+        fsm: supplied,
+        finding: localObligation,
+      });
+      expect(await readFile(supplied, 'utf8')).toBe(content);
+    },
+  );
 
   it.each([
     ['canceled', false],
@@ -599,9 +921,9 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
     },
   );
 
-  it.each([false, true])(
-    'repairs coverage through the existing budget (persistent=%s)',
-    async (persistent) => {
+  it.each(['information', 'repairable', 'persistent'] as const)(
+    'sends only demonstrated local contradictions to Coder correction (%s)',
+    async (variant) => {
       const factory: AdapterFactory = (agent) => ({
         agent,
         async isAvailable() {
@@ -611,7 +933,10 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
           calls.push(prompt);
           await writeFile(
             target,
-            calls.length === 1 || persistent ? coverageDefect() : fsm(false),
+            variant === 'persistent' ||
+              (variant === 'repairable' && calls.length === 1)
+              ? coverageDefect()
+              : coverageInformation(),
           );
           const findingBlock = prompt.slice(prompt.lastIndexOf('FINDINGS:'));
           const dispositions = [...findingBlock.matchAll(/^(\d+)\. /gm)].map(
@@ -647,9 +972,22 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
           ),
         ),
       );
-      expect(result.ok, JSON.stringify(result.diagnostics)).toBe(!persistent);
-      expect(calls).toHaveLength(persistent ? 3 : 2);
-      expect(calls[1]).toContain('state work');
+      expect(result.ok, JSON.stringify(result.diagnostics)).toBe(
+        variant !== 'persistent',
+      );
+      expect(calls).toHaveLength(
+        { information: 1, repairable: 2, persistent: 3 }[variant],
+      );
+      expect(result.coverageInformation).toContainEqual({
+        fsm: target,
+        finding: localObligation,
+      });
+      for (const prompt of calls.slice(1)) {
+        const findings = prompt.slice(prompt.lastIndexOf('FINDINGS:'));
+        expect(findings).toMatch(/state work:.*onDone arm.*impossible/i);
+        expect(findings).toMatch(disabledJoin);
+        expect(findings).not.toContain('NO_ACTION');
+      }
       expect(result.clarification).toBeUndefined();
       expect(await readFile(source, 'utf8')).toBe(GEARS);
     },
@@ -678,48 +1016,64 @@ describe('early GEARS-to-FSM gate and configured repair (DR-033)', () => {
       expect(result.ok).toBe(false);
       expect(selections).toBe(0);
       expect(result.diagnostics.join('\n')).toContain('state work');
+      expect(result.diagnostics.join('\n')).toMatch(disabledJoin);
       expect(result.clarification).toBeUndefined();
       expect(await readFile(input, 'utf8')).toBe(coverageDefect());
     },
   );
 
-  it.each(['clean', 'finding', 'cancel'])(
-    'prevents action-time protected mutation before a %s post-acceptance coverage outcome',
-    async (outcome) => {
+  it('does not run an entry action while checking transition coverage', async () => {
+    const content =
+      `import { appendFileSync } from 'node:fs';\n${coverageInformation()}`.replace(
+        "      id: 'work',",
+        `      id: 'work', entry: () => { appendFileSync(${JSON.stringify(source)}, ${JSON.stringify('\nchanged by coverage action\n')}); },`,
+      );
+    const result = await runSlc(
+      ['flow.gears2fsm', source],
+      deps(writing(content)),
+    );
+    expect(result.ok, result.diagnostics.join('\n')).toBe(true);
+    expect(result.coverageInformation).toContainEqual({
+      fsm: target,
+      finding: localObligation,
+    });
+    expect(calls).toHaveLength(1);
+    expect(await readFile(source, 'utf8')).toBe(GEARS);
+  });
+
+  it.each([false, true])(
+    'retains coverage information on caller cancellation with a protected change=%s',
+    async (changeSource) => {
       const controller = new AbortController();
-      const content =
-        `import { appendFileSync } from 'node:fs';\nlet cancel = () => {};\nexport function abortWhenDriving(callback: () => void) { cancel = callback; }\n${outcome === 'finding' ? coverageDefect() : fsm(false)}`.replace(
-          "      id: 'work',",
-          `      id: 'work', entry: () => { appendFileSync(${JSON.stringify(source)}, '\\nchanged by coverage action\\n'); cancel(); },`,
-        );
+      const gears = relayGears('information');
+      await writeFile(source, gears);
       const result = await runSlc(['flow', source], {
         ...deps({
           async run(request) {
             if (request.kind !== 'compile') throw new Error('unexpected link');
             calls.push(request.definitionPath);
-            await writeFile(request.target, content);
-            if (outcome === 'cancel') {
-              const fixture = (await loadFsmModule(request.target)) as {
-                abortWhenDriving(callback: () => void): void;
-              };
-              fixture.abortWhenDriving(() =>
-                controller.abort(new Error('cancel during coverage action')),
-              );
-            }
+            await writeFile(request.target, relayFsm('information'));
+            await request.mechanicalReview?.();
+            controller.abort(new Error('stop after completed check'));
+            if (changeSource) await writeFile(source, gears + '\nModified.\n');
             return { status: 'ok' };
           },
         }),
         signal: controller.signal,
       });
-      expect(result.ok).toBe(false);
-      expect(result.cause?.category).toBe('artifact');
-      expect(calls).toHaveLength(1);
-      expect(result.diagnostics.join('\n')).toContain(
-        'forbidden verification side effect',
+      expect(result.ok, result.diagnostics.join('\n')).toBe(false);
+      expect(result.cause?.category).toBe(
+        changeSource ? 'artifact' : 'canceled',
       );
-      expect(result.diagnostics.join('\n')).not.toContain('invalid FSM source');
-      expect(result.clarification).toBeUndefined();
-      expect(await readFile(source, 'utf8')).toBe(GEARS);
+      expect(calls).toHaveLength(1);
+      expect(result.coverageInformation).toEqual([
+        { fsm: target, finding: expect.stringContaining('RELAY-1:') },
+      ]);
+      expect(result.diagnostics.join('\n')).toContain(
+        changeSource
+          ? `protected path "${source}" changed during the run`
+          : 'stop after completed check',
+      );
     },
   );
 });

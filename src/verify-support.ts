@@ -28,6 +28,8 @@ const SUPPORT_FILES = [
   'verify.d.ts',
   'verify-coverage.js',
   'verify-coverage.d.ts',
+  'verify-literal-child.js',
+  'verify-literal-child.d.ts',
 ] as const;
 
 /** One installed verifier source and its deterministic artifact-local copy. */

@@ -58,14 +58,14 @@ describe('independent artifact review controller contract (verification-88)', ()
   let artifact: string;
   let definitions: string;
   let evidence: string;
-  let replay: string;
+  let invocation: string;
   let fsmSource: string;
 
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'slc-controller-review-'));
     artifact = join(root, 'review.playbook');
     definitions = join(root, 'definitions');
-    replay = join(root, 'decision-entered');
+    invocation = join(root, 'decision-entered');
     const fsmPath = join(artifact, 'review.fsm.ts');
     evidence = controllerContractEvidencePath(fsmPath);
     fsmSource = `import { writeFileSync } from 'node:fs';
@@ -79,7 +79,7 @@ export const machine = setup({ actors: { captain: fromPromise(async () => ({})) 
   states: {
     hub: { tags: 'playbook.parked', on: { BOSS_TURN: 'deciding' } },
     deciding: {
-      entry: () => writeFileSync(${JSON.stringify(replay)}, 'deciding'),
+      entry: () => writeFileSync(${JSON.stringify(invocation)}, 'deciding'),
       invoke: {
         src: 'captain',
         input: () => ({ stateId: 'deciding', sourceItem: 'REVIEW-1', prompt: ${JSON.stringify(prompt)}, result }),
@@ -146,8 +146,10 @@ export const machine = setup({ actors: { captain: fromPromise(async () => ({})) 
         `controller completion contract: ${CONTROLLER_COMPLETION_V1}`,
       );
       expect(stdout).toContain('PASS: no findings');
-      await expect(access(replay)).resolves.toBeUndefined();
-      await rm(replay);
+      expect(stdout).toMatch(/"information":\s*\[.*state deciding:.*unproved/i);
+      await expect(access(invocation)).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
     }
   });
 
@@ -157,7 +159,8 @@ export const machine = setup({ actors: { captain: fromPromise(async () => ({})) 
       `controller completion contract: ${DEFAULT_CONTROLLER_COMPLETION_CONTRACT ?? 'unmarked'}`,
     );
     expect(stdout).toContain('PASS: no findings');
-    await expect(access(replay)).resolves.toBeUndefined();
+    expect(stdout).toMatch(/"information":\s*\[.*state deciding:.*unproved/i);
+    await expect(access(invocation)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it.each([
@@ -170,7 +173,7 @@ export const machine = setup({ actors: { captain: fromPromise(async () => ({})) 
       /conflicting with .+gears2fsm\.md and .+link\.md \(both unmarked\)/,
     ],
   ] as const)(
-    'refuses %s as an environment failure before replay',
+    'refuses %s as an environment failure before checking the machine',
     async (scenario, detail) => {
       const markedEvidence = serializeControllerContractEvidence(
         fsmSource,
@@ -214,7 +217,9 @@ export const machine = setup({ actors: { captain: fromPromise(async () => ({})) 
       await expect(reviewed).rejects.toMatchObject({
         stdout: expect.stringMatching(detail),
       });
-      await expect(access(replay)).rejects.toMatchObject({ code: 'ENOENT' });
+      await expect(access(invocation)).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
     },
   );
 });
