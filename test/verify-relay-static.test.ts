@@ -253,6 +253,29 @@ it.each(['data', 'composer', 'open'])(
   },
 );
 
+it.each([
+  [
+    'missing',
+    childItem('Inspect B.', 'REVIEW-2') + childItem('Inspect C.', 'REVIEW-3'),
+    'REVIEW-3 maps to no FSM playbook state',
+  ],
+  ['surplus', '', 'second maps to no GEARS playbook-call item'],
+])(
+  'reports a %s call separately from an unproved same-target pairing',
+  async (_kind, extra, finding) => {
+    const gears = childItem('Inspect A.\n> <a>') + extra;
+    const source = childMachine(
+      `({ context }) => (${childInput("'Inspect A.\\n> ' + context.receipt", '')})`,
+      '',
+      childInput("'Inspect B.'", '', 'second'),
+    );
+    expect(await localRelay(gears, source)).toEqual({
+      findings: [expect.stringContaining(finding)],
+      information: [expect.stringMatching(/REVIEW-1:.*<a>/)],
+    });
+  },
+);
+
 it('reserves a uniquely matching call when an earlier template fits either call', async () => {
   const gears =
     childItem('Inspect <which>.') + childItem('Inspect A.', 'REVIEW-2');
@@ -290,6 +313,44 @@ it.each(['42', 'true', 'false', 'null'])(
     }
   },
 );
+
+const repeated = (inline: string, quoted: string) =>
+  localRelay(
+    childItem('Fix issue <n>.\n> <n>'),
+    childMachine(
+      `() => (${childInput(`'Fix issue ' + ${inline} + '.\\n> ' + ${quoted}`)})`,
+    ),
+  );
+
+it.each([
+  ["'42'", '42'],
+  ["'true'", 'true'],
+  ["'null'", 'null'],
+  ["'a, b'", "['a', 'b'].join(', ')"],
+])(
+  'accepts equal repeated renderings from %s and %s in either order',
+  async (raw, other) => {
+    const exact = { findings: [], information: [] };
+    expect(await repeated(raw, other)).toEqual(exact);
+    expect(await repeated(other, raw)).toEqual(exact);
+  },
+);
+
+it('uses a later list to explain an earlier string without excusing a bad join', async () => {
+  expect(await repeated("'a, b'", "JSON.stringify(['a', 'b'])")).toEqual({
+    findings: [],
+    information: [],
+  });
+  for (const [left, right] of [
+    ["'42'", '43'],
+    ["'a;b'", "['a', 'b'].join(';')"],
+  ]) {
+    expect(await repeated(left, right)).toEqual({
+      findings: [expect.stringContaining('at relay <n>')],
+      information: [],
+    });
+  }
+});
 
 it('does not borrow the closed function from a decoy machine', async () => {
   const gears = childItem(authored);
