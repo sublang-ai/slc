@@ -61,12 +61,9 @@ describe('public retained-bundle completion (completion-6/7)', () => {
       SLC_REVIEWER_AGENT: '',
       SLC_REVIEWER_MODEL: '',
       SLC_REVIEWER_EFFORT: '',
-      // This maintained two-review demo needs more than the default eight
-      // actual invocations, plus a finite allowance for alternate prefixes.
-      // Product defaults remain covered independently by coverage-budget.test.
-      SLC_COVERAGE_MAX_INVOCATIONS: '64',
-      SLC_COVERAGE_MAX_ATTEMPTS: '1024',
-      SLC_COVERAGE_MAX_DURATION_MS: '900000',
+      SLC_COVERAGE_MAX_INVOCATIONS: '',
+      SLC_COVERAGE_MAX_ATTEMPTS: '',
+      SLC_COVERAGE_MAX_DURATION_MS: '',
     };
   });
 
@@ -141,7 +138,19 @@ describe('public retained-bundle completion (completion-6/7)', () => {
           '# Review relays\n\nRoles:\n\nReview the supplied receipts.\n',
         ),
         writeFile(gears, relayGears(variant)),
-        writeFile(fsm, relayFsm(variant)),
+        writeFile(
+          fsm,
+          relayFsm(variant).replace(
+            "onDone: 'done',",
+            variant === 'defect'
+              ? "onDone: 'done',"
+              : `onDone: [
+                  { guard: ({ context }) => context.receipt === 'after the predecessor', target: 'done' },
+                  ${variant === 'mixed' ? "{ guard: () => false, target: 'failed' }," : ''}
+                  'done',
+                ],`,
+          ),
+        ),
         writeFile(
           linked,
           `import { createXStatePlaybookRuntime } from '@sublang/playbook/xstate-runtime';
@@ -176,15 +185,32 @@ export default createXStatePlaybookRuntime(relayMachine, {
         );
       const accepted = variant === 'information';
       const information =
-        variant === 'defect' ? [] : [expect.stringContaining('RELAY-1:')];
+        variant === 'defect'
+          ? []
+          : [
+              expect.stringContaining('RELAY-1:'),
+              expect.stringMatching(/state dynamic:.*onDone arm.*unproved/i),
+            ];
+      const findings = accepted
+        ? []
+        : [
+            expect.stringContaining('RELAY-2:'),
+            ...(variant === 'mixed'
+              ? [
+                  expect.stringMatching(
+                    /state dynamic:.*onDone arm.*impossible/i,
+                  ),
+                ]
+              : []),
+          ];
       expect(standalone.code, standalone.stdout + standalone.stderr).toBe(
         accepted ? 0 : 1,
       );
       expect(JSON.parse(standalone.stdout)).toMatchObject({
         status: accepted ? 'verified' : 'failed',
         ...(accepted ? {} : { category: 'artifact' }),
-        findings: accepted ? [] : [expect.stringContaining('RELAY-2:')],
-        information,
+        findings: expect.arrayContaining(findings),
+        information: expect.arrayContaining(information),
       });
       expect(standalone.stdout).not.toContain('known only at runtime');
 
@@ -224,7 +250,12 @@ export default createXStatePlaybookRuntime(relayMachine, {
       expect(saved.coverageInformation).toEqual(
         variant === 'defect'
           ? undefined
-          : [{ fsm: checkedFsm, finding: information[0] }],
+          : expect.arrayContaining(
+              information.map((finding) => ({
+                fsm: checkedFsm,
+                finding,
+              })),
+            ),
       );
       if (!accepted) expect(saved.cause?.category).toBe('artifact');
     },
@@ -238,11 +269,16 @@ export default createXStatePlaybookRuntime(relayMachine, {
       const before = await readFile(join(bundle, `${name}.fsm.ts`));
       const result = await invoke();
       expect(result.ok, result.stderr).toBe(true);
-      expect(
-        await readFile(join(bundle, `${name}.fsm.coverage.test.ts`), 'utf8'),
-      ).toContain(
-        '"maxInvocations":64,"maxAttempts":1024,"maxDurationMs":900000',
-      );
+      if (lang === 'en') {
+        const coverage = join(bundle, `${name}.fsm.coverage.test.ts`);
+        const originalCoverage = await readFile(coverage);
+        env.SLC_COVERAGE_MAX_INVOCATIONS = '64';
+        env.SLC_COVERAGE_MAX_ATTEMPTS = '1';
+        env.SLC_COVERAGE_MAX_DURATION_MS = '1';
+        const repeated = await invoke();
+        expect(repeated.ok, repeated.stderr).toBe(true);
+        expect(await readFile(coverage)).toEqual(originalCoverage);
+      }
       expect(result.stdout.trim().split('\n')).toHaveLength(
         verifierSupportFiles(bundle).length + 6,
       );
@@ -372,11 +408,12 @@ export default createXStatePlaybookRuntime(captainMachine, {
       fsmSha256: hashBytes(captain.reconciled),
       controllerCompletionContract: identifier,
     });
-    for (const testPath of [coverage, conformance]) {
-      expect(await readFile(testPath, 'utf8')).toContain(
-        `const controllerCompletionContract = ${JSON.stringify(identifier)};`,
-      );
-    }
+    expect(await readFile(coverage, 'utf8')).toContain(
+      `controllerCompletionContract: ${JSON.stringify(identifier)},`,
+    );
+    expect(await readFile(conformance, 'utf8')).toContain(
+      `const controllerCompletionContract = ${JSON.stringify(identifier)};`,
+    );
 
     function review(...args: string[]) {
       return exec(
@@ -397,19 +434,12 @@ export default createXStatePlaybookRuntime(captainMachine, {
       expect(stdout).toContain('PASS: no findings');
     }
     await rm(receipt);
-    const defaultReview = review();
-    await expect(defaultReview).rejects.toMatchObject({
-      code: 1,
-      stdout: expect.stringContaining(
-        'controller completion contract: unmarked',
-      ),
-    });
-    await expect(defaultReview).rejects.toMatchObject({
-      code: 1,
-      stdout: expect.stringContaining(
-        'state deciding: result "respond" has no reachable accepting transition',
-      ),
-    });
+    const { stdout: defaultReview } = await review();
+    expect(defaultReview).toContain('controller completion contract: unmarked');
+    expect(defaultReview).toContain('PASS: no findings');
+    expect(defaultReview).toMatch(
+      /"information":\s*\[.*state deciding:.*unproved/i,
+    );
     await writeFile(receipt, receiptText);
     const relocated = join(root, 'relocated');
     await cp(bundle, relocated, { recursive: true });
@@ -767,8 +797,8 @@ export default createXStatePlaybookRuntime(captainMachine, {
       await writeFile(
         fsm,
         (await readFile(fsm, 'utf8')).replace(
-          "scriptSucceeded: ({ event }) => scriptOutputOf(event)?.guard === 'ok'",
-          'scriptSucceeded: () => false',
+          "{ guard: 'scriptSucceeded', target: 'implement' }",
+          "{ guard: () => false, target: 'implement' }",
         ),
       );
     if (fault === 'schema')

@@ -33,6 +33,7 @@ const [
   equivalenceSource,
   verificationSource,
   coverageSource,
+  controllerCoverageSource,
   consumerSource,
   configSource,
   compiledExecutorSource,
@@ -45,6 +46,7 @@ const [
   readProjectFile('test/equivalence.acceptance.test.ts'),
   readProjectFile('test/verify.test.ts'),
   readProjectFile('test/verify-coverage.test.ts'),
+  readProjectFile('test/captain-controller-cases.test.ts'),
   readProjectFile('test/schema-3-consumer.test.ts'),
   readProjectFile('test/config.test.ts'),
   readProjectFile('test/compiled-executor.test.ts'),
@@ -283,7 +285,7 @@ try {
     conformance: [],
     composition: [],
     coverage: [],
-    information: ['synthetic unproved child relay'],
+    information: ['state synthetic: onDone fallback has open output'],
     fidelity: [],
   };
   let fidelityVerdict = () => ({
@@ -451,11 +453,17 @@ try {
     ['fidelity', 'synthetic compiled-execution drift', 'fidelity'],
     ['composition', 'synthetic prompt drift', 'composition'],
     // Both finding kinds now pass through the one combined artifact gate.
-    ['coverage', 'synthetic unreachable arm', 'conformance'],
+    [
+      'coverage',
+      'state synthetic: onDone arm 2 follows an unconditional arm',
+      'conformance',
+    ],
   ]) {
     if (kind === 'composition') actorKinds = ['captain'];
     injectedFindings[kind] = [message];
+    logs.length = 0;
     const findingResult = await review();
+    assert.ok(logs.includes(expectedInformation));
     assert.deepEqual(findingResult, {
       findings: [`${expected}: ${message}`],
       passed: false,
@@ -599,6 +607,7 @@ const handwrittenFixtureTests = [
   'test/equivalence.acceptance.test.ts',
   'test/verify.test.ts',
   'test/verify-coverage.test.ts',
+  'test/captain-controller-cases.test.ts',
   'test/schema-3-consumer.test.ts',
   'test/config.test.ts',
   'test/compiled-executor.test.ts',
@@ -871,17 +880,18 @@ for (const title of [
 ]) {
   requireTestCase(verificationSource, 'structured-verification fixture', title);
 }
-requireTestCase(
-  coverageSource,
-  'structured-coverage fixture',
-  'drives explicit player leaves by entering their parallel parent',
-);
 for (const title of [
+  'leaves a context-dependent join unresolved',
   'rejects a repeated canonical role in a parallel group',
-  'drives every controller action without a Boss-reply wait',
+  'accepts a declared result via fallback and detects its absence',
 ]) {
-  requireTestCase(coverageSource, 'schema-3 coverage fixture', title);
+  requireTestCase(coverageSource, 'local coverage fixture', title);
 }
+requireTestCase(
+  controllerCoverageSource,
+  'controller coverage fixture',
+  'keeps a defensive controller fallback open to malformed completions',
+);
 for (const title of [
   'exposes schema-3 roles, concurrency, immutable compat, and empty options (release-22)',
   'initializes and disposes one causal root against exact live capabilities without governed effects (release-22)',

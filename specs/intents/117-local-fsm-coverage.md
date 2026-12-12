@@ -5,8 +5,8 @@
 
 ## Status
 
-Task 1 implemented on `refactor/local-coverage-check`.
-Task 2 remains open for transition coverage and final verification.
+Both tasks implemented on `refactor/local-coverage-check`.
+Independent REVIEW and owner acceptance are pending.
 
 ## Intent
 
@@ -16,7 +16,7 @@ The unassisted compilation of `pr.md` is outside this change.
 ## Deliverables
 
 - [x] Local child-relay checks and separate reporting of demonstrated defects and unproved obligations.
-- [ ] Local transition checks in place of bounded search, with integration evidence for each changed verification item, the six Playbook verdict pairs and the lines removed.
+- [x] Local transition checks in place of bounded search, with integration evidence for each changed verification item, the six Playbook verdict pairs and the lines removed.
 
 ## Tasks
 
@@ -38,3 +38,19 @@ Reconcile any spec or map corrections with the implementation task they describe
 
   Use identical defaults and clean config/state directories. Record both exit statuses and the reason for each verdict. Verify that coverage accepts correct workflows, identify the declaration behind each coverage refusal and report independent gate failures under their own checks.
 - Report gross lines removed overall and from `src/verify-coverage.ts`, plus the net change, using `git diff --cached --numstat ca7bad8` on the staged final candidate.
+
+## Review evidence
+
+The six paired standalone checks use the pinned revisions and command above.
+The final implementation commit records the release check, individual test coverage and line counts.
+
+| Workflow | Before | After |
+| --- | --- | --- |
+| REVIEW | 1, unverified. Path limits left interrupt and actor result arms unresolved (35 findings). | 0, verified. Open obligations are informational. |
+| CODE | 1, unverified. Three `reviewIntent` child arms exhausted 64 attempts. | 0, verified. |
+| DECIDE | 1, unverified. Three `reviewCommit` child arms exhausted 64 attempts. | 0, verified. |
+| DEV | 1, artifact. The checker reported a `dev-2` delivery-scope mismatch alongside unproved child relays and transitions (26 findings). | 0, verified. The context-dependent child text is unproved. |
+| PR | 1, unverified. Opening, fix and later result paths, including the `pr-3` repair-history relay, produced 47 findings. | 0, verified. |
+| BRANCH | 0, verified. | 0, verified. |
+
+The separate PR fixture at `1eeff49` still fails verbatim-command conformance at `pr-2`, `pr-4`, `pr-5`, `pr-6` and `pr-7`.

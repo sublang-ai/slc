@@ -45,6 +45,16 @@ const lockedPeer = dirname(lockedDefinitions);
 const invoke = promisify(execFile);
 const definitionNames = ['gears2fsm.md', 'link.md'];
 const verified = { code: 0, report: { status: 'verified', findings: [] } };
+const rejectedSettlement = expect.stringMatching(
+  /state deciding:.*result "runtime".*settlement rejected.*unproved/i,
+);
+const verifiedMarked = {
+  ...verified,
+  report: {
+    ...verified.report,
+    information: expect.arrayContaining([rejectedSettlement]),
+  },
+};
 
 // Run the real compiler with a deterministic executor, using the dependencies
 // resolved by that copy of the built compiler. Execute its advertised check
@@ -156,7 +166,7 @@ it.each(['installed peer', 'explicit checkout'] as const)(
     );
     expect(advertised).toContain('--producer-definitions');
     expect(advertised).toContain(dirname(producerDefinition));
-    expect(standalone).toMatchObject(verified.report);
+    expect(standalone).toMatchObject(verifiedMarked.report);
     expect(
       await realpath(join(artifact, 'node_modules', '@sublang', 'playbook')),
     ).toBe(await realpath(explicit ? lockedPeer : markedPeer));
@@ -216,13 +226,15 @@ it.each(['installed peer', 'explicit checkout'] as const)(
       });
       const repeated = await produce();
       expect(repeated.run.ok, repeated.run.diagnostics.join('\n')).toBe(true);
-      expect(repeated.standalone).toMatchObject(verified.report);
+      expect(repeated.standalone).toMatchObject(verifiedMarked.report);
       expect(repeated.run.outputs).toContain(await realpath(receipt));
       expect(await readFile(target)).toEqual(captain.reconciled);
       expect(JSON.parse(await readFile(receipt, 'utf8'))).toEqual(
         expectedReceipt,
       );
-      expect(await check('--definitions', definitions)).toMatchObject(verified);
+      expect(await check('--definitions', definitions)).toMatchObject(
+        verifiedMarked,
+      );
 
       // The unmarked link target is real and shares the selected peer version,
       // but it supplies a different contract from the explicit build pair.
@@ -261,17 +273,13 @@ it.each(['installed peer', 'explicit checkout'] as const)(
     // definition pair has become unavailable.
     await rm(receipt);
     const unmarked = await check('--definitions', lockedDefinitions);
-    expect(unmarked).toMatchObject({
-      code: 1,
-      report: {
-        status: 'failed',
-        findings: expect.arrayContaining([
-          'state deciding: result "respond" has no reachable accepting transition',
-        ]),
-      },
-    });
+    expect(unmarked).toMatchObject(verified);
+    expect(unmarked.report.information).toContainEqual(
+      expect.stringMatching(/state deciding:.*result "runtime".*unproved/i),
+    );
+    expect(unmarked.report.information).not.toContainEqual(rejectedSettlement);
     if (explicit) expect(await check()).toEqual(unmarked);
-    else expect(await check()).toMatchObject(verified);
+    else expect(await check()).toMatchObject(verifiedMarked);
   },
   120_000,
 );

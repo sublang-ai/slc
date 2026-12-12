@@ -110,14 +110,7 @@ export async function isolatedCheck(
         })().catch(reject);
       };
       const abort = () => end(signal?.reason);
-      const coverage = args.find(
-        (value): value is { maxDurationMs: number } =>
-          !!value &&
-          typeof value === 'object' &&
-          'maxDurationMs' in value &&
-          typeof value.maxDurationMs === 'number',
-      );
-      const limit = Math.max(300000, (coverage?.maxDurationMs ?? 0) + 30000);
+      const limit = 300_000;
       const timer = setTimeout(
         () =>
           end(

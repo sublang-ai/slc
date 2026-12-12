@@ -1396,6 +1396,9 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
       join(artDir, 'code.prompt-contract.test.ts'),
       join(artDir, 'code.fsm.coverage.test.ts'),
     ];
+    const originalCoverage = await readFile(
+      join(artDir, 'code.fsm.coverage.test.ts'),
+    );
     await rm(join(artDir, '.slc-verify'), { recursive: true, force: true });
     for (const output of deterministicOutputs)
       await rm(output, { force: true });
@@ -1418,15 +1421,8 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
     );
     expect(conformance).toContain('information: [finding]');
     expect(conformance).not.toContain('fsmCoverageTestTimeout');
-    const coverage = await readFile(
-      join(artDir, 'code.fsm.coverage.test.ts'),
-      'utf8',
-    );
-    expect(coverage).toContain(
-      '"maxInvocations":8,"maxAttempts":64,"maxDurationMs":900000',
-    );
-    expect(coverage).toContain(
-      'fsmCoverageTestTimeout(fsm, coverage, controllerCompletionContract)',
+    expect(await readFile(join(artDir, 'code.fsm.coverage.test.ts'))).toEqual(
+      originalCoverage,
     );
     expect(await readFile(latest, 'utf8')).toBe(historyBefore);
     expect(
