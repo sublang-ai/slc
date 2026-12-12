@@ -27,9 +27,11 @@ interface BoundTransition {
   guard?: unknown;
   target?: ResolvedNode[];
   reenter: boolean;
+  actions: unknown[];
 }
 interface ResolvedNode {
   id: string;
+  type: string;
   states: Record<string, ResolvedNode>;
   invoke: {
     id: string;

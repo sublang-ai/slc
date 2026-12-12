@@ -860,7 +860,7 @@ function sendsEvent(machine, action) {
   }
 }
 /** A shared parked/error fallback is not an action continuation. */
-function defensiveFallback(machine, done, errors) {
+function defensiveFallback(machine, source, done, errors) {
   const last = done.at(-1);
   const error = errors.at(-1);
   const leaf = last?.targets.length === 1 ? last.targets[0] : undefined;
@@ -874,16 +874,36 @@ function defensiveFallback(machine, done, errors) {
     error.declaration.guard !== undefined ||
     done.slice(0, -1).some((arm) => arm.targets.includes(leaf)) ||
     !tagged(leaf, 'playbook.parked') ||
-    leaf.children.length > 0 ||
-    leaf.config.invoke !== undefined ||
-    leaf.config.always !== undefined ||
-    leaf.config.after !== undefined
+    leaf.resolved.type !== 'atomic'
   )
     return undefined;
-  const effects = [...leaf.resolved.entry, ...leaf.resolved.exit].map(
-    (action) => sendsEvent(machine, action),
-  );
+  // The common ancestor stays active. Only exits and entries crossed by
+  // this arm can supply a continuation on the way to the parked leaf.
+  const actions = [...last.declaration.actions, ...leaf.resolved.exit];
+  let boundary = source;
+  while (
+    boundary &&
+    (!isInside(leaf, boundary) ||
+      (boundary === source && last.declaration.reenter))
+  ) {
+    actions.push(...boundary.resolved.exit);
+    boundary = boundary.parent;
+  }
+  for (let node = leaf; node && node !== boundary; node = node.parent) {
+    const { invoke, always, after, entry } = node.resolved;
+    if (invoke.length || always?.length || after.length) return undefined;
+    actions.push(...entry);
+  }
+  const effects = actions.map((action) => sendsEvent(machine, action));
   if (effects.includes(true)) return undefined;
+  // The active child of a compound source is unknown to a local check.
+  for (const child of descendants(source))
+    if (
+      child.resolved.exit.some(
+        (action) => sendsEvent(machine, action) !== false,
+      )
+    )
+      return { arm: last, proven: false };
   return { arm: last, proven: !effects.includes(undefined) };
 }
 function selectedArms(arms, domains, check) {
@@ -1229,7 +1249,7 @@ async function localCoverage(machine, options, check) {
       const decision =
         controller && isControllerDecisionResult(invocation.result);
       const fallback = decision
-        ? defensiveFallback(machine, done, errors)
+        ? defensiveFallback(machine, state, done, errors)
         : undefined;
       const routes = new Map();
       const routeResults = new Map();

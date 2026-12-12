@@ -7,6 +7,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  type AnyStateMachine,
+  createActor,
+  fromPromise,
+  waitFor,
+} from 'xstate';
 import { CONTROLLER_COMPLETION_V1 } from '../src/controller-contract-value.js';
 import { checkFsmCoverage, loadFsmModule } from '../src/verify.js';
 
@@ -44,6 +50,10 @@ type ControllerOptions = {
   extraStates?: string;
   failedMembers?: string;
   errorArms?: string;
+  fallbackActions?: string;
+  decidingMembers?: string;
+  wrapDeciding?: (state: string) => string;
+  wrapFailed?: (state: string) => string;
 };
 
 function controller(options: ControllerOptions = {}) {
@@ -71,7 +81,7 @@ function controller(options: ControllerOptions = {}) {
     const guard = options.helper
       ? JSON.stringify(key)
       : `({ event }) => ${predicate}`;
-    const route = `{ guard: ${guard}, target: '${key === 'respond' ? 'hub' : 'reporting'}' }`;
+    const route = `{ guard: ${guard}, target: '#${key === 'respond' ? 'hub' : 'reporting'}' }`;
     return key === 'runtime' && options.splitSettlement
       ? [
           "{ guard: ({ event }) => event.output.guard === 'runtime' && event.output.settlement.status === 'rejected', target: 'reporting' }",
@@ -80,42 +90,51 @@ function controller(options: ControllerOptions = {}) {
       : [route];
   });
   if (options.shadowFallback) arms.push("'hub'");
-  arms.push("'failed'");
+  arms.push(
+    `{ target: '#failed', actions: ${options.fallbackActions ?? '[]'} }`,
+  );
   const guards = Object.keys(result).map(
     (key) => `${key}: ({ event }) => isResult(event, ${JSON.stringify(key)})`,
   );
+  const deciding = `deciding: {
+      id: 'deciding', ${options.decidingMembers ?? ''}
+      invoke: {
+        src: 'captain',
+        input: () => ({ stateId: 'deciding', sourceItem: 'CTRL-1', prompt: 'Choose the action.', result: ${JSON.stringify(result)} }),
+        onDone: [${arms.join(', ')}],
+        onError: ${options.errorArms ?? "[{ target: '#failed' }]"},
+      },
+    },`;
+  const failed = `failed: { id: 'failed', tags: 'playbook.parked', meta: { playbook: { stateId: 'failed' } }, ${options.failedMembers ?? ''} },`;
   return `import { assign, createMachine, enqueueActions, fromPromise, raise, sendTo } from 'xstate';
 function isResult(event, key) { return event.output?.guard === key; }
 export const machine = createMachine({
   id: 'captain', initial: 'hub',
   states: {
-    hub: { id: 'hub', tags: 'playbook.parked', on: { BOSS_TURN: 'deciding' } },
-    deciding: {
-      id: 'deciding',
-      invoke: {
-        src: 'captain',
-        input: () => ({ stateId: 'deciding', sourceItem: 'CTRL-1', prompt: 'Choose the action.', result: ${JSON.stringify(result)} }),
-        onDone: [${arms.join(', ')}],
-        onError: ${options.errorArms ?? "[{ target: 'failed' }]"},
-      },
-    },
+    hub: { id: 'hub', tags: 'playbook.parked', on: { BOSS_TURN: '#deciding' } },
+    ${options.wrapDeciding?.(deciding) ?? deciding}
     reporting: {
       id: 'reporting',
       invoke: {
         src: 'captain',
         input: () => ({ stateId: 'reporting', sourceItem: 'CTRL-2', prompt: 'Report the action.', result: { done: 'Done.' } }),
-        onDone: [{ guard: ({ event }) => ${options.reportingTest ?? "event.output.guard === 'done'"}, target: 'hub' }],
-        onError: 'failed',
+        onDone: [{ guard: ({ event }) => ${options.reportingTest ?? "event.output.guard === 'done'"}, target: '#hub' }],
+        onError: '#failed',
       },
     },
-    failed: { id: 'failed', tags: 'playbook.parked', meta: { playbook: { stateId: 'failed' } }, ${options.failedMembers ?? ''} },
+    ${options.wrapFailed?.(failed) ?? failed}
     stopped: { id: 'stopped', type: 'final' },
     ${options.workflowWait ? "awaitBossReply: { tags: 'playbook.parked', on: { BOSS_REPLY: 'hub' } }," : ''}
     ${options.extraStates ?? ''}
   },
 }, {
-  actors: { captain: fromPromise(async () => { throw Error('do not start a Captain'); }) },
-  actions: { literalAssign: assign({ flag: true }) },
+  actors: { captain: fromPromise(async () => { throw Error('do not start a Captain'); }), child: fromPromise(async () => 1) },
+  actions: {
+    literalAssign: assign({ flag: true }),
+    eventRaise: raise({ type: 'ESCAPE' }),
+    eventSend: sendTo(({ self }) => self, { type: 'ESCAPE' }),
+    eventEnqueue: enqueueActions(({ enqueue }) => enqueue.raise({ type: 'ESCAPE' })),
+  },
   guards: { ${guards.join(', ')} },
 });`;
 }
@@ -125,13 +144,14 @@ async function inspect(options: ControllerOptions, marked = true) {
   const path = join(root, `controller-${nextFile++}.fsm.ts`);
   await writeFile(path, sourceText);
   const information: string[] = [];
-  const findings = await checkFsmCoverage(await loadFsmModule(path), {
+  const loaded = await loadFsmModule(path);
+  const findings = await checkFsmCoverage(loaded, {
     sourceText,
     artifactSchema: 3,
     controllerCompletionContract: marked ? CONTROLLER_COMPLETION_V1 : null,
     onAdvisory: (finding) => information.push(finding),
   });
-  return { findings, information };
+  return { findings, information, loaded };
 }
 
 describe('controller completion facts (verification-44, verification-53, verification-87)', () => {
@@ -202,6 +222,29 @@ describe('controller completion facts (verification-44, verification-53, verific
   const missingRuntime = expect.stringMatching(
     /state deciding:.*result "runtime".*no accepting/i,
   );
+  const unprovedRuntime = expect.stringMatching(
+    /result "runtime".*continuation.*unproved/i,
+  );
+  const nestedFailure = (members: string) => (state: string) =>
+    `park: { ${members} initial: 'inner', states: { inner: { initial: 'failed', states: { ${state} } } } },`;
+  const routeActions: [string, (action: string) => ControllerOptions][] = [
+    ['fallback arm', (action) => ({ fallbackActions: action })],
+    [
+      'invoking state exit',
+      (action) => ({ decidingMembers: `exit: ${action},` }),
+    ],
+    [
+      'exited parent',
+      (action) => ({
+        wrapDeciding: (state) =>
+          `working: { exit: ${action}, initial: 'deciding', states: { ${state} } },`,
+      }),
+    ],
+    [
+      'newly entered ancestor',
+      (action) => ({ wrapFailed: nestedFailure(`entry: ${action},`) }),
+    ],
+  ];
 
   it('rejects a declared valid result that selects the defensive fallback', async () => {
     expect((await inspect({ omitRuntimeArm: true })).findings).toContainEqual(
@@ -238,6 +281,81 @@ describe('controller completion facts (verification-44, verification-53, verific
       );
     },
   );
+
+  it.each(routeActions)(
+    'classifies passive, opaque and event actions on the %s',
+    async (_name, optionsFor) => {
+      for (const [action, effect] of [
+        ["'literalAssign'", 'passive'],
+        ["() => { throw Error('action must never run'); }", 'unknown'],
+        ["raise({ type: 'ESCAPE' })", 'event'],
+        ["'eventRaise'", 'event'],
+        ["'eventSend'", 'event'],
+        ["'eventEnqueue'", 'event'],
+      ] as const) {
+        const { findings, information } = await inspect({
+          omitRuntimeArm: true,
+          failedMembers: "on: { ESCAPE: '#reporting' },",
+          ...optionsFor(action),
+        });
+        if (effect === 'passive')
+          expect(findings, action).toContainEqual(missingRuntime);
+        else {
+          expect(findings, action).toEqual([]);
+          if (effect === 'unknown')
+            expect(information, action).toContainEqual(unprovedRuntime);
+          else expect(information, action).not.toContainEqual(unprovedRuntime);
+        }
+      }
+    },
+  );
+
+  it.each([
+    "always: { target: '#reporting' },",
+    "after: { 10: '#reporting' },",
+    "invoke: { src: 'child', onDone: '#reporting' },",
+  ])('counts activity on a newly entered ancestor: %s', async (members) => {
+    const { findings, information } = await inspect({
+      omitRuntimeArm: true,
+      wrapFailed: nestedFailure(members),
+    });
+    expect(findings).toEqual([]);
+    expect(information).not.toContainEqual(unprovedRuntime);
+  });
+
+  it('reaches reporting when the fallback raises an event handled at the parked leaf', async () => {
+    const { findings, loaded } = await inspect({
+      omitRuntimeArm: true,
+      failedMembers: "on: { ESCAPE: '#reporting' },",
+      fallbackActions: "raise({ type: 'ESCAPE' })",
+    });
+    expect(findings).toEqual([]);
+    const { machine } = loaded as { machine: AnyStateMachine };
+    const captain = fromPromise(async () => ({
+      guard: 'runtime',
+      settlement: { status: 'ok', facts: [], unresolvedEffects: [] },
+    }));
+    const actor = createActor(machine.provide({ actors: { captain } })).start();
+    try {
+      actor.send({ type: 'BOSS_TURN' });
+      await waitFor(actor, (snapshot) => snapshot.matches('reporting'), {
+        timeout: 5000,
+      });
+    } finally {
+      actor.stop();
+    }
+  });
+
+  it('leaves the active child of a compound invoking state unproved', async () => {
+    const { findings, information } = await inspect({
+      omitRuntimeArm: true,
+      decidingMembers:
+        "initial: 'working', states: { working: { exit: 'eventRaise' }, idle: {} },",
+      failedMembers: "on: { ESCAPE: '#reporting' },",
+    });
+    expect(findings).toEqual([]);
+    expect(information).toContainEqual(unprovedRuntime);
+  });
 
   it.each([
     [
