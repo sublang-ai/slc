@@ -1190,7 +1190,7 @@ function relayTemplate(prompt) {
           : token === labelled
             ? 'labelled'
             : 'inline';
-      const slot = { token, kind, index: slots.length, offset };
+      const slot = { token, kind, index: slots.length };
       slots.push(slot);
       if (kind !== 'inline') {
         optional = { slot, skip: 0 };
@@ -1298,8 +1298,8 @@ function quotedTextMatches(value, actual) {
   return actual.length === cursor;
 }
 function permissibleText(value) {
-  if (typeof value === 'string') return [{ text: value, quotedOnly: false }];
-  if (value === null || typeof value !== 'object') return [];
+  if (value === null || typeof value !== 'object')
+    return [{ text: String(value), quotedOnly: false }];
   const encoded = encodeJson(value, true);
   const forms =
     encoded === undefined ? [] : [{ text: encoded, quotedOnly: true }];
@@ -1331,12 +1331,10 @@ export function checkLiteralChildText(prompt, actual) {
     return { findings, advisories };
   }
   const candidates = new Map();
-  const operandRanges = [];
   let offset = 0;
   for (const piece of actual.pieces ?? []) {
     const end = offset + piece.text.length;
     if (piece.operand !== undefined) {
-      operandRanges.push({ start: offset, end });
       const key = `${offset}:${end}`;
       const current = candidates.get(key) ?? [];
       current.push(piece.operand);
@@ -1344,17 +1342,13 @@ export function checkLiteralChildText(prompt, actual) {
     }
     offset = end;
   }
-  const copiedLiteral = (start, end) =>
-    actual.pieces !== undefined &&
-    !operandRanges.some((range) => range.start < end && start < range.end);
+  // A closed expression establishes the origin of every fragment. Only
+  // final bytes are known for a computed property without source evidence.
+  const closed = actual.pieces !== undefined;
   const rawCopies = new Set();
-  if (actual.bytes === prompt) {
+  if (closed && actual.bytes === prompt) {
     for (const slot of slots) {
-      if (
-        slot.kind !== 'inline' &&
-        copiedLiteral(slot.offset, slot.offset + slot.token.length)
-      )
-        rawCopies.add(slot.token);
+      if (slot.kind !== 'inline') rawCopies.add(slot.token);
     }
     for (const token of rawCopies)
       findings.push(`leaves quoted child-input relay ${token} unresolved`);
@@ -1438,13 +1432,10 @@ export function checkLiteralChildText(prompt, actual) {
     const value = known[0];
     const copies =
       rawCopies.has(token) ||
-      observations.some(
-        ({ slot, text, location }) =>
-          slot.kind !== 'inline' &&
-          text === token &&
-          location !== 'omitted' &&
-          copiedLiteral(location.start, location.end),
-      );
+      (closed &&
+        observations.some(
+          ({ slot, text }) => slot.kind !== 'inline' && text === token,
+        ));
     if (copies && !rawCopies.has(token))
       findings.push(`leaves quoted child-input relay ${token} unresolved`);
     if (value === undefined) {

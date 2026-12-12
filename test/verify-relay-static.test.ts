@@ -23,7 +23,7 @@ it('accepts exact literal anchors and substitutes a token-looking payload once',
   const after = '\nThen keep `<code>` and \\<escaped>.';
   const text = `${JSON.stringify(expected)} + request + ${JSON.stringify(after)}`;
   const source = childMachine(
-    `() => { const request = '<request>'; return ${childInput(text)}; }`,
+    `() => { const request = '<entity> and <request>'; return ${childInput(text)}; }`,
   );
   expect(await localRelay(childItem(authored), source)).toEqual({
     findings: [],
@@ -48,6 +48,88 @@ it('refuses raw required text from the effective exported configuration but not 
     information: [expect.stringContaining('<request>')],
   });
 });
+
+it.each(['', 'Request: '])(
+  'refuses a required relay reconstructed by closed expressions with label %j',
+  async (label) => {
+    const before = `Inspect.\n> ${label}`;
+    const after = '\nDone.';
+    const prompt = `${before}<request>${after}`;
+    const expressions = [
+      `${JSON.stringify(`${before}<request>`)} + ${JSON.stringify(after)}`,
+      `${JSON.stringify(before)} + '<request>' + ${JSON.stringify(after)}`,
+      `${JSON.stringify(`${before}<req`)} + 'uest>' + ${JSON.stringify(after)}`,
+      `${JSON.stringify(before)} + '<' + 'request' + '>' + ${JSON.stringify(after)}`,
+      `\`Inspect.\\n> ${label}\${'<request>'}\\nDone.\``,
+      `${JSON.stringify(before)} + ['<req', 'uest>'].join('') + ${JSON.stringify(after)}`,
+      `['Inspect.', '> ${label}<request>', 'Done.'].join('\\n')`,
+    ];
+    for (const text of expressions) {
+      for (const input of [childInput(text), `() => (${childInput(text)})`]) {
+        const result = await localRelay(childItem(prompt), childMachine(input));
+        expect(result.findings, input).toEqual([
+          expect.stringContaining(
+            'leaves quoted child-input relay <request> unresolved',
+          ),
+        ]);
+        expect(result.information, input).toEqual([]);
+      }
+    }
+    for (const value of ['<request>', `> ${label}<request>`]) {
+      const text = value.startsWith('>')
+        ? `'Inspect.\\n' + relay + '\\nDone.'`
+        : `${JSON.stringify(before)} + relay + ${JSON.stringify(after)}`;
+      const source = childMachine(
+        `() => { const relay = ${JSON.stringify(value)}; return ${childInput(text)}; }`,
+      );
+      expect((await localRelay(childItem(prompt), source)).findings).toEqual([
+        expect.stringContaining(
+          'leaves quoted child-input relay <request> unresolved',
+        ),
+      ]);
+    }
+  },
+);
+
+it('keeps a raw relay actionable beside a genuinely substituted slot', async () => {
+  const prompt = 'Inspect.\n> Request: <request>\n> Evidence: <evidence>';
+  const source = childMachine(
+    `() => { const evidence = 'collected'; return ${childInput(
+      "'Inspect.\\n> Request: <req' + 'uest>\\n> Evidence: ' + evidence",
+    )}; }`,
+  );
+  expect((await localRelay(childItem(prompt), source)).findings).toEqual([
+    expect.stringContaining(
+      'leaves quoted child-input relay <request> unresolved',
+    ),
+  ]);
+});
+
+it('does not infer a copied relay from computed-only data bytes without source provenance', async () => {
+  const source = childMachine(
+    childInput("'Inspect.\\n> <req' + 'uest>\\nDone.'"),
+  );
+  expect(
+    await localRelay(childItem('Inspect.\n> <request>\nDone.'), source, ''),
+  ).toEqual({
+    findings: [],
+    information: [expect.stringContaining('<request>')],
+  });
+});
+
+it.each(['`<request>`', '\\<request>'])(
+  'preserves the quoted literal relay token %j',
+  async (token) => {
+    const prompt = `Inspect.\n> ${token}\nDone.`;
+    const source = childMachine(
+      `() => (${childInput(`${JSON.stringify('Inspect.\n> ')} + ${JSON.stringify(token)} + ${JSON.stringify('\nDone.')}`)})`,
+    );
+    expect(await localRelay(childItem(prompt), source)).toEqual({
+      findings: [],
+      information: [],
+    });
+  },
+);
 
 it('does not infer raw origin from coincident bytes after the declaration was overwritten', async () => {
   const gears = childItem(authored);
@@ -143,6 +225,71 @@ it('pairs established targets after exact signatures, including duplicate calls'
     information: [expect.stringMatching(/REVIEW-1:.*<request>/)],
   });
 });
+
+it.each(['data', 'composer', 'open'])(
+  'pairs same-target calls by established templates before declaration order with %s inputs',
+  async (kind) => {
+    const gears =
+      childItem('Inspect A.\n> <a>') +
+      childItem('Inspect B.\n> <b>', 'REVIEW-2');
+    const input = (text: string, state: string) => {
+      const value = childInput(text, '', state);
+      return kind === 'data' ? value : `() => (${value})`;
+    };
+    const first =
+      kind === 'open'
+        ? `({ context }) => (${childInput("'Inspect B.\\n> ' + context.receipt", '')})`
+        : input("'Inspect B.\\n> ' + 'evidence B'", 'review');
+    const source = childMachine(
+      first,
+      '',
+      input("'Inspect A.\\n> ' + 'evidence A'", 'second'),
+    );
+    expect(await localRelay(gears, source)).toEqual({
+      findings: [],
+      information:
+        kind === 'open' ? [expect.stringMatching(/REVIEW-2:.*<b>/)] : [],
+    });
+  },
+);
+
+it('reserves a uniquely matching call when an earlier template fits either call', async () => {
+  const gears =
+    childItem('Inspect <which>.') + childItem('Inspect A.', 'REVIEW-2');
+  const source = childMachine(
+    childInput("'Inspect ' + 'A' + '.'", ''),
+    '',
+    childInput("'Inspect ' + 'B' + '.'", '', 'second'),
+  );
+  expect(await localRelay(gears, source)).toEqual({
+    findings: [],
+    information: [],
+  });
+});
+
+it.each(['42', 'true', 'false', 'null'])(
+  'renders the primitive scalar %s in interpolated and concatenated relay slots',
+  async (value) => {
+    const prompt = 'Use <value> here.\n> Value: <value>\nDone.';
+    for (const text of [
+      `'Use ' + value + ' here.\\n> Value: ' + value + '\\nDone.'`,
+      '`Use ${value} here.\\n> Value: ${value}\\nDone.`',
+    ]) {
+      const source = childMachine(
+        `() => { const value = ${value}; return ${childInput(text)}; }`,
+      );
+      expect(await localRelay(childItem(prompt), source), text).toEqual({
+        findings: [],
+        information: [],
+      });
+      const drifted = source.replace('Use ', 'Replace ');
+      expect(
+        (await localRelay(childItem(prompt), drifted)).findings,
+        text,
+      ).toEqual([expect.stringContaining('does not preserve')]);
+    }
+  },
+);
 
 it('does not borrow the closed function from a decoy machine', async () => {
   const gears = childItem(authored);

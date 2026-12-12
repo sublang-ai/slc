@@ -34,6 +34,8 @@ interface ResolvedNode {
   invoke: {
     id: string;
   }[];
+  entry: unknown[];
+  exit: unknown[];
   transitions: Map<string, BoundTransition[]>;
   always?: BoundTransition[];
   after: (BoundTransition & {
@@ -47,6 +49,7 @@ interface MachineLike {
   root: ResolvedNode;
   implementations?: {
     guards?: Record<string, unknown>;
+    actions?: Record<string, unknown>;
   };
 }
 export declare function findMachine(fsmModule: unknown): MachineLike;
