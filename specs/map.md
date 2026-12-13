@@ -44,7 +44,7 @@ meta.md       The spec of specs
 | [DR-017](decisions/017-playbook-2-0-thin-runtime-adoption.md) | 017-playbook-2-0-thin-runtime-adoption.md | Playbook 2.0 adoption: 2.0.0 provenance to `composed-v2`, resolved Captain-failure mapping, thin-artifact pin closure with the shared engine, registry-entry role binding, and atomic reviewed assets |
 | [DR-018](decisions/018-playbook-3-1-adoption.md) | 018-playbook-3-1-adoption.md | Playbook 3.1 adoption: 3.1.0 provenance to `composed-v2`, link.md judge-envelope and compat-stamping re-sync, coupled demo manifest, and the global-first consumption model |
 | [DR-019](decisions/019-compile-progress-stall-watchdog.md) | 019-compile-progress-stall-watchdog.md | In-run progress on stderr: per-phase lines with elapsed times, live compiled-status streaming, a 30 s silence-bounded heartbeat, a configurable agent-inactivity watchdog, and measured time estimates |
-| [DR-020](decisions/020-playbook-4-0-adoption.md) | 020-playbook-4-0-adoption.md | Playbook 4.0 adoption: 4.0.0 provenance to `composed-v2` on a byte-identical runtime, with no agent-SDK range in SLC beside the repository's development SDKs |
+| [DR-020](decisions/020-playbook-4-0-adoption.md) | 020-playbook-4-0-adoption.md | Playbook 4.0.0 provenance selects `composed-v2` on the same runtime as 3.1.0 |
 | [DR-021](decisions/021-incremental-compilation.md) | 021-incremental-compilation.md | Incremental compilation through complete versioned snapshots, exact phase reuse, and ordinary execution with prior-input/diff update context |
 | [DR-022](decisions/022-two-agent-reviewed-compilation.md) | 022-two-agent-reviewed-compilation.md | Opt-in independent review/fix/re-review for transformation-performing compilation calls |
 | [DR-023](decisions/023-host-settled-link-object-imports.md) | 023-host-settled-link-object-imports.md | Generic post-link settlement and reporting of declared-object import extensions from materialized siblings |
@@ -78,10 +78,10 @@ meta.md       The spec of specs
 | [DR-056](decisions/056-source-role-names.md) | 056-source-role-names.md | Source `Roles:` entries are single capitalized words, refused with the entry, rule and fix before any agent runs |
 | [DR-057](decisions/057-language-neutral-relay-marker.md) | 057-language-neutral-relay-marker.md | The parenthesized backticked `>` marks a quoted relay in any language; marker findings name what to write |
 | [DR-058](decisions/058-topology-bound-boss-questions.md) | 058-topology-bound-boss-questions.md | Schema-3 continuation probes select scalar or leaf-keyed question and reply storage by root parallel topology |
-| [DR-059](decisions/059-compiler-calls-turn-native-skills-off.md) | 059-compiler-calls-turn-native-skills-off.md | Every agent call requests `nativeSkills: false` where Cligent reports the adapter can honor it; Kimi Code and unlisted adapters keep native skills, a documented reduction |
+| [DR-059](decisions/059-compiler-calls-turn-native-skills-off.md) | 059-compiler-calls-turn-native-skills-off.md | Every agent call requests `nativeSkills: false` only where Cligent reports the adapter can honor it |
 | [DR-060](decisions/060-merge-on-green.md) | 060-merge-on-green.md | Auto-merge on green with `quality` and the separate artifact policy required and no up-to-date requirement, CI on pushes to `main` and once per pull-request head, the pre-push check and the shared artifact policy for introduced PR commits and text, retention of open pull requests' base branches, deterministic suites and no macOS matrix |
 | [DR-061](decisions/061-consumer-supplied-playbook.md) | 061-consumer-supplied-playbook.md | Required consumer Playbook peer with exact development provenance and installed-package acceptance |
-| [DR-062](decisions/062-independent-ultracode-configuration.md) | 062-independent-ultracode-configuration.md | Independent Coder/Reviewer Ultracode YAML and environment switches, checked through Cligent's capability under the required `^0.39.0` floor |
+| [DR-062](decisions/062-independent-ultracode-configuration.md) | 062-independent-ultracode-configuration.md | Independent Coder/Reviewer Ultracode YAML and environment switches checked through Cligent's capability |
 | [DR-063](decisions/063-adapter-model-defaults-and-subagent-selection.md) | 063-adapter-model-defaults-and-subagent-selection.md | Opt-in adapter model pairs and independent Coder/Reviewer native subagent selection |
 | [DR-064](decisions/064-runtime-owned-model-defaults.md) | 064-runtime-owned-model-defaults.md | Required Cligent supplies primary and child defaults, with child requests limited to performing calls |
 | [DR-065](decisions/065-compiled-gears-as-a-spec-package.md) | 065-compiled-gears-as-a-spec-package.md | Compiled GEARS as a spec package: item kind from `Captain shall` alone, action items mapped one-to-one to leaves, declarative items mapped to none, citations matched ignoring ASCII letter case |
@@ -90,6 +90,7 @@ meta.md       The spec of specs
 | [DR-068](decisions/068-standalone-compilation-environment.md) | 068-standalone-compilation-environment.md | Global standalone compilation, selected runtime identity, ESM entries and compiler-owned checks |
 | [DR-069](decisions/069-controller-completion-coverage.md) | 069-controller-completion-coverage.md | A shared producer and linker identifier selects the controller completion contract, including settlement and clause-declared attachment fields |
 | [DR-071](decisions/071-fsm-coverage-scope.md) | 071-fsm-coverage-scope.md | FSM coverage refuses demonstrated local contract defects and reports unproved obligations without triggering repair |
+| [DR-072](decisions/072-cligent-host-dependencies.md) | 072-cligent-host-dependencies.md | Cligent 0.41 adoption, Claude Code, Codex and OpenCode selection, and SLC installation of both default SDKs with Cligent-owned compatibility |
 
 ## Packages
 

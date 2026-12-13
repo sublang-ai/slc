@@ -7,7 +7,7 @@
 
 Accepted (2026-11-14).
 Amends [DR-006](006-slc-configuration-sources.md), [DR-015](015-first-run-config-seeding.md).
-Amended by [DR-064](064-runtime-owned-model-defaults.md).
+Amended by [DR-064](064-runtime-owned-model-defaults.md), [DR-072](072-cligent-host-dependencies.md).
 
 ## Context
 
@@ -22,7 +22,6 @@ Existing hand-authored configurations must retain provider defaults when they om
 - Preserve explicit model fields and independent Reviewer opt-in; omitted or false `modelDefaults` leaves omitted models to the provider.
 - Suppress implicit model pins when Cligent detects a custom provider in the run environment or user-level settings, preserving explicit selections.
 - Add `subagentModel` and `reviewerSubagentModel`, independently overridden by their matching `SLC_*` environment variables; `false` suppresses a child pin, `inherit` requests parent inheritance, and other nonblank strings name a model.
-- Verify the repository against Claude Agent SDK 0.3.325, declared as `^0.3.325` in development only, while normal installations receive the SDKs through Cligent ([DR-020](020-playbook-4-0-adoption.md)).
 - Apply selections through the common client construction shared by interpreted and compiled execution.
 
 ## Consequences

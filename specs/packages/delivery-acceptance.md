@@ -59,7 +59,7 @@ When preparing delivery evidence, maintainers shall separate functional and regi
 
 ### delivery-acceptance-7
 
-When registry-install acceptance runs, it shall require automatically installed Cligent, Playbook, XState, selected compiler/checking tools and both included SDKs at the intended candidate identities, refusing evidence supplied by a sibling checkout, `npm link`, development-only dependencies, unrelated global packages or a manual SDK/Playbook install, with the post-install smoke including the empty-parent and CommonJS-parent cases.
+When registry-install acceptance runs, it shall require the intended Cligent, Playbook, XState and compiler/checking tools plus both automatically installed SDKs [[release-27](release.md#release-27)] to resolve from the acquired production tree, recording the actual SDK and native runtime identities seen by SLC's own Cligent [[verification-83](verification.md#verification-83)] during the empty-parent and CommonJS-parent smoke cases, with no sibling checkout, `npm link`, development-only dependency, unrelated global package or manual SDK/Playbook install supplying evidence.
 
 ### delivery-acceptance-8
 
@@ -73,4 +73,4 @@ When the installed-candidate acceptance harness runs the frozen workflow through
 
 ### delivery-acceptance-10
 
-When the release acceptance harness compares local production-package runs with exact registry-candidate installs in clean prefixes, it shall verify that the two evidence layers remain distinct [[delivery-acceptance-6](#delivery-acceptance-6)], every required package resolves from the intended acquired tree with no manual dependency repair [[delivery-acceptance-7](#delivery-acceptance-7)], and an incomplete platform, wrong package identity, failed smoke or changed source prevents the merge gate from passing [[delivery-acceptance-8](#delivery-acceptance-8)].
+When the release acceptance harness compares local production-package runs with exact registry-candidate installs in clean prefixes, it shall verify that the two evidence layers remain distinct [[delivery-acceptance-6](#delivery-acceptance-6)], every required package resolves from the acquired tree without manual repair and the recorded runtime identities match those observed through the installed compiler's Cligent [[delivery-acceptance-7](#delivery-acceptance-7)], and an incomplete platform, wrong package identity, failed smoke or changed source prevents the merge gate from passing [[delivery-acceptance-8](#delivery-acceptance-8)].

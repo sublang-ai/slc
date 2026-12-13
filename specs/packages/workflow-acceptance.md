@@ -20,7 +20,14 @@ When the workflow-acceptance harness runs a generated-artifact profile, the prof
 
 ### workflow-acceptance-3
 
-When the workflow-acceptance harness composes governed replies, the harness shall select only fields advertised by the runtime contract and shall not inject unadvertised receipt, presentation, or control values.
+When the workflow-acceptance harness composes scripted replies, the harness shall follow the selected profile's contracts [[workflow-acceptance-1](#workflow-acceptance-1)]:
+
+| Reply | Contract |
+| --- | --- |
+| Governed reply | Only advertised fields, with no invented receipt, presentation or control values. |
+| Maintained child result | The selected package's workflow output contract except for deliberately malformed cases. |
+| REVIEW with an assessment contract | Successful completion with exactly `verdict` (`clean`, `ready-with-findings` or `blocked`), `evaluatedRevision` (the reviewed Git revision) and `reviewerOutput` (the complete nonblank report). |
+| CODE or DECIDE under that contract | The respective `status` values are `complete`, `ready-with-findings` and `review-blocked`. An authored REVIEW failure, abort or invalid child output yields `review-failed`. |
 
 ### workflow-acceptance-4
 
@@ -56,6 +63,7 @@ When the opt-in maintained workflow commands run against the current maintained 
 
 | Workflow | Required case coverage |
 | --- | --- |
+| Maintained CODE and DEV with REVIEW assessments | Verify the matching CODE and DECIDE statuses for clean, deferred and blocked assessments and distinguish a failed review [[workflow-acceptance-3](#workflow-acceptance-3)]. |
 | CODE | Direct implementation, new-IR two-phase path, existing-IR two-phase paths for two identities, real review fix, malformed review child outcomes, review-authored failure and abort, review control failure, restored resumed and fresh question/answer continuations, and real Git effect violations asserting the Coder boundary's recorded receipt classification: `unchanged` for no change, `multiple-commits` for two commits, `observation-ambiguous` for one commit with residual worktree changes, and `rewritten-or-non-descendant` for rewritten history. |
 | DEV | Six planning outcomes across question, discussionComplete, code, decideThenCode, codeViaPullRequest, and decideThenCodeViaPullRequest; premature discussionComplete rejection as a separate negative control; four child routes through branch, decide, code, and PR; restored resumed and fresh discussion continuations; child failure, abort, control-error, and missing-field outcomes; and planning worktree and commit effect rejection. |
 

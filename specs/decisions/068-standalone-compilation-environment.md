@@ -6,8 +6,8 @@
 ## Status
 
 Accepted (2026-11-17).
-Amends [DR-009](009-slc-playbook-pipeline-compilation.md), [DR-014](014-cwd-output-invocation-defaults-entry-emission.md), [DR-020](020-playbook-4-0-adoption.md), [DR-039](039-strict-fsm-boundary.md), [DR-061](061-consumer-supplied-playbook.md).
-Amended by [DR-071](071-fsm-coverage-scope.md).
+Amends [DR-009](009-slc-playbook-pipeline-compilation.md), [DR-014](014-cwd-output-invocation-defaults-entry-emission.md), [DR-039](039-strict-fsm-boundary.md), [DR-061](061-consumer-supplied-playbook.md).
+Amended by [DR-071](071-fsm-coverage-scope.md), [DR-072](072-cligent-host-dependencies.md).
 
 ## Context
 
@@ -17,7 +17,6 @@ Agent-selected verification commands have treated missing ambient declarations a
 
 ## Decision
 
-- Normal SLC installation acquires both default Agent SDKs through the adopting Cligent release, with no duplicate SDK runtime ranges in SLC.
 - Keep the required compatible Playbook peer and exact reviewed development provenance; no private conflicting engine is introduced.
 - Give every workflow one internal environment; provide no independent/project modes or environment-selection flag, and do not select dependencies from surrounding project manifests.
 - Prepare standalone artifacts through Playbook's shared environment service, using compiler-owned private ESM metadata and direct runtime links inside the artifact directory, without an npm project or registry install at the destination root.
@@ -38,7 +37,6 @@ Agent-selected verification commands have treated missing ambient declarations a
 
 - [DR-009](009-slc-playbook-pipeline-compilation.md): managed artifact environments, explicit standalone ESM entries, selected-runtime identity, and compiler-owned verification.
 - [DR-014](014-cwd-output-invocation-defaults-entry-emission.md): new registry entries are real JavaScript `.mjs` beside the internal ESM bundle; historical `.ts` artifact consumption remains supported.
-- [DR-020](020-playbook-4-0-adoption.md): Cligent supplies both default SDKs as ordinary dependencies, and SLC keeps no duplicate SDK runtime ranges.
 - [DR-039](039-strict-fsm-boundary.md): the compiler-owned strict policy also checks linked modules and emitted entries against one selected target environment, with fresh-revision load checks.
 - [DR-061](061-consumer-supplied-playbook.md): the required compatible peer and exact development provenance stay, and each workflow gets its own environment from that selected compiler runtime, independently of surrounding project manifests and without changing their dependencies.
 

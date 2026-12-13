@@ -154,13 +154,13 @@ Where a maintainer prepares a release tag, when the opt-in local acceptance gate
 
 #### release-27
 
-The published compiler shall acquire Claude Agent SDK and Codex SDK through an ordinary Cligent dependency whose minimum release supplies both as ordinary dependencies, without restating SDK runtime ranges or requiring users to install either SDK separately, while preserving the required Playbook peer [[release-25](#release-25)] and Cligent-owned readiness checks before Agent work ([DR-068](../decisions/068-standalone-compilation-environment.md)).
+The published compiler shall declare `@anthropic-ai/claude-agent-sdk` and `@openai/codex-sdk` at `*` as direct production dependencies alongside `@sublang/cligent`, so installing SLC supplies both SDKs without a separate install or a second compatibility floor, preserving the required Playbook peer [[release-25](#release-25)] and Cligent's selected-runtime checks [[verification-83](verification.md#verification-83)] ([DR-072](../decisions/072-cligent-host-dependencies.md)).
 
 #### release-28
 
 When compiler-changing release acceptance runs against a freshly packed candidate installed alone into an isolated global prefix, the gate shall verify the actual global-install and backend matrix rather than substitute SDK import or cached success for generation:
 
-- both included SDKs load through the installed compiler's actual Cligent dependency tree without a checkout, development-only package or unrelated global SDK [[release-27](#release-27)];
+- Both SDKs resolve from SLC's production installation [[release-27](#release-27)] and load through the Cligent instance the installed compiler uses, without a checkout, development dependency, unrelated global SDK or manual SDK installation.
 - credential-free installed-CLI checks cover automatic internal environment preparation, the entry's actual import, initialization and disposal, and actionable prerequisite failures [[standalone-compilation-2](standalone-compilation.md#standalone-compilation-2)], [[verification-79](verification.md#verification-79)];
 - credentialed cold compilation exercises Codex and Claude Code separately as Coder backends, using the same complete natural-language fixture, equivalent compiler/check settings and fresh directories without prior artifacts or history; for this standalone-environment delivery, Claude/GLM may use a separate simplest self-contained fixture for its workability smoke [[delivery-acceptance-4](delivery-acceptance.md#delivery-acceptance-4)];
 - at least two independent cold runs per backend are recorded, with at least one accepted complete generation and entry initialization/disposal per backend required to establish backend support; for this standalone-environment delivery, the explicitly scoped single Claude/GLM workability smoke [[delivery-acceptance-4](delivery-acceptance.md#delivery-acceptance-4)] replaces repeated Claude samples, while Codex retains the native-platform and parent-directory matrix; retain failures and scoped cancellations separately rather than requiring or claiming universal generation success;
@@ -245,7 +245,7 @@ Where the supplied demo configuration is copied into an isolated demo home with 
 
 #### release-29
 
-Where a packed candidate is ready, when its isolated production and global consumer installation matrix runs, the suite shall verify ordinary Cligent delivery of both SDKs without duplicated SDK ranges [[release-27](#release-27)], automatic internal-environment instructions and preservation of surrounding projects [[release-11](#release-11)], and the distinct deterministic and credentialed cold/reuse acceptance outcomes [[release-28](#release-28)].
+Where a packed candidate is ready, when its isolated production and global consumer installation matrix runs, the suite shall verify both SDKs at `*` in the packed compiler's own `dependencies` [[release-27](#release-27)], automatic internal-environment instructions and preservation of surrounding projects [[release-11](#release-11)], and loading of both SDKs through the installed compiler's Cligent with distinct deterministic, credentialed cold-generation and reuse outcomes [[release-28](#release-28)].
 
 ### release-31
 

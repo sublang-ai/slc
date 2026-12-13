@@ -415,11 +415,12 @@ Where Source requires terminal returns, when SLC accepts text2gears output, it s
 
 ### verification-83
 
-Where a planned invocation will execute an Agent-backed phase, when SLC prepares that invocation, it shall preflight the compiler-owned TypeScript/Node checking tools, selected runtime environment, and actual Coder and configured Reviewer SDK/native-runtime availability through Cligent before the first phase call:
+Where a planned invocation will execute an Agent-backed phase, when SLC prepares that invocation, it shall preflight the compiler-owned TypeScript/Node checking tools, selected runtime environment, and actual Coder and configured Reviewer SDK/native-runtime readiness through the compiler's own Cligent before the first phase call ([DR-072](../decisions/072-cligent-host-dependencies.md)):
 
-- report missing, damaged, unsupported or incompatible selected dependencies as environment failures with the actual identity and remedy, without asking the Coder to change workflow semantics;
-- retain credential/provider readiness as a separate host concern, use an authoritative credential check where available without starting a business task, and classify a subsequently established authentication/access rejection as an environment failure rather than a generated-code defect;
-- require neither an unselected optional adapter nor an Agent credential for completion-only or unchanged-reuse work that invokes no Agent, and do not claim provider access is proven merely because an SDK imports.
+- Use Cligent's structured readiness verdicts wherever available, admitting a usable `untested` runtime above the tested version and using the adapter availability check for a Cligent release without that interface.
+- Report missing, damaged, unsupported or incompatible selected dependencies as environment failures with the actual identity and remedy, using Cligent's installation-specific repair guidance when supplied.
+- Check provider access separately with an authoritative credential check where available without starting a business task, and classify an established authentication or access rejection as an environment failure.
+- Require neither an unselected optional adapter nor an Agent credential for completion-only or unchanged-reuse work that invokes no Agent, and never infer provider access from an SDK import.
 
 ### Independently supplied startup input
 
@@ -753,7 +754,15 @@ When installed-compiler integration drives an Agent reporting success after a wr
 
 ### verification-84
 
-When installed-compiler integration crosses selected-Coder and selected-Reviewer missing SDK/native runtime, incompatible toolchain, known authentication rejection, and valid setup with credential-free completion/reuse controls, the suite shall verify pre-phase environment refusal, selected-runtime-only admission, separate authentication classification and no invented credential requirement for Agent-free work [[verification-83](#verification-83)].
+When installed-compiler integration exercises selected Coder and Reviewer prerequisites, the suite shall verify these preflight outcomes [[verification-83](#verification-83)]:
+
+| Case | Expected outcome |
+| --- | --- |
+| Missing SDK or native component, or incompatible toolchain | Environment refusal before the first phase with the affected identity and remedy, including installation-specific guidance where Cligent supplies it. |
+| Usable runtime classified as `untested` | Admit the runtime without imposing a second version limit. |
+| Missing unselected adapter | No refusal for that adapter. |
+| Known authentication rejection | Separate provider access failure even if the SDK loads. |
+| Completion or unchanged reuse without Agent work | No credential required. |
 
 ## References
 

@@ -211,14 +211,14 @@ Where compiled execution selects the `composed-v3` runtime contract [[phase-exec
 
 #### phase-execution-31
 
-Where a `composed-v2` or `composed-v3` phase uses a Captain or judge port, the slc command shall apply these call restrictions ([DR-012](../decisions/012-playbook-routing-control-separation.md), [DR-024](../decisions/024-playbook-10-schema-3-adoption.md), [DR-064](../decisions/064-runtime-owned-model-defaults.md)).
+Where a `composed-v2` or `composed-v3` phase uses a Captain or judge port, the slc command shall apply these call restrictions ([DR-012](../decisions/012-playbook-routing-control-separation.md), [DR-024](../decisions/024-playbook-10-schema-3-adoption.md), [DR-064](../decisions/064-runtime-owned-model-defaults.md), [DR-072](../decisions/072-cligent-host-dependencies.md)):
 
 | Case | Required behavior |
 | --- | --- |
 | Direct Captain call | Require own data properties `visibility` equal to `visible` or `hidden` and `resume: false`. An omitted `allowedTools` leaves the performing Captain’s tools available. A supplied `allowedTools` must be an own data property holding an empty array. Reject invalid options before transport. |
 | Hidden judge call | Supply `resume: false` and an empty tool allowlist independently of the visible Captain conversation. |
 | Tool-free control call on any adapter | Omit the child model on the transport request. |
-| Empty tool allowlist at the Cligent boundary | Omit the tool-list option for `codex`, `kimi`, and `opencode`, whose tool restriction relies on the linked artifact’s authored control prompt [[2]]. Send the empty allowlist to every other adapter, including unrecognized adapters [[1]]. |
+| Empty tool allowlist at the Cligent boundary | Omit the tool-list option for `codex` and `opencode`, whose tool restriction relies on the linked artifact’s authored control prompt [[2]]. Send the empty allowlist to every other adapter, including unrecognized adapters [[1]]. |
 | Nonempty allowlist at the Cligent boundary | Forward the list unchanged so unsupported restrictions fail closed. |
 
 #### phase-execution-27
@@ -251,12 +251,12 @@ Where a positive stall timeout is configured, while any Coder, Reviewer, compile
 
 #### phase-execution-71
 
-When transporting any Coder, Reviewer, compiled player, Captain, or judge agent call through Cligent [[1]], the slc command shall decide that call's `nativeSkills` option from Cligent's published native-skill support for the selected adapter [[3]] ([DR-059](../decisions/059-compiler-calls-turn-native-skills-off.md)):
+When transporting any Coder, Reviewer, compiled player, Captain, or judge agent call through Cligent [[1]], the slc command shall decide that call's `nativeSkills` option from Cligent's published native-skill support for the selected adapter [[3]] ([DR-059](../decisions/059-compiler-calls-turn-native-skills-off.md), [DR-072](../decisions/072-cligent-host-dependencies.md)):
 
 | Selected adapter | `nativeSkills` option |
 | --- | --- |
-| Its support reports `disableSupported: true` — `claude-code`, `codex`, `gemini`, and `opencode` | `false`, so the runtime's own skill discovery is off as far as that adapter's levers reach, leaving only what Cligent's support notes disclose — on Claude Code that includes project and user skills in subagents under an administrator policy tier that does not merge parent settings — while every other call setting is unchanged. |
-| Its support reports `disableSupported: false` — `kimi` — or Cligent publishes none for it | Omitted, so the call keeps that runtime's own skill discovery, a documented reduction rather than an equivalence. |
+| Its support reports `disableSupported: true` — `claude-code`, `codex`, and `opencode` | `false`, so the runtime's own skill discovery is off as far as that adapter's levers reach, leaving only what Cligent's support notes disclose — on Claude Code that includes project and user skills in subagents under an administrator policy tier that does not merge parent settings — while every other call setting is unchanged. |
+| Its support reports `disableSupported: false` or Cligent publishes none for it | Omitted, so the call keeps that runtime's own skill discovery, a documented reduction rather than an equivalence. |
 
 ## Verification
 
@@ -405,10 +405,10 @@ Where the two-word-role fixture is the Source of a `text`-to-`gears` pipeline, w
 
 #### phase-execution-72
 
-Where an interpreted phase and a `composed-v2` compiled fixture phase run through the configured executor factories with a configured Reviewer over faked adapters, when the slc command transports their Coder, Reviewer, compiled player, routing Captain, and judge calls under a `claude-code`, `codex`, `gemini`, or `opencode` selection, every call shall reach its adapter with `nativeSkills: false`; whereas the same transport given a `kimi` adapter or an adapter Cligent publishes no support for shall reach it with no `nativeSkills` option and every other call setting identical to a `codex` call's [[phase-execution-71](#phase-execution-71)].
+Where an interpreted phase and a `composed-v2` compiled fixture phase run through the configured executor factories with a configured Reviewer over faked adapters, when the slc command transports their Coder, Reviewer, compiled player, routing Captain, and judge calls, the integration suite shall verify `nativeSkills: false` for `claude-code`, `codex` and `opencode` and omission for an unlisted adapter or one reporting `disableSupported: false`, preserving each adapter's other call settings [[phase-execution-71](#phase-execution-71)].
 
 ## References
 
 [1]: https://www.npmjs.com/package/@sublang/cligent "Cligent: Unified TypeScript SDK for AI Coding Agent CLIs"
 [2]: https://github.com/sublang-ai/playbook/blob/main/specs/decisions/013-routing-only-captain-control.md#addendum-a1-prompt-level-isolation-for-adapters-without-tool-enforcement "Playbook DR-013 Addendum A1: prompt-level isolation for adapters without tool enforcement"
-[3]: https://github.com/sublang-ai/cligent/blob/v0.35.0/specs/packages/skills.md#skills-11 "Cligent skills-11: native-skill support per adapter"
+[3]: https://github.com/sublang-ai/cligent/blob/v0.41.0/specs/packages/skills.md#skills-11 "Cligent skills-11: native-skill support per adapter"
