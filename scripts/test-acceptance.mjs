@@ -126,7 +126,6 @@ const DEFAULT_AGENT = 'claude';
 const ADAPTER_CLI = {
   claude: 'claude',
   codex: 'codex',
-  gemini: 'gemini',
   opencode: 'opencode',
 };
 

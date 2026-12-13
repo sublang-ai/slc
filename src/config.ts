@@ -23,7 +23,6 @@ import { ultracodeOptionsFor } from './ultracode.js';
 
 import { ClaudeCodeAdapter } from '@sublang/cligent/adapters/claude-code';
 import { CodexAdapter } from '@sublang/cligent/adapters/codex';
-import { GeminiAdapter } from '@sublang/cligent/adapters/gemini';
 import { OpenCodeAdapter } from '@sublang/cligent/adapters/opencode';
 import {
   assertFastModeSupported,
@@ -51,12 +50,7 @@ import {
 } from './runtime-contract.js';
 
 /** Agent CLI ids the executable registers (cli-7). */
-export const SUPPORTED_AGENTS = [
-  'claude-code',
-  'codex',
-  'gemini',
-  'opencode',
-] as const;
+export const SUPPORTED_AGENTS = ['claude-code', 'codex', 'opencode'] as const;
 
 /** One of the registered agent CLI ids (cli-7). */
 export type SupportedAgent = (typeof SUPPORTED_AGENTS)[number];
@@ -79,8 +73,6 @@ export const defaultAdapterFactory: AdapterFactory = (agent) => {
       return new ClaudeCodeAdapter();
     case 'codex':
       return new CodexAdapter();
-    case 'gemini':
-      return new GeminiAdapter();
     case 'opencode':
       return new OpenCodeAdapter();
   }

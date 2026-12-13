@@ -5,7 +5,8 @@
 
 ## Status
 
-Planned on `adopt-cligent-playbook` (2026-12-13).
+Task 1 implemented on `adopt-cligent-playbook` (2026-12-13).
+Tasks 2 and 3 remain open.
 Decision `56ff94e` and review fix `a6c3e55` precede implementation.
 The approved SLC release follows Playbook publication.
 
@@ -22,7 +23,7 @@ Keep the candidate experiment out of the delivery branch and prepare SLC 0.25.0 
 
 ## Tasks
 
-1. [ ] Remove retired adapter imports, selections, tool and skill exceptions, and obsolete adapter uses in scripts, fixtures, help and documentation. Cover Coder and Reviewer refusal and the three supported adapters [[cli-7](../packages/cli.md#cli-7)] [[phase-execution-31](../packages/phase-execution.md#phase-execution-31)] [[phase-execution-71](../packages/phase-execution.md#phase-execution-71)].
+1. [x] Remove retired adapter imports, selections, tool and skill exceptions, and obsolete adapter uses in scripts, fixtures, help and documentation. Cover Coder and Reviewer refusal and the three supported adapters [[cli-7](../packages/cli.md#cli-7)] [[phase-execution-31](../packages/phase-execution.md#phase-execution-31)] [[phase-execution-71](../packages/phase-execution.md#phase-execution-71)].
 2. [ ] Install both default SDKs directly at `*`, use Cligent's structured readiness and repair guidance, and test production installation without manual SDK additions [[release-27](../packages/release.md#release-27)] [[verification-83](../packages/verification.md#verification-83)]. Trial `^0.41.0` with the matching adoption guard, registry lock and refreshed Playbook 20 pins. Run the locked checks below before retaining the bump. If a genuine incompatibility remains, report the exact blocker, keep the working published dependency set and reconcile the affected specs and checks in this commit.
 3. [ ] Update the maintained CODE and DEV fixtures and probes for both workflow contracts [[workflow-acceptance-6](../packages/workflow-acceptance.md#workflow-acceptance-6)]. Correct the live gate to follow the emitted `.mjs` entry while retaining historical `.ts` references [[standalone-compilation-4](../packages/standalone-compilation.md#standalone-compilation-4)]. Complete verification on the final inputs, prepare the release changes in scratch and report both results and the handoff outside the repository.
 

@@ -71,7 +71,6 @@ import { ultracodeOptionsFor } from './ultracode.js';
  */
 const PROMPT_ONLY_TOOL_ISOLATION: ReadonlySet<string> = new Set([
   'codex',
-  'kimi',
   'opencode',
 ]);
 
@@ -100,10 +99,8 @@ function toolOptionsFor(
 /**
  * The native-skill half of every call's Cligent options (phase-execution-71).
  *
- * `false` is requested only where Cligent's published support says the
- * adapter honors it; Kimi Code, which has no per-run lever and rejects it,
- * and an adapter Cligent publishes nothing for keep their runtime's own skill
- * discovery rather than failing every call (DR-059).
+ * Request `false` only where Cligent reports the adapter can honor it.
+ * Other adapters keep their runtime's own skill discovery (DR-059).
  */
 function nativeSkillOptionsFor(agent: string): { nativeSkills?: false } {
   return getNativeSkillSupport(agent)?.disableSupported === true

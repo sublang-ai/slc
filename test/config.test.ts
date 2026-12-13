@@ -34,12 +34,17 @@ describe('resolveAgentSelection (cli-7, cli-12)', () => {
     ).toEqual({ agent: 'claude-code', model: 'opus' });
   });
 
-  it('accepts every registered agent id', () => {
+  it('accepts exactly the three registered agent ids for Coder and Reviewer', () => {
+    expect(SUPPORTED_AGENTS).toEqual(['claude-code', 'codex', 'opencode']);
     for (const agent of SUPPORTED_AGENTS) {
       expect(resolveAgentSelection({ SLC_AGENT: agent })).toEqual({
         agent,
         model: undefined,
       });
+      expect(
+        resolveAgentSelection({ SLC_AGENT: 'codex', SLC_REVIEWER_AGENT: agent })
+          .reviewer,
+      ).toEqual({ agent, model: undefined });
     }
   });
 
@@ -52,8 +57,11 @@ describe('resolveAgentSelection (cli-7, cli-12)', () => {
 
   it('trims surrounding whitespace from the agent and model', () => {
     expect(
-      resolveAgentSelection({ SLC_AGENT: '  gemini  ', SLC_MODEL: ' g-2 ' }),
-    ).toEqual({ agent: 'gemini', model: 'g-2' });
+      resolveAgentSelection({
+        SLC_AGENT: '  opencode  ',
+        SLC_MODEL: ' model-2 ',
+      }),
+    ).toEqual({ agent: 'opencode', model: 'model-2' });
   });
 
   it('resolves a supported adapter-scoped effort (cli-12)', () => {
@@ -224,7 +232,7 @@ describe('resolveAgentSelection (cli-7, cli-12)', () => {
       expect(caught).toBeInstanceOf(ConfigError);
       expect((caught as ConfigError).code).toBe('agent-unset');
       expect((caught as ConfigError).message).toBe(
-        'SLC_AGENT is not set; set it to one of: claude-code, codex, gemini, opencode',
+        'SLC_AGENT is not set; set it to one of: claude-code, codex, opencode',
       );
     }
   });
@@ -243,8 +251,9 @@ describe('resolveAgentSelection (cli-7, cli-12)', () => {
 
 describe('isSupportedAgent (cli-7)', () => {
   it('is true only for registered ids', () => {
-    expect(isSupportedAgent('opencode')).toBe(true);
-    expect(isSupportedAgent('claude-code')).toBe(true);
+    for (const agent of SUPPORTED_AGENTS) {
+      expect(isSupportedAgent(agent)).toBe(true);
+    }
     expect(isSupportedAgent('gpt')).toBe(false);
     expect(isSupportedAgent('')).toBe(false);
   });
@@ -291,9 +300,12 @@ describe('createConfiguredExecutor (cli-7, cli-8)', () => {
       return fakeAdapter(agent);
     };
 
-    createConfiguredExecutor({ agent: 'gemini' }, { adapterFactory: factory });
+    createConfiguredExecutor(
+      { agent: 'claude-code' },
+      { adapterFactory: factory },
+    );
 
-    expect(requested).toEqual(['gemini']);
+    expect(requested).toEqual(['claude-code']);
   });
 
   it('lazily constructs a read-only Reviewer and returns only clean Coder text', async () => {
@@ -318,7 +330,7 @@ describe('createConfiguredExecutor (cli-7, cli-8)', () => {
             sessionId: `${agent}-session`,
             payload: {
               status: 'success',
-              result: agent === 'gemini' ? 'NO_FINDINGS' : 'coder summary',
+              result: agent === 'claude-code' ? 'NO_FINDINGS' : 'coder summary',
               usage: { inputTokens: 0, outputTokens: 0, toolUses: 0 },
               durationMs: 1,
             },
@@ -331,7 +343,7 @@ describe('createConfiguredExecutor (cli-7, cli-8)', () => {
       const executor = createConfiguredExecutor(
         {
           agent: 'codex',
-          reviewer: { agent: 'gemini', model: 'review-model' },
+          reviewer: { agent: 'claude-code', model: 'review-model' },
         },
         { adapterFactory: factory, cwd: dir },
       );
@@ -349,8 +361,8 @@ describe('createConfiguredExecutor (cli-7, cli-8)', () => {
         ),
       ).resolves.toEqual({ status: 'ok', diagnostics: ['coder summary'] });
 
-      expect(requested).toEqual(['codex', 'gemini']);
-      expect(optionsByAgent.get('gemini')).toMatchObject({
+      expect(requested).toEqual(['codex', 'claude-code']);
+      expect(optionsByAgent.get('claude-code')).toMatchObject({
         model: 'review-model',
         permissions: {
           fileWrite: 'deny',
@@ -803,18 +815,14 @@ describe('createConfiguredExecutor (cli-7, cli-8)', () => {
         ).toEqual(Array(6).fill(false));
       }
 
-      // Kimi Code has no per-run lever, and Cligent publishes no support for
-      // an unlisted adapter: both keep native discovery, and nothing else
-      // about the call changes.
+      // Cligent publishes no support for an unlisted adapter: its native
+      // discovery stays unchanged, and nothing else about the call changes.
       const honoring = await transportCall('codex');
-      const kimi = await transportCall('kimi');
       const unlisted = await transportCall('fixture');
       expect(honoring.nativeSkills).toBe(false);
-      expect(kimi.nativeSkills).toBeUndefined();
       expect(unlisted.nativeSkills).toBeUndefined();
       const { nativeSkills, ...rest } = withoutSignal(honoring);
       void nativeSkills;
-      expect(withoutSignal(kimi)).toEqual(rest);
       expect(withoutSignal(unlisted)).toEqual(rest);
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -871,7 +879,7 @@ describe('createConfiguredExecutor (cli-7, cli-8)', () => {
           sessionId: `${agent}-session`,
           payload: {
             status: 'success',
-            result: agent === 'gemini' ? 'NO_FINDINGS' : 'coder summary',
+            result: agent === 'claude-code' ? 'NO_FINDINGS' : 'coder summary',
             usage: { inputTokens: 0, outputTokens: 0, toolUses: 0 },
             durationMs: 1,
           },
@@ -883,7 +891,7 @@ describe('createConfiguredExecutor (cli-7, cli-8)', () => {
       const configured = createConfiguredCompiledFactory(
         {
           agent: 'codex',
-          reviewer: { agent: 'gemini', model: 'review-model' },
+          reviewer: { agent: 'claude-code', model: 'review-model' },
         },
         { adapterFactory: factory, cwd: dir },
       );
@@ -902,7 +910,7 @@ describe('createConfiguredExecutor (cli-7, cli-8)', () => {
           new AbortController().signal,
         ),
       ).resolves.toMatchObject({ status: 'ok' });
-      expect(runs).toEqual(['codex', 'gemini']);
+      expect(runs).toEqual(['codex', 'claude-code']);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

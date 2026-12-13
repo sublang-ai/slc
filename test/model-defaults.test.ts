@@ -168,14 +168,14 @@ it('keeps explicit child inheritance and provider settings', () => {
     ).selection.model,
   ).toBeUndefined();
   expect(() =>
-    resolveRunConfig({ SLC_SUBAGENT_MODEL: 'pinned' }, { agent: 'gemini' }),
-  ).toThrow(/SLC_SUBAGENT_MODEL.*adapter "gemini"/);
+    resolveRunConfig({ SLC_SUBAGENT_MODEL: 'pinned' }, { agent: 'opencode' }),
+  ).toThrow(/SLC_SUBAGENT_MODEL.*adapter "opencode"/);
   expect(() =>
     resolveRunConfig(
       { SLC_REVIEWER_SUBAGENT_MODEL: 'pinned' },
-      { agent: 'claude-code', reviewerAgent: 'gemini' },
+      { agent: 'claude-code', reviewerAgent: 'opencode' },
     ),
-  ).toThrow(/SLC_REVIEWER_SUBAGENT_MODEL.*adapter "gemini"/);
+  ).toThrow(/SLC_REVIEWER_SUBAGENT_MODEL.*adapter "opencode"/);
 });
 
 it('seeds adapter-aware defaults while preserving authored legacy omission', async () => {

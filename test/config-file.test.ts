@@ -146,7 +146,7 @@ describe('loadConfigFile (cli-20, cli-21)', () => {
 
   it('discovers the cwd config in preference to the home config', async () => {
     const cwdPath = await write(cwd, CONFIG_FILE, 'agent: codex\n');
-    await write(home, HOME_CONFIG, 'agent: gemini\n');
+    await write(home, HOME_CONFIG, 'agent: claude-code\n');
 
     const loaded = await loadConfigFile({ cwd, configHome: home });
 
@@ -155,12 +155,12 @@ describe('loadConfigFile (cli-20, cli-21)', () => {
   });
 
   it('falls back to the home config when the cwd has none', async () => {
-    const homePath = await write(home, HOME_CONFIG, 'agent: gemini\n');
+    const homePath = await write(home, HOME_CONFIG, 'agent: claude-code\n');
 
     const loaded = await loadConfigFile({ cwd, configHome: home });
 
     expect(loaded.path).toBe(homePath);
-    expect(loaded.config.agent).toBe('gemini');
+    expect(loaded.config.agent).toBe('claude-code');
   });
 
   it('resolves the home config under XDG_CONFIG_HOME from the environment', async () => {
@@ -214,7 +214,7 @@ describe('loadConfigFile (cli-20, cli-21)', () => {
 
   it('loads an explicit --config file and disables discovery', async () => {
     await write(cwd, CONFIG_FILE, 'agent: codex\n');
-    const explicit = await write(cwd, 'custom.yaml', 'agent: gemini\n');
+    const explicit = await write(cwd, 'custom.yaml', 'agent: claude-code\n');
 
     const loaded = await loadConfigFile({
       cwd,
@@ -223,11 +223,11 @@ describe('loadConfigFile (cli-20, cli-21)', () => {
     });
 
     expect(loaded.path).toBe(explicit);
-    expect(loaded.config.agent).toBe('gemini');
+    expect(loaded.config.agent).toBe('claude-code');
   });
 
   it('resolves a relative --config path against the cwd', async () => {
-    const explicit = await write(cwd, 'custom.yaml', 'agent: gemini\n');
+    const explicit = await write(cwd, 'custom.yaml', 'agent: claude-code\n');
 
     const loaded = await loadConfigFile({
       cwd,
@@ -236,7 +236,7 @@ describe('loadConfigFile (cli-20, cli-21)', () => {
     });
 
     expect(loaded.path).toBe(explicit);
-    expect(loaded.config.agent).toBe('gemini');
+    expect(loaded.config.agent).toBe('claude-code');
   });
 
   it('errors when an explicit --config file is absent', async () => {
@@ -271,7 +271,7 @@ describe('loadConfigFile (cli-20, cli-21)', () => {
   });
 
   it('rejects a non-mapping document', async () => {
-    await write(cwd, CONFIG_FILE, '- codex\n- gemini\n');
+    await write(cwd, CONFIG_FILE, '- codex\n- claude-code\n');
 
     await expect(
       loadConfigFile({ cwd, configHome: home }),

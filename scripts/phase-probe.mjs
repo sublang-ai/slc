@@ -242,7 +242,6 @@ export async function recordPhase(options, injected = {}) {
         '@sublang/cligent',
         '@anthropic-ai/claude-agent-sdk',
         '@openai/codex-sdk',
-        '@agentclientprotocol/sdk',
         '@opencode-ai/sdk',
         'xstate',
         'p-queue',
@@ -551,7 +550,6 @@ export async function recordPhase(options, injected = {}) {
     const providerPackage = {
       'claude-code': '@anthropic-ai/claude-agent-sdk',
       codex: '@openai/codex-sdk',
-      gemini: '@agentclientprotocol/sdk',
       opencode: '@opencode-ai/sdk',
     }[summary.selection?.agent];
     summary.dependencies.required = {
