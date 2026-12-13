@@ -15,7 +15,7 @@ Essential project-specific references are `slc`, this project's compiler CLI; `r
 
 #### release-1
 
-The project shall follow Semantic Versioning 2.0.0 [[1]] using stable `MAJOR.MINOR.PATCH` and candidate `MAJOR.MINOR.PATCH-rc.N`, where MAJOR indicates breaking changes, MINOR indicates new features, and PATCH indicates bug fixes.
+The project shall follow Semantic Versioning 2.0.0 [[1]] using stable `MAJOR.MINOR.PATCH` and candidate `MAJOR.MINOR.PATCH-rc.N`, with PATCH for compatible bug fixes, MINOR for compatible new features, and breaking changes incrementing MINOR during initial development (`0.y.z`) and MAJOR from `1.0.0` onward.
 
 #### release-2
 
