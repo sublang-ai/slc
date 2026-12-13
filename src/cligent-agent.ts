@@ -38,17 +38,18 @@ import {
   Cligent,
   getNativeSkillSupport,
   locateAgentExecutable,
-  AGENT_RUNTIME_TARGETS,
-  readRuntimeVersion,
+  describeRuntimeReadiness,
+  getAgentRuntimeReadiness,
 } from '@sublang/cligent';
 import type {
   AgentAdapter,
   AgentEvent,
+  AgentRuntimeName,
   PermissionPolicy,
 } from '@sublang/cligent';
 
 import { isTransportRefusal } from './check-report.js';
-import { CompilerEnvironmentError } from './errors.js';
+import { CompilerEnvironmentError, messageOf } from './errors.js';
 import type { AgentClient, AgentRunResult } from './interpreter.js';
 import { formatElapsed } from './progress.js';
 import {
@@ -134,6 +135,8 @@ export const defaultWatchdogTimers: WatchdogTimers = {
 export function createCligentAgent(opts: {
   /** Any Cligent adapter; effort is validated adapter-scoped upstream (cli-12). */
   adapter: AgentAdapter<string, boolean, string>;
+  /** Built-in runtime. A supplied transport owns its own availability check. */
+  runtime?: AgentRuntimeName;
   maxTurns?: number;
   permissions?: PermissionPolicy;
   /** Adapter-scoped reasoning effort, validated by the configuration layer. */
@@ -169,29 +172,41 @@ export function createCligentAgent(opts: {
   const timers = opts.watchdogTimers ?? defaultWatchdogTimers;
 
   const preflight = async () => {
-    const available = await opts.adapter.isAvailable();
-    const agent = opts.adapter.agent;
-    const runtimeId = agent === 'claude-code' ? 'claude' : agent;
-    if (available && !compilationAudit.getStore()) return;
-    const native =
-      runtimeId === 'claude' || runtimeId === 'codex'
-        ? locateAgentExecutable(runtimeId as 'claude' | 'codex')
-        : undefined;
-    const targets =
-      AGENT_RUNTIME_TARGETS[runtimeId as keyof typeof AGENT_RUNTIME_TARGETS];
-    await auditEvent('agent-preflight', {
-      agent,
-      available,
-      native,
-      installed: targets?.map((target) => ({
-        package: target.package,
-        version: readRuntimeVersion(target),
-      })),
+    const { adapter, runtime } = opts;
+    const { agent } = adapter;
+    if (!runtime) {
+      if (!(await adapter.isAvailable())) {
+        throw new CompilerEnvironmentError(
+          `environment: selected ${agent} adapter is unavailable; check the supplied adapter installation`,
+        );
+      }
+      return;
+    }
+
+    // Cligent probes the actual SDK and native components in its own tree.
+    // A newer (untested) or unreadable version can still be usable.
+    const readiness = await getAgentRuntimeReadiness(runtime).catch((error) => {
+      throw new CompilerEnvironmentError(
+        `environment: cannot check ${agent} runtime: ${messageOf(error)}`,
+      );
     });
-    if (available) return;
-    throw new CompilerEnvironmentError(
-      `environment: selected ${agent} adapter is unavailable; ${JSON.stringify({ native, requirements: targets, installed: targets?.map((target) => ({ package: target.package, version: readRuntimeVersion(target) })) })}; restore the SLC installation with its included SDK/native packages`,
+    const failures = readiness.filter(
+      ({ state }) => state === 'missing' || state === 'unsupported',
     );
+    if (compilationAudit.getStore()) {
+      await auditEvent('agent-preflight', {
+        agent,
+        available: failures.length === 0,
+        native:
+          runtime === 'opencode' ? undefined : locateAgentExecutable(runtime),
+        readiness,
+      });
+    }
+    if (failures.length) {
+      throw new CompilerEnvironmentError(
+        `environment: selected ${agent} adapter is unavailable: ${failures.map(describeRuntimeReadiness).join('\n')}`,
+      );
+    }
   };
   return {
     preflight,

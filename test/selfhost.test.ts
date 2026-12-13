@@ -475,7 +475,7 @@ describe('reserved slc pipeline and playbook format (self-hosting-4)', () => {
     expect(result.diagnostics.join('\n')).toMatch(/did not resolve/);
   });
 
-  it('reports an unavailable SDK from Cligent preflight on a custom pipeline (compiler-11, verification-83)', async () => {
+  it('reports an unavailable injected adapter on a custom pipeline (compiler-11, verification-83)', async () => {
     const isAvailable = vi.fn(async () => false);
     const run = vi.fn(() => {
       throw new Error('SDK preflight must prevent an Agent call');
@@ -501,8 +501,9 @@ describe('reserved slc pipeline and playbook format (self-hosting-4)', () => {
         ),
       ],
     });
-    expect(result.diagnostics[0]).toContain('@openai/codex-sdk');
-    expect(result.diagnostics[0]).toContain('restore the SLC installation');
+    expect(result.diagnostics[0]).toContain(
+      'check the supplied adapter installation',
+    );
   });
 });
 
@@ -1045,45 +1046,58 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
     }
   });
 
-  it('records unavailable SDK evidence from a managed pinned phase (compiler-10, verification-83)', async () => {
-    const entrySource = join(work, 'code.text.md');
-    await writeFile(entrySource, await readFile(source));
-    const isAvailable = vi.fn(async () => false);
-    const run = vi.fn(() => {
-      throw new Error('SDK preflight must prevent an Agent call');
-    });
-    const compiled = vi.fn(
-      createConfiguredCompiledFactory(
-        { agent: 'codex' },
-        { cwd: work, adapterFactory: (agent) => ({ agent, isAvailable, run }) },
-      ),
-    );
-    const result = await runSlc(['playbook.text2gears', entrySource], {
-      ...deps(),
-      resolver: () => [join(repoRoot, 'pipelines', 'playbook')],
-      compiled,
-    });
+  it.each(['codex', 'claude-code'])(
+    'preflights %s before any managed pinned phase call (compiler-10, verification-83)',
+    async (missing) => {
+      const entrySource = join(work, 'code.text.md');
+      await writeFile(entrySource, await readFile(source));
+      const isAvailable = vi.fn(async (agent: string) => agent !== missing);
+      const run = vi.fn(() => {
+        throw new Error('SDK preflight must prevent an Agent call');
+      });
+      const compiled = vi.fn(
+        createConfiguredCompiledFactory(
+          { agent: 'codex', reviewer: { agent: 'claude-code' } },
+          {
+            cwd: work,
+            adapterFactory: (agent) => ({
+              agent,
+              isAvailable: () => isAvailable(agent),
+              run,
+            }),
+          },
+        ),
+      );
+      const result = await runSlc(['playbook.text2gears', entrySource], {
+        ...deps(),
+        resolver: () => [join(repoRoot, 'pipelines', 'playbook')],
+        compiled,
+      });
 
-    expect(compiled).toHaveBeenCalledTimes(1);
-    expect(compiled).toHaveBeenCalledWith(
-      expect.objectContaining({ phase: 'text2gears' }),
-    );
-    expect(isAvailable).toHaveBeenCalledTimes(1);
-    expect(run).not.toHaveBeenCalled();
-    expect(result).toMatchObject({
-      ok: false,
-      outputs: [],
-      cause: { category: 'environment', source: 'compiler-diagnostic' },
-    });
-    const diagnostic = result.diagnostics.join('\n');
-    expect(diagnostic).toContain(
-      `phase "text2gears" failed at "${join(artDir, 'code.gears.md')}"`,
-    );
-    expect(diagnostic).toContain('selected codex adapter is unavailable');
-    expect(diagnostic).toContain('@openai/codex-sdk');
-    expect(diagnostic).toContain('restore the SLC installation');
-    await expectRecorded(result);
-  });
+      expect(compiled).toHaveBeenCalledTimes(1);
+      expect(compiled).toHaveBeenCalledWith(
+        expect.objectContaining({ phase: 'text2gears' }),
+      );
+      expect(isAvailable.mock.calls.flat()).toEqual(
+        missing === 'codex' ? ['codex'] : ['codex', 'claude-code'],
+      );
+      expect(run).not.toHaveBeenCalled();
+      expect(result).toMatchObject({
+        ok: false,
+        outputs: [],
+        cause: { category: 'environment', source: 'compiler-diagnostic' },
+      });
+      const diagnostic = result.diagnostics.join('\n');
+      expect(diagnostic).toContain(
+        `phase "text2gears" failed at "${join(artDir, 'code.gears.md')}"`,
+      );
+      expect(diagnostic).toContain(
+        `selected ${missing} adapter is unavailable`,
+      );
+      expect(diagnostic).toContain('check the supplied adapter installation');
+      await expectRecorded(result);
+    },
+  );
 
   it('preserves a provider refusal from a managed pinned phase (compiler-4, compiler-10)', async () => {
     const entrySource = join(work, 'code.text.md');

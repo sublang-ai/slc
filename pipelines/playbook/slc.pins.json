@@ -29,7 +29,7 @@
         },
         {
           "path": "../../package-lock.json",
-          "hash": "sha256:96565c14a8a912a97072d37a6094ecbd1b96fdde4d3668b62853293c28858d46"
+          "hash": "sha256:4a8d34553a7a5894a1a60a44088febb160ba5f3375ae960fd5a5c096320fef3c"
         },
         {
           "path": "workflow-contracts.json",
@@ -43,7 +43,7 @@
           "locator": "../../node_modules/@sublang/playbook",
           "provenance": "@sublang/playbook@20.0.0",
           "specifier": "@sublang/playbook/xstate-runtime",
-          "identity": "sha256:e9fe622dacf78897c7eb083dc02d2a760a7ed043c5781951c55193aa82665fb0"
+          "identity": "sha256:d42688a1eeaaac2937fcf831999722f2ca2c11dd6201d6756a732ec0a7ff6aa8"
         },
         {
           "kind": "package",
@@ -87,7 +87,7 @@
         },
         {
           "path": "../../package-lock.json",
-          "hash": "sha256:96565c14a8a912a97072d37a6094ecbd1b96fdde4d3668b62853293c28858d46"
+          "hash": "sha256:4a8d34553a7a5894a1a60a44088febb160ba5f3375ae960fd5a5c096320fef3c"
         },
         {
           "path": "link.md",
@@ -109,7 +109,7 @@
           "locator": "../../node_modules/@sublang/playbook",
           "provenance": "@sublang/playbook@20.0.0",
           "specifier": "@sublang/playbook/xstate-runtime",
-          "identity": "sha256:e9fe622dacf78897c7eb083dc02d2a760a7ed043c5781951c55193aa82665fb0"
+          "identity": "sha256:d42688a1eeaaac2937fcf831999722f2ca2c11dd6201d6756a732ec0a7ff6aa8"
         },
         {
           "kind": "package",
@@ -153,7 +153,7 @@
         },
         {
           "path": "../../package-lock.json",
-          "hash": "sha256:96565c14a8a912a97072d37a6094ecbd1b96fdde4d3668b62853293c28858d46"
+          "hash": "sha256:4a8d34553a7a5894a1a60a44088febb160ba5f3375ae960fd5a5c096320fef3c"
         },
         {
           "path": "gears2fsm.md",
@@ -183,7 +183,7 @@
           "locator": "../../node_modules/@sublang/playbook",
           "provenance": "@sublang/playbook@20.0.0",
           "specifier": "@sublang/playbook/xstate-runtime",
-          "identity": "sha256:e9fe622dacf78897c7eb083dc02d2a760a7ed043c5781951c55193aa82665fb0"
+          "identity": "sha256:d42688a1eeaaac2937fcf831999722f2ca2c11dd6201d6756a732ec0a7ff6aa8"
         },
         {
           "kind": "package",

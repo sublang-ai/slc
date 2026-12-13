@@ -54,9 +54,10 @@ slc --version
 ```
 
 For prerelease testing, name the exact published candidate version.
-SLC's required Playbook peer and its ordinary Cligent dependency acquire the
-compatible runtime, Claude Agent SDK and Codex SDK automatically.
-There is no separate SDK install for those two backends.
+SLC installs Cligent, the Claude Agent SDK and the Codex SDK directly.
+npm supplies the compatible Playbook runtime through SLC's required peer.
+Before compilation, Cligent checks each selected runtime and reports how
+to repair missing or incompatible components in that installation.
 An explicit incompatible Playbook dependency remains an npm peer conflict.
 
 Compilation and safe library initialization support macOS, Linux and native

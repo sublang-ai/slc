@@ -325,38 +325,10 @@ export function createConfiguredExecutor(
     stallTimeoutMs?: number;
   } = {},
 ): PhaseExecutor {
-  const coder = createConfiguredAgentClient(selection, opts);
-  let preparedReviewer: AgentClient | undefined;
-  const reviewerForPhase = () =>
-    (preparedReviewer ??= createConfiguredAgentClient(selection.reviewer!, {
-      ...opts,
-      permissions: {
-        fileWrite: 'deny',
-        shellExecute: 'deny',
-        networkAccess: 'deny',
-      },
-    }));
-  const agent = configuredReviewingClient(
-    selection,
-    coder,
-    opts,
-    selection.reviewer ? reviewerForPhase : undefined,
-  );
-  const interpreted = createInterpretedExecutor({
-    agent,
+  return createInterpretedExecutor({
+    agent: configuredReviewingClient(selection, opts),
     config: { model: selection.model, cwd: opts.cwd },
   });
-  return {
-    run: async (request, signal) => {
-      await coder.preflight?.();
-      if (selection.reviewer) await reviewerForPhase().preflight?.();
-      try {
-        return await interpreted.run(request, signal);
-      } finally {
-        preparedReviewer = undefined;
-      }
-    },
-  };
 }
 
 /**
@@ -375,11 +347,12 @@ export function createConfiguredAgentClient(
     stallTimeoutMs?: number;
   } = {},
 ): AgentClient {
-  const adapter = (opts.adapterFactory ?? defaultAdapterFactory)(
-    selection.agent,
-  );
+  const factory = opts.adapterFactory ?? defaultAdapterFactory;
+  const runtime =
+    selection.agent === 'claude-code' ? 'claude' : selection.agent;
   return createCligentAgent({
-    adapter,
+    adapter: factory(selection.agent),
+    runtime: factory === defaultAdapterFactory ? runtime : undefined,
     maxTurns: opts.maxTurns,
     permissions: opts.permissions,
     effort: selection.effort,
@@ -416,10 +389,7 @@ export function createConfiguredCompiledFactory(
     onStatus?: (line: string) => void;
   } = {},
 ): (choice: CompiledSelection) => Promise<PhaseExecutor> {
-  const client = (): AgentClient => {
-    const coder = createConfiguredAgentClient(selection, opts);
-    return configuredReviewingClient(selection, coder, opts);
-  };
+  const client = () => configuredReviewingClient(selection, opts);
   return async (choice) => {
     const runtimeContract = await runtimeContractForPin(choice);
     return createCompiledExecutor({
@@ -438,29 +408,33 @@ export function createConfiguredCompiledFactory(
 
 function configuredReviewingClient(
   selection: AgentSelection,
-  coder: AgentClient,
   opts: Parameters<typeof createConfiguredAgentClient>[1],
-  preparedReviewer?: () => AgentClient,
 ): AgentClient {
+  const coder = createConfiguredAgentClient(selection, opts);
   const reviewer = selection.reviewer;
-  if (reviewer === undefined) return createReviewingAgent({ coder });
-  return createReviewingAgent({
-    coder,
-    reviewer:
-      preparedReviewer ??
-      (() =>
-        createConfiguredAgentClient(reviewer, {
-          ...opts,
-          // Reviewer inspection is read-only even though the Coder is allowed to
-          // write its declared artifact (DR-022).
-          permissions: {
-            fileWrite: 'deny',
-            shellExecute: 'deny',
-            networkAccess: 'deny',
-          },
-        })),
-    reviewerModel: reviewer.model,
-  });
+  if (!reviewer) return createReviewingAgent({ coder });
+
+  return {
+    async run(request) {
+      // A compiled artifact can finish without calling any agent. Check both
+      // roles at the first transport boundary, before the Coder can write.
+      await coder.preflight?.();
+      const readOnly = createConfiguredAgentClient(reviewer, {
+        ...opts,
+        permissions: {
+          fileWrite: 'deny',
+          shellExecute: 'deny',
+          networkAccess: 'deny',
+        },
+      });
+      await readOnly.preflight?.();
+      return createReviewingAgent({
+        coder,
+        reviewer: () => readOnly,
+        reviewerModel: reviewer.model,
+      }).run(request);
+    },
+  };
 }
 
 /**
