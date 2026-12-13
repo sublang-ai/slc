@@ -26,6 +26,7 @@ import {
   createConfiguredCompiledFactory,
   createConfiguredExecutor,
   resolveAgentSelection,
+  SUPPORTED_AGENTS,
   type AgentSelection,
 } from './config.js';
 import {
@@ -347,7 +348,7 @@ export function usageText(): string {
     '        reviewerAgent, reviewerModel, reviewerSubagentModel,',
     '        reviewerEffort, reviewerFastMode, ultracode, reviewerUltracode, pipelinePath, stallTimeout.',
     '',
-    '  SLC_AGENT          agent CLI: claude-code | codex | gemini | opencode',
+    `  SLC_AGENT          agent CLI: ${SUPPORTED_AGENTS.join(' | ')}`,
     '  SLC_MODEL          optional model for the agent CLI',
     '  SLC_SUBAGENT_MODEL native subagent model: a model ID, inherit, or false',
     '  SLC_REVIEWER_SUBAGENT_MODEL native Reviewer subagent model: a model ID, inherit, or false',

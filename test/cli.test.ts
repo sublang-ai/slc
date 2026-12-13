@@ -213,6 +213,9 @@ describe('conveniences (cli-13, cli-14)', () => {
       expect(code).toBe(0);
       const help = out.join('');
       expect(help).toMatch(/Usage:/);
+      expect(help).toMatch(
+        /^ +SLC_AGENT +agent CLI: claude-code \| codex \| opencode$/m,
+      );
       for (const name of [
         'agent',
         'model',
@@ -749,7 +752,7 @@ describe('reviewer configuration resolution (DR-022)', () => {
           SLC_REVIEWER_EFFORT: 'xhigh',
         },
         {
-          reviewerAgent: 'gemini',
+          reviewerAgent: 'claude-code',
           reviewerModel: 'file-review-model',
           reviewerEffort: 'high',
           reviewerFastMode: true,
@@ -896,21 +899,34 @@ describe('configuration (cli-18, cli-19)', () => {
     ).toBe(false);
   });
 
-  it('refuses an unsupported SLC_AGENT (cli-18)', async () => {
-    const err: string[] = [];
-    const code = await run(['flow', source], {
-      cwd: root,
-      env: {
-        SLC_AGENT: 'gpt',
-        SLC_PIPELINE_PATH: pipelinesRoot,
-        XDG_CONFIG_HOME: root,
-      },
-      stderr: (t) => err.push(t),
-    });
+  it.each(['gpt', 'gemini', 'kimi'])(
+    'refuses %s for either role before running a phase (cli-18, cli-40)',
+    async (agent) => {
+      for (const key of ['SLC_AGENT', 'SLC_REVIEWER_AGENT']) {
+        const err: string[] = [];
+        const code = await run(['flow', source], {
+          cwd: root,
+          env: {
+            SLC_AGENT: 'codex',
+            [key]: agent,
+            SLC_PIPELINE_PATH: pipelinesRoot,
+            XDG_CONFIG_HOME: root,
+          },
+          buildDeps: (io) =>
+            buildSlcDeps(io, () => {
+              throw new Error('Unexpected executor construction');
+            }),
+          stderr: (t) => err.push(t),
+        });
 
-    expect(code).toBe(1);
-    expect(err.join('')).toContain('not a supported');
-  });
+        expect(code).toBe(1);
+        expect(err.join('')).toContain(
+          `${key} "${agent}" is not a supported agent CLI; choose one of: claude-code, codex, opencode`,
+        );
+        expect(await exists(join(root, 'onboarding.flow'))).toBe(false);
+      }
+    },
+  );
 
   it('resolves via SLC_PIPELINE_PATH and interprets every phase through the configured agent and model (cli-19)', async () => {
     const { agent, calls, models } = makeAgent();

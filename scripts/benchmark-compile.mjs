@@ -194,7 +194,14 @@ function accounting(value) {
   );
 }
 
-export function measureAdapter(
+// Instrumentation must preserve the selected factory's installation check.
+export function measureAdapterFactory(factory, measurement) {
+  return Object.assign((agent) => measureAdapter(factory(agent), measurement), {
+    preflight: factory.preflight,
+  });
+}
+
+function measureAdapter(
   adapter,
   { calls, currentPhase, record, checkpoint, freshPhaseSessions },
 ) {
@@ -726,17 +733,16 @@ export async function benchmarkCompile(options, injected = {}) {
       record({ ...event, experimentElapsedMs: elapsed(started) });
     checkpoint();
   };
-  const adapterFactory = (agent) =>
-    measureAdapter(
-      (injected.adapterFactory ?? runtime.defaultAdapterFactory)(agent),
-      {
-        calls: summary.calls,
-        currentPhase: () => phase?.name ?? null,
-        record,
-        checkpoint,
-        freshPhaseSessions: options.freshPhaseSessions === true,
-      },
-    );
+  const adapterFactory = measureAdapterFactory(
+    injected.adapterFactory ?? runtime.defaultAdapterFactory,
+    {
+      calls: summary.calls,
+      currentPhase: () => phase?.name ?? null,
+      record,
+      checkpoint,
+      freshPhaseSessions: options.freshPhaseSessions === true,
+    },
+  );
   const selectionFor = (selection) => {
     const selected = { ...selection };
     if (!options.review) delete selected.reviewer;

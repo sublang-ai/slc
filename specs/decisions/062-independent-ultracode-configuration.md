@@ -7,7 +7,7 @@
 
 Accepted (2026-11-14).
 Amends [DR-006](006-slc-configuration-sources.md), [DR-022](022-two-agent-reviewed-compilation.md).
-Amended by [DR-064](064-runtime-owned-model-defaults.md).
+Amended by [DR-064](064-runtime-owned-model-defaults.md), [DR-072](072-cligent-host-dependencies.md).
 
 ## Context
 
@@ -33,5 +33,4 @@ Canonical behavior is specified by [[cli-46](../packages/cli.md#cli-46)] and [[c
 
 ## Consequences
 
-Cligent `^0.39.0` is required, including its independent Ultracode capability helper.
 No role receives a forced workflow default, and review semantics remain unchanged.

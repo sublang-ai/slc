@@ -2638,16 +2638,27 @@ describe('pinIntrospection (verification-4)', () => {
       ],
     });
     expect(pins.interruptTargets).toEqual(['firstPhase', 'irTaskPhase']);
+    const contracts = JSON.parse(
+      readFileSync(
+        join(referenceDir, '../../../slc/workflow-contracts.json'),
+        'utf8',
+      ),
+    );
+    const terminals = Object.hasOwn(
+      contracts.workflows.review.output.properties ?? {},
+      'verdict',
+    )
+      ? ['reviewBlocked', 'reviewFailed', 'done', 'passedWithFindings']
+      : ['reviewFailed', 'done'];
     expect(pins.quiescent.map((state) => state.state)).toEqual([
       'ready',
       'awaitBossReply',
       'failed',
-      'reviewFailed',
-      'done',
+      ...terminals,
     ]);
     expect(
       pins.quiescent.filter(({ final }) => final).map(({ state }) => state),
-    ).toEqual(['reviewFailed', 'done']);
+    ).toEqual(terminals);
     // Every acting state declares Boss-reply suspension and error wiring.
     for (const state of pins.captain) {
       expect(state.resultKeys).toContain('needsBossReply');

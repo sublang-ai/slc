@@ -117,6 +117,22 @@ const options = {
   output: path.join(root, 'runs'),
   timeoutSeconds: 10,
 };
+test('the phase probe preserves the runtime check when measuring a built-in', async () => {
+  const checked = [];
+  const defaultAdapterFactory = Object.assign(() => adapter('success', []), {
+    async preflight(agent) {
+      checked.push(agent);
+    },
+  });
+  const run = await recordPhase(options, {
+    runtime: { ...runtime, defaultAdapterFactory },
+    history,
+    env: {},
+  });
+  assert.equal(run.summary.status, 'success');
+  assert.deepEqual(checked, ['claude-code']);
+});
+
 for (const mode of ['success', 'clarify', 'mutate', 'drift', 'wait'])
   test(`ordinary phase ${mode}`, async () => {
     const seen = [];

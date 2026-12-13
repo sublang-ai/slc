@@ -10,12 +10,15 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import { verifyInstalledSdks } from './verify-installed-sdks.mjs';
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const manifest = JSON.parse(
@@ -34,7 +37,13 @@ function verifyFreshGlobalCompilation(installArgs) {
     ['root', '--global', '--prefix', prefix],
     { cwd: scratch, encoding: 'utf8' },
   ).trim();
-  const dist = join(globalModules, '@sublang', 'slc', 'dist');
+  const compiler = join(globalModules, '@sublang', 'slc');
+  const { sdks } = verifyInstalledSdks(compiler, globalModules);
+  const claude = sdks.find(
+    ({ name }) => name === '@anthropic-ai/claude-agent-sdk',
+  );
+  const codex = sdks.find(({ name }) => name === '@openai/codex-sdk');
+  const dist = join(compiler, 'dist');
   const fixture = join(repoRoot, 'demo', 'reference', 'workflow.playbook');
   const cwd = join(scratch, 'fresh workflow');
   const source = join(cwd, 'workflow.text.md');
@@ -49,6 +58,7 @@ function verifyFreshGlobalCompilation(installArgs) {
     link: ['workflow.playbook.ts', linked],
   };
   const adapterHook = join(scratch, 'fixture-adapter.mjs');
+  const calls = join(scratch, 'fixture-agent-calls.jsonl');
   mkdirSync(cwd);
   cpSync(join(fixture, 'workflow.text.md'), source);
   // The retained demo predates artifact-owned entry options. Give this new
@@ -65,28 +75,21 @@ function verifyFreshGlobalCompilation(installArgs) {
       '\nexport { snapshotOptions as validateOptions };\n',
   );
 
-  // Use the installed bin and replace only its provider transport. The
-  // isolated verifier workers load the actual artifacts and installed engine.
+  // Keep the installed built-in adapters and their actual readiness probes;
+  // replace only run(), so no provider can be called. Verifier workers still
+  // load the actual artifacts and installed engine.
   writeFileSync(
     adapterHook,
-    `import { copyFile } from 'node:fs/promises';
-import { registerHooks } from 'node:module';
+    `import { appendFile, copyFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 const config = pathToFileURL(${JSON.stringify(join(dist, 'config.js'))}).href;
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === '@sublang/cligent/adapters/codex' && context.parentURL === config) {
-      return { url: import.meta.url, shortCircuit: true };
-    }
-    return nextResolve(specifier, context);
-  },
-});
+const { CodexAdapter } = await import(import.meta.resolve('@sublang/cligent/adapters/codex', config));
+const { ClaudeCodeAdapter } = await import(import.meta.resolve('@sublang/cligent/adapters/claude-code', config));
 const fixtures = ${JSON.stringify(fixtures)};
-export class CodexAdapter {
-  agent = 'codex';
-  async isAvailable() { return true; }
-  async *run(prompt) {
+for (const Adapter of [CodexAdapter, ClaudeCodeAdapter]) {
+  Adapter.prototype.run = async function* (prompt) {
+    await appendFile(${JSON.stringify(calls)}, JSON.stringify({ agent: this.agent }) + '\\n');
     const definition = /^- definition file: (.+)$/m.exec(prompt)?.[1];
     const target = /^- artifact to write: (.+)$/m.exec(prompt)?.[1];
     const phase = definition && basename(JSON.parse(definition), '.md');
@@ -107,31 +110,73 @@ export class CodexAdapter {
         durationMs: 0,
       },
     };
-  }
+  };
 }
 `,
   );
-  const result = spawnSync(
-    process.execPath,
-    [
-      '--import',
-      pathToFileURL(adapterHook).href,
-      join(dist, 'cli.js'),
-      'playbook',
-      source,
-    ],
-    {
-      cwd,
-      encoding: 'utf8',
-      env: {
-        PATH: process.env.PATH,
-        HOME: join(scratch, 'global-home'),
-        XDG_CONFIG_HOME: join(scratch, 'global-config'),
-        XDG_STATE_HOME: join(scratch, 'global-state'),
-        SLC_AGENT: 'codex',
+  const compile = (directory, env = {}) =>
+    spawnSync(
+      process.execPath,
+      [
+        '--experimental-import-meta-resolve',
+        '--import',
+        pathToFileURL(adapterHook).href,
+        join(dist, 'cli.js'),
+        'playbook',
+        join(directory, 'workflow.text.md'),
+      ],
+      {
+        cwd: directory,
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH,
+          HOME: join(scratch, 'global-home'),
+          XDG_CONFIG_HOME: join(scratch, 'global-config'),
+          XDG_STATE_HOME: join(scratch, 'global-state'),
+          SLC_AGENT: 'codex',
+          ...env,
+        },
       },
-    },
-  );
+    );
+  // Cligent observes Claude's SDK version, but Codex's exact SDK-selected
+  // @openai/codex version. Change that authority and its declaration together;
+  // changing only the SDK version would not exercise the Codex floor at all.
+  function withRuntimeVersion(sdk, version, run) {
+    const originals = new Map();
+    const edit = (root, update) => {
+      const path = join(root, 'package.json');
+      const original = readFileSync(path, 'utf8');
+      originals.set(path, original);
+      const manifest = JSON.parse(original);
+      update(manifest);
+      writeFileSync(path, JSON.stringify(manifest));
+    };
+    try {
+      edit(sdk.root, (manifest) => {
+        manifest.version = version;
+        if (sdk.authority) {
+          const dependencies = Object.hasOwn(
+            manifest.dependencies ?? {},
+            sdk.authority.name,
+          )
+            ? manifest.dependencies
+            : manifest.optionalDependencies;
+          dependencies[sdk.authority.name] = version;
+        }
+      });
+      if (sdk.authority)
+        edit(sdk.authority.root, (manifest) => {
+          manifest.version = version;
+        });
+      return run();
+    } finally {
+      for (const [path, original] of originals) writeFileSync(path, original);
+    }
+  }
+  const tested = codex.target.tested.split('.').map(Number);
+  const untested = [tested[0], tested[1], tested[2] + 1].join('.');
+  renameSync(claude.root, claude.root + '.hidden');
+  const result = withRuntimeVersion(codex, untested, () => compile(cwd));
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const entry = join(cwd, 'workflow.mjs');
@@ -172,6 +217,87 @@ export class CodexAdapter {
     result.stderr,
     /FSM coverage information for .*workflow\.fsm\.ts/,
   );
+  // A deliberately newer usable runtime and an absent unselected built-in
+  // must both admit fresh generation through the ordinary selection path.
+  const preflight = events.find(({ kind }) => kind === 'agent-preflight');
+  const [runtime] = preflight.data.readiness;
+  assert.equal(runtime.target.package, codex.name);
+  assert.equal(runtime.state, 'untested');
+  assert.equal(runtime.installed, untested);
+  assert.ok(
+    !events.some(
+      ({ kind, data }) =>
+        kind === 'agent-preflight' && data.agent === 'claude-code',
+    ),
+  );
+  const priorCalls = readFileSync(calls, 'utf8');
+  function refusedBeforePhase(label, sdk, env = {}, version) {
+    const fresh = join(scratch, label);
+    mkdirSync(fresh);
+    cpSync(source, join(fresh, 'workflow.text.md'));
+    const failed = compile(fresh, env);
+    assert.ifError(failed.error);
+    assert.equal(failed.status, 1, failed.stdout + failed.stderr);
+    const agent = sdk === claude ? 'claude-code' : 'codex';
+    assert.ok(
+      failed.stderr.includes(
+        `environment: selected ${agent} adapter is unavailable`,
+      ),
+      failed.stderr,
+    );
+    assert.ok(
+      failed.stderr.includes(sdk.target.bundles ?? sdk.name),
+      failed.stderr,
+    );
+    if (version) {
+      assert.ok(failed.stderr.includes(version), failed.stderr);
+      assert.match(failed.stderr, /older than|too old/i);
+      assert.ok(
+        failed.stderr.includes(sdk.target.supportedFrom),
+        failed.stderr,
+      );
+    }
+    assert.match(failed.stderr, /repair|reinstall|restore/i);
+    assert.ok(failed.stderr.includes(prefix), failed.stderr);
+    assert.doesNotMatch(
+      failed.stderr,
+      /\b(?:change|edit|rewrite|revise|modify)\b[^\n]*(?:workflow|semantics|source|GEARS|FSM)/i,
+    );
+    assert.equal(readFileSync(calls, 'utf8'), priorCalls);
+    assert.equal(
+      readFileSync(join(fresh, 'workflow.text.md'), 'utf8'),
+      readFileSync(source, 'utf8'),
+    );
+    assert.ok(
+      !existsSync(join(fresh, 'workflow.playbook', 'workflow.gears.raw.md')),
+    );
+  }
+  refusedBeforePhase('missing-reviewer', claude, {
+    SLC_REVIEWER_AGENT: 'claude-code',
+  });
+  renameSync(claude.root + '.hidden', claude.root);
+  for (const [role, sdk, env] of [
+    ['coder', codex, {}],
+    ['reviewer', claude, { SLC_REVIEWER_AGENT: 'claude-code' }],
+  ]) {
+    const floor = sdk.target.supportedFrom.split('.').map(Number);
+    const last = floor.findLastIndex((part) => part > 0);
+    assert.ok(last >= 0, 'runtime floor must have a lower numeric version');
+    floor[last] -= 1;
+    floor.fill(0, last + 1);
+    const unsupported = floor.join('.');
+    withRuntimeVersion(sdk, unsupported, () =>
+      refusedBeforePhase('unsupported-' + role, sdk, env, unsupported),
+    );
+  }
+  renameSync(claude.root, claude.root + '.hidden');
+  renameSync(codex.executable, codex.executable + '.hidden');
+  refusedBeforePhase('missing-coder', codex);
+  // Reuse does not need either SDK, a native executable or provider access.
+  const reuse = compile(cwd);
+  assert.ifError(reuse.error);
+  assert.equal(reuse.status, 0, reuse.stderr);
+  assert.equal(reuse.stdout, 'up to date\n');
 }
 
 try {
@@ -252,6 +378,7 @@ try {
   );
   execFileSync('npm', installArgs, { cwd: standalone, stdio: 'pipe' });
   const standalonePackage = join(standalone, 'node_modules', '@sublang', 'slc');
+  verifyInstalledSdks(standalonePackage, join(standalone, 'node_modules'));
   const installedManifest = JSON.parse(
     readFileSync(join(standalonePackage, 'package.json'), 'utf8'),
   );
@@ -323,6 +450,10 @@ try {
     )}\n`,
   );
   execFileSync('npm', installArgs, { cwd: consumer, stdio: 'pipe' });
+  verifyInstalledSdks(
+    join(consumer, 'node_modules', '@sublang', 'slc'),
+    join(consumer, 'node_modules'),
+  );
 
   const bin = join(
     consumer,
@@ -481,7 +612,7 @@ try {
   verifyFreshGlobalCompilation(installArgs);
 
   console.log(
-    `package smoke passed: ${manifest.name}@${manifest.version} (${paths.size} files; automatic, shared, and incompatible Playbook peers)`,
+    `package smoke passed: ${manifest.name}@${manifest.version} (${paths.size} files; production SDKs; automatic, shared, and incompatible Playbook peers)`,
   );
 } finally {
   rmSync(scratch, { recursive: true, force: true });

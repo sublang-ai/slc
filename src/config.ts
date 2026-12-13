@@ -23,7 +23,6 @@ import { ultracodeOptionsFor } from './ultracode.js';
 
 import { ClaudeCodeAdapter } from '@sublang/cligent/adapters/claude-code';
 import { CodexAdapter } from '@sublang/cligent/adapters/codex';
-import { GeminiAdapter } from '@sublang/cligent/adapters/gemini';
 import { OpenCodeAdapter } from '@sublang/cligent/adapters/opencode';
 import {
   assertFastModeSupported,
@@ -34,7 +33,7 @@ import {
 } from '@sublang/cligent';
 import type { AgentAdapter, PermissionPolicy } from '@sublang/cligent';
 
-import { createCligentAgent } from './cligent-agent.js';
+import { checkAgentRuntime, createCligentAgent } from './cligent-agent.js';
 import { createCompiledExecutor } from './compiled-executor.js';
 import { messageOf } from './errors.js';
 import type { PhaseExecutor } from './execution.js';
@@ -51,12 +50,7 @@ import {
 } from './runtime-contract.js';
 
 /** Agent CLI ids the executable registers (cli-7). */
-export const SUPPORTED_AGENTS = [
-  'claude-code',
-  'codex',
-  'gemini',
-  'opencode',
-] as const;
+export const SUPPORTED_AGENTS = ['claude-code', 'codex', 'opencode'] as const;
 
 /** One of the registered agent CLI ids (cli-7). */
 export type SupportedAgent = (typeof SUPPORTED_AGENTS)[number];
@@ -68,9 +62,11 @@ export type SupportedAgent = (typeof SUPPORTED_AGENTS)[number];
  * shape; the configuration layer validates effort against Cligent's
  * per-agent support metadata (cli-12).
  */
-export type AdapterFactory = (
-  agent: SupportedAgent,
-) => AgentAdapter<string, boolean, string>;
+export interface AdapterFactory {
+  (agent: SupportedAgent): AgentAdapter<string, boolean, string>;
+  /** Optional installation check independent of constructing an adapter. */
+  preflight?(agent: SupportedAgent): Promise<void>;
+}
 
 /** Default factory: Cligent's built-in adapters, constructed on demand (cli-7). */
 export const defaultAdapterFactory: AdapterFactory = (agent) => {
@@ -79,12 +75,13 @@ export const defaultAdapterFactory: AdapterFactory = (agent) => {
       return new ClaudeCodeAdapter();
     case 'codex':
       return new CodexAdapter();
-    case 'gemini':
-      return new GeminiAdapter();
     case 'opencode':
       return new OpenCodeAdapter();
   }
 };
+
+defaultAdapterFactory.preflight = (agent) =>
+  checkAgentRuntime(agent, agent === 'claude-code' ? 'claude' : agent);
 
 /** A resolved Coder and optional Reviewer selection (cli-7, DR-022). */
 export interface AgentSelection {
@@ -333,38 +330,10 @@ export function createConfiguredExecutor(
     stallTimeoutMs?: number;
   } = {},
 ): PhaseExecutor {
-  const coder = createConfiguredAgentClient(selection, opts);
-  let preparedReviewer: AgentClient | undefined;
-  const reviewerForPhase = () =>
-    (preparedReviewer ??= createConfiguredAgentClient(selection.reviewer!, {
-      ...opts,
-      permissions: {
-        fileWrite: 'deny',
-        shellExecute: 'deny',
-        networkAccess: 'deny',
-      },
-    }));
-  const agent = configuredReviewingClient(
-    selection,
-    coder,
-    opts,
-    selection.reviewer ? reviewerForPhase : undefined,
-  );
-  const interpreted = createInterpretedExecutor({
-    agent,
+  return createInterpretedExecutor({
+    agent: configuredReviewingClient(selection, opts),
     config: { model: selection.model, cwd: opts.cwd },
   });
-  return {
-    run: async (request, signal) => {
-      await coder.preflight?.();
-      if (selection.reviewer) await reviewerForPhase().preflight?.();
-      try {
-        return await interpreted.run(request, signal);
-      } finally {
-        preparedReviewer = undefined;
-      }
-    },
-  };
 }
 
 /**
@@ -379,15 +348,17 @@ export function createConfiguredAgentClient(
     adapterFactory?: AdapterFactory;
     maxTurns?: number;
     permissions?: PermissionPolicy;
+    /** Shared readiness for roles participating in reviewed execution. */
+    preflight?: () => Promise<void>;
     /** Agent-stall watchdog window in milliseconds; 0/absent disables (DR-019). */
     stallTimeoutMs?: number;
   } = {},
 ): AgentClient {
-  const adapter = (opts.adapterFactory ?? defaultAdapterFactory)(
-    selection.agent,
-  );
+  const factory = opts.adapterFactory ?? defaultAdapterFactory;
+  const check = factory.preflight;
   return createCligentAgent({
-    adapter,
+    adapter: factory(selection.agent),
+    preflight: opts.preflight ?? (check && (() => check(selection.agent))),
     maxTurns: opts.maxTurns,
     permissions: opts.permissions,
     effort: selection.effort,
@@ -424,10 +395,7 @@ export function createConfiguredCompiledFactory(
     onStatus?: (line: string) => void;
   } = {},
 ): (choice: CompiledSelection) => Promise<PhaseExecutor> {
-  const client = (): AgentClient => {
-    const coder = createConfiguredAgentClient(selection, opts);
-    return configuredReviewingClient(selection, coder, opts);
-  };
+  const client = () => configuredReviewingClient(selection, opts);
   return async (choice) => {
     const runtimeContract = await runtimeContractForPin(choice);
     return createCompiledExecutor({
@@ -446,27 +414,35 @@ export function createConfiguredCompiledFactory(
 
 function configuredReviewingClient(
   selection: AgentSelection,
-  coder: AgentClient,
   opts: Parameters<typeof createConfiguredAgentClient>[1],
-  preparedReviewer?: () => AgentClient,
 ): AgentClient {
   const reviewer = selection.reviewer;
-  if (reviewer === undefined) return createReviewingAgent({ coder });
+  if (!reviewer)
+    return createReviewingAgent({
+      coder: createConfiguredAgentClient(selection, opts),
+    });
+
+  // The first transport call checks both installations before the Coder
+  // can write. A fresh Reviewer session still waits for clean mechanical
+  // checks. Unchanged reuse can finish without probing either role.
+  const check = (opts?.adapterFactory ?? defaultAdapterFactory).preflight;
+  let ready: Promise<void> | undefined;
+  const preflight =
+    check &&
+    (() =>
+      (ready ??= check(selection.agent).then(() => check(reviewer.agent))));
   return createReviewingAgent({
-    coder,
-    reviewer:
-      preparedReviewer ??
-      (() =>
-        createConfiguredAgentClient(reviewer, {
-          ...opts,
-          // Reviewer inspection is read-only even though the Coder is allowed to
-          // write its declared artifact (DR-022).
-          permissions: {
-            fileWrite: 'deny',
-            shellExecute: 'deny',
-            networkAccess: 'deny',
-          },
-        })),
+    coder: createConfiguredAgentClient(selection, { ...opts, preflight }),
+    reviewer: () =>
+      createConfiguredAgentClient(reviewer, {
+        ...opts,
+        preflight,
+        permissions: {
+          fileWrite: 'deny',
+          shellExecute: 'deny',
+          networkAccess: 'deny',
+        },
+      }),
     reviewerModel: reviewer.model,
   });
 }

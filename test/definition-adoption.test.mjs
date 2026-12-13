@@ -13,7 +13,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { findPackageJSON } from 'node:module';
+import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -35,15 +36,36 @@ function runAdoptionCheck(dir) {
 }
 
 describe('definition adoption (self-hosting-12)', () => {
+  it('resolves the locked Cligent independently for SLC and Playbook', () => {
+    // npm ci verifies the dependency ranges. Check the physical resolution
+    // for each importer, whether the lock shares or nests Cligent.
+    const { packages } = JSON.parse(
+      readFileSync(join(root, 'package-lock.json'), 'utf8'),
+    );
+    for (const owner of ['', 'node_modules/@sublang/playbook']) {
+      const from = join(root, owner, 'package.json');
+      const declared = JSON.parse(readFileSync(from, 'utf8')).dependencies;
+      expect(packages[owner].dependencies['@sublang/cligent']).toBe(
+        declared['@sublang/cligent'],
+      );
+      const path = findPackageJSON('@sublang/cligent', from);
+      const key = relative(root, dirname(path)).split(sep).join('/');
+      const installed = JSON.parse(readFileSync(path, 'utf8'));
+      expect(installed.name).toBe('@sublang/cligent');
+      expect(installed.version).toBe(packages[key].version);
+    }
+  });
+
   it.each([
-    ['0.23.0', '^0.40.0', true],
-    ['0.23.0-rc.1', '0.40.0-rc.1', true],
-    ['0.23.0', '0.40.0-rc.1', false],
-    ['0.23.0', '^0.39.0', false],
-    ['0.23.0', '^0.38.0', false],
-    ['0.23.0', '^0.38.0 || ^0.39.0', false],
-    ['0.23.0', '>=0.39.0', false],
-    ['0.23.0', undefined, false],
+    ['0.24.0', '^0.41.0', true],
+    ['0.24.0-rc.1', '0.41.0-rc.1', true],
+    ['0.24.0', '0.41.0-rc.1', false],
+    ['0.24.0-rc.1', '0.40.0-rc.1', false],
+    ['0.24.0', '^0.40.0', false],
+    ['0.24.0', '^0.40.0 || ^0.41.0', false],
+    ['0.24.0', '>=0.41.0', false],
+    ['0.24.0', '^0.041.0', false],
+    ['0.24.0', undefined, false],
   ])(
     'checks the Cligent requirement for SLC %s with %s',
     (version, range, accepted) => {
@@ -71,7 +93,7 @@ describe('definition adoption (self-hosting-12)', () => {
         } else {
           expect(run.status).not.toBe(0);
           expect(run.stderr).toContain(
-            'single caret range with minimum at least 0.40.0',
+            'single caret range with minimum at least 0.41.0',
           );
           expect(run.stdout).toBe('');
         }

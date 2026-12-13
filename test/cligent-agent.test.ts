@@ -150,6 +150,7 @@ describe('createCligentAgent control-call tool isolation (phase-execution-31)', 
 
     await call('claude-code', []);
     await call('codex', []);
+    await call('opencode', []);
     // A real restriction is never the host's way of saying tool-free, so it
     // crosses unsubstituted and fails closed on the adapter that cannot
     // enforce it; so does the empty list on an unrecognized adapter.
@@ -157,7 +158,7 @@ describe('createCligentAgent control-call tool isolation (phase-execution-31)', 
     await call('fixture', []);
     await call('codex');
 
-    expect(seen).toEqual([[], undefined, ['Read'], [], undefined]);
+    expect(seen).toEqual([[], undefined, undefined, ['Read'], [], undefined]);
   });
 });
 

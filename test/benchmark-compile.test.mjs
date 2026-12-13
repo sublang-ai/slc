@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as runtime from '../src/index.js';
+import { compilationAudit } from '../src/compilation-audit.js';
 import {
   benchmarkCompile,
   parseArguments,
@@ -123,13 +124,37 @@ describe('opt-in compilation benchmark', () => {
   it('records cold real pipeline calls and preserves privacy across repeated runs', async () => {
     const options = await fixture();
     const seen = [];
+    // Replace provider calls but retain the built-in installation check.
     const injected = {
-      runtime,
+      runtime: {
+        ...runtime,
+        defaultAdapterFactory: Object.assign(() => adapter(seen), {
+          preflight: runtime.defaultAdapterFactory.preflight,
+        }),
+      },
       env: {},
-      adapterFactory: () => adapter(seen),
       validate,
     };
-    const first = await benchmarkCompile(options, injected);
+    const audit = join(dirname(options.source), 'audit.jsonl');
+    const first = await compilationAudit.run({ path: audit }, () =>
+      benchmarkCompile(options, injected),
+    );
+    const checks = (await readFile(audit, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+      .filter(({ kind }) => kind === 'agent-preflight');
+    expect(checks).toMatchObject([
+      {
+        data: {
+          agent: 'claude-code',
+          available: true,
+          readiness: [
+            { state: expect.stringMatching(/^(satisfied|untested)$/) },
+          ],
+        },
+      },
+    ]);
     const second = await benchmarkCompile(options, injected);
     expect(first.summary.status).toBe('success');
     expect(second.evidence).not.toBe(first.evidence);

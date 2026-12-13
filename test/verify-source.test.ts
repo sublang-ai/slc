@@ -255,7 +255,13 @@ When a fabricated condition holds, Captain shall prompt Coder:
       (fragment) => fragment.kind === 'instruction',
     );
     const first = fragmentRange(lines, instructions[0].lines);
-    const second = fragmentRange(lines, instructions.at(-1)!.lines, first.end);
+    // Newer sources also give REVIEW its own instruction after the appendix.
+    const appendix = instructions.find(
+      ({ lines }) =>
+        lines[0] === 'Keep to the original intent and follow what it asks.',
+    );
+    expect(appendix).toBeDefined();
+    const second = fragmentRange(lines, appendix!.lines, first.end);
     expect(
       lines.slice(first.start, second.end).some((line) => /^###\s/.test(line)),
     ).toBe(false);

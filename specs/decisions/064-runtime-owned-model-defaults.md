@@ -7,6 +7,7 @@
 
 Accepted (2026-11-14).
 Amends [DR-062](062-independent-ultracode-configuration.md), [DR-063](063-adapter-model-defaults-and-subagent-selection.md).
+Amended by [DR-072](072-cligent-host-dependencies.md).
 
 ## Context
 
@@ -16,7 +17,7 @@ Control turns that prohibit tools have no use for a delegation request.
 
 ## Decision
 
-Require Cligent `^0.39.0` for compiler transports and use its independent Ultracode capability directly.
+Use Cligent’s independent Ultracode capability directly.
 For each role opting into model defaults, call its `defaultAgentModels(adapter, env, homeDir)` with the effective adapter, run environment and local user home.
 Use the first nonempty `HOME` or `USERPROFILE`, falling back to the OS user home.
 Apply the returned primary and child models only where their respective settings are omitted.
@@ -27,5 +28,5 @@ Preserve explicit per-field precedence and send child-model tuning only on calls
 
 ## Consequences
 
-The compiler and its Playbook peer share the same Cligent model policy and adapter capabilities.
+The compiler and its Playbook peer each use the model policy and adapter capabilities supplied by their resolved Cligent.
 Both Coder and Reviewer use the same policy through the interpreted and compiled clients.

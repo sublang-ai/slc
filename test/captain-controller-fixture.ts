@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
 
+import { existsSync } from 'node:fs';
 import {
   copyFile,
   cp,
@@ -59,6 +60,7 @@ export async function markControllerDefinitions(
 export async function stageMarkedControllerCompiler(root: string) {
   const repository = fileURLToPath(new URL('../', import.meta.url));
   const lockedPeer = dirname(reservedSlcPipelineDir());
+  const nestedModules = join(lockedPeer, 'node_modules');
   const compiler = join(root, 'compiler');
   const peer = join(compiler, 'node_modules', '@sublang', 'playbook');
   const manifestPath = join(repository, 'package.json');
@@ -75,13 +77,21 @@ export async function stageMarkedControllerCompiler(root: string) {
   await Promise.all([
     copyFile(manifestPath, join(compiler, 'package.json')),
     cp(join(repository, 'dist'), join(compiler, 'dist'), { recursive: true }),
-    cp(lockedPeer, peer, { recursive: true }),
+    cp(lockedPeer, peer, {
+      recursive: true,
+      filter: (path) => path !== nestedModules,
+    }),
     ...Array.from(dependencyNames, async (name) => {
       const path = join(compiler, 'node_modules', name);
       await mkdir(dirname(path), { recursive: true });
       await symlink(join(repository, 'node_modules', name), path, 'junction');
     }),
   ]);
+  // Copy the definitions we modify, but let Playbook's nested dependencies
+  // resolve their own hoisted imports from the original installation.
+  if (existsSync(nestedModules)) {
+    await symlink(nestedModules, join(peer, 'node_modules'), 'junction');
+  }
   await markControllerDefinitions(
     join(peer, 'slc'),
     'Installed peer definition fixture.',

@@ -10,6 +10,13 @@ It validates maintained Playbook workflow artifacts only; it does not accept a f
 The harness drives public registry entries from a selected maintained Playbook fixture root, constructs the real host/reconciler path, scripts child playbook returns, checks only advertised Judge reply fields, verifies protected before/after hashes, and requires every runtime scenario to use its own nested Git repository.
 The child results are scoped fixtures for parent routing and receipt behavior; they do not test remote pull requests or child implementation internals.
 
+The maintained profiles select the reviewed source hashes and child results from the installed REVIEW contract.
+CODE reviews the whole intent once after its final phase.
+A phase can advance HEAD by two commits. The receipt must list both in order and the review must cover the resulting state at HEAD.
+When REVIEW declares `verdict`, nested variants within the 18 CODE and 24 DEV cases cover clean, ready-with-findings, blocked and failed reviews.
+Each variant runs separately and contributes its protected hashes and result to the case.
+On the earlier contract, assessment coverage is inapplicable.
+
 Use the installed package root from this repository by default:
 
 ```sh

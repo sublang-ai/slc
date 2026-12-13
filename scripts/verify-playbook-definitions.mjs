@@ -39,9 +39,9 @@ const cligentFloor = (
 )
   ?.slice(1, 4)
   .map(Number);
-if (!cligentFloor || (cligentFloor[0] === 0 && cligentFloor[1] < 40)) {
+if (!cligentFloor || (cligentFloor[0] === 0 && cligentFloor[1] < 41)) {
   throw new Error(
-    `cannot verify definitions: @sublang/cligent must declare a single caret range with minimum at least 0.40.0 or an exact coordinated rc.N candidate (declared ${String(declaredCligent)})`,
+    `cannot verify definitions: @sublang/cligent must declare a single caret range with minimum at least 0.41.0 or an exact coordinated rc.N candidate (declared ${String(declaredCligent)})`,
   );
 }
 const candidatePlaybook =

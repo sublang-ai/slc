@@ -10,6 +10,10 @@ import { join } from 'node:path';
 import { prepareArtifactEnvironment } from '@sublang/playbook/artifact-environment';
 import { isolatedCheck } from '../src/isolated-check.js';
 import { compilationAudit } from '../src/compilation-audit.js';
+// A pending promise alone lets the worker exit before the caller signals.
+// Keep an active handle until the isolated check terminates the worker.
+const pendingInitialization =
+  'await new Promise(() => { setInterval(() => {}, 60_000); });';
 const roots: string[] = [];
 afterEach(async () => {
   await Promise.all(
@@ -174,7 +178,7 @@ createRuntime() {${stage === 'construct' ? mutation + ';' : ''}return {async ini
       await writeFile(
         entry,
         `export default {id:'probe',requiredRoleIds:[],concurrentRoleSets:[],
-/** @param {unknown} value */ validateOptions(value){void value;return {};},createRuntime(){return {async init(){${mode === 'exit' ? 'process.exit(0);' : 'await new Promise(()=>{});'}},async dispose(){}};}};`,
+/** @param {unknown} value */ validateOptions(value){void value;return {};},createRuntime(){return {async init(){${mode === 'exit' ? 'process.exit(0);' : pendingInitialization}},async dispose(){}};}};`,
       );
       const controller = new AbortController();
       const timer =
@@ -278,7 +282,7 @@ export default {
     return {
       async init() {
         if (options.files.join('/') !== 'task.md/touched-during-validation') throw Error('startup data drift');
-        if (options.pending) await new Promise(() => {});
+        if (options.pending) ${pendingInitialization}
         options.files.push('touched-during-init');
       },
       async dispose() {

@@ -18,6 +18,7 @@ import { promisify } from 'node:util';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { createFailClosedHostCapabilities } from '@sublang/playbook/host-capabilities';
 import type { PlaybookPorts } from '@sublang/playbook/runtime';
 
 import { createCompiledExecutor } from '../src/compiled-executor.js';
@@ -596,10 +597,17 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
     },
   );
 
+  const repositoryRejection = /run no governed repository operation/;
   it.each([
-    ['REPOSITORY_EXCLUSIVE', /repository/i],
-    ['REPOSITORY_DEFERRED', /repository/i],
-    ['EFFECT_WRITE', /effect/i],
+    ['REPOSITORY_EXCLUSIVE', repositoryRejection],
+    ['REPOSITORY_DEFERRED', repositoryRejection],
+    ...(Object.hasOwn(
+      createFailClosedHostCapabilities().repository,
+      'prepareEntry',
+    )
+      ? [['REPOSITORY_ENTRY', repositoryRejection] as const]
+      : []),
+    ['EFFECT_WRITE', /accept no effect-ledger write/],
     ['PLAYER', /composed-v3|player|delegated role/i],
   ] as const)(
     'fails closed when a roleless composed-v3 fixture requests %s',
@@ -609,6 +617,7 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
 
       expect(result.status).toBe('error');
       expect(result.diagnostics.join('\n')).toMatch(diagnostic);
+      expect(result.diagnostics.join('\n')).not.toContain('failed to load');
       expect(result.diagnostics.join('\n')).not.toContain(
         'repository operation was invoked',
       );

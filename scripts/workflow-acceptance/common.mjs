@@ -222,6 +222,34 @@ export function session(registry, ports, identity) {
   };
 }
 
+// Keep the public case count stable. Each assessment variant gets a fresh
+// repository, runtime and before/after evidence, and can fail the whole case.
+export async function runWithAssessments(config, scenario, run) {
+  const result = await run(config, scenario);
+  if (!config.assessment || result.status !== 'passed') return result;
+  const variants = config.profile.assessmentVariants?.(scenario) ?? [];
+  if (!variants.length) return result;
+  result.assessmentVariants = [];
+  for (const variant of variants) {
+    const evidence = await run(config, variant);
+    result.assessmentVariants.push(evidence);
+    result.elapsedMs += evidence.elapsedMs;
+    result.artifactsUnchanged &&= evidence.artifactsUnchanged;
+    if (evidence.status !== 'passed') {
+      result.status = evidence.status;
+      result.error ??= {
+        name: 'AssessmentVariantFailure',
+        message: `${variant.id}: ${evidence.error?.message ?? evidence.status}`,
+      };
+    }
+  }
+  await writeFile(
+    join(config.output, `${scenario.id}.json`),
+    JSON.stringify(result, null, 2) + '\n',
+  );
+  return result;
+}
+
 export async function preserveRun({ id, paths, output }, run) {
   await mkdir(output, { recursive: true });
   const before = await identities(paths);

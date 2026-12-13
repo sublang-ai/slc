@@ -14,6 +14,7 @@ import {
   governedReply,
   nestedGit,
   preserveRun,
+  runWithAssessments,
   session,
   supported,
 } from './common.mjs';
@@ -29,7 +30,10 @@ export const ANSWER =
 const IDENTITY = 'Fixture coder Ω';
 
 export const codeCases = [
-  { id: 'code-direct', steps: ['direct'] },
+  {
+    id: 'code-direct',
+    steps: ['direct'],
+  },
   { id: 'code-new-ir-two-tasks', steps: ['new-ir', 'more', 'final'] },
   { id: 'code-existing-ir-two-tasks', steps: ['more', 'final'], ir: 'Ω42' },
   {
@@ -40,43 +44,43 @@ export const codeCases = [
   { id: 'code-review-fix', steps: ['direct'], review: 'fix' },
   {
     id: 'code-review-missing-revision',
-    steps: ['new-ir'],
+    steps: ['direct'],
     review: 'missing-revision',
     expected: 'authored-failure',
   },
   {
     id: 'code-review-ill-typed-revision',
-    steps: ['new-ir'],
+    steps: ['direct'],
     review: 'ill-typed-revision',
     expected: 'authored-failure',
   },
   {
     id: 'code-review-unsettled',
-    steps: ['new-ir'],
+    steps: ['direct'],
     review: 'unsettled',
     expected: 'authored-failure',
   },
   {
     id: 'code-review-foreign-shape',
-    steps: ['new-ir'],
+    steps: ['direct'],
     review: 'foreign-shape',
     expected: 'authored-failure',
   },
   {
     id: 'code-review-authored-failure',
-    steps: ['new-ir'],
+    steps: ['direct'],
     review: 'failure',
     expected: 'authored-failure',
   },
   {
     id: 'code-review-authored-abort',
-    steps: ['new-ir'],
+    steps: ['direct'],
     review: 'aborted',
     expected: 'authored-failure',
   },
   {
     id: 'code-child-control-error',
-    steps: ['new-ir'],
+    steps: ['direct'],
     review: 'control-error',
     expected: 'control-failure',
   },
@@ -106,7 +110,11 @@ export const codeCases = [
   })),
 ];
 
-export async function runCodeScenario(config, scenario) {
+export function runCodeScenario(config, scenario) {
+  return runWithAssessments(config, scenario, runCodeVariant);
+}
+
+async function runCodeVariant(config, scenario) {
   const {
     registry,
     createHost,
@@ -133,7 +141,17 @@ export async function runCodeScenario(config, scenario) {
       const blocks = [...source.matchAll(/```markdown\n([\s\S]*?)\n```/g)].map(
         (match) => match[1],
       );
-      supported(blocks.length === 3, 'source instruction profile changed');
+      if (!profile.instructionBlocks)
+        supported(blocks.length === 3, 'source instruction profile changed');
+      const intentReview = profile.reviewTiming === 'intent';
+      const acceptedMultiple =
+        scenario.classification === 'multiple-commits' &&
+        profile.multipleCommitDisposition === 'one-descendant-commit';
+      const expectedCorrections = Number(
+        Boolean(config.assessment) &&
+          scenario.expected === 'effect-rejected' &&
+          ['unchanged', 'residual'].includes(scenario.effect),
+      );
       const questionRepositoryDisposition = scenario.questionMode
         ? profile.questionRepositoryDisposition
         : undefined;
@@ -148,7 +166,8 @@ export async function runCodeScenario(config, scenario) {
       const ownCommits = [],
         evaluated = [],
         pendingChildren = [],
-        phaseTexts = [];
+        phaseTexts = [],
+        phaseCommits = [];
       let host,
         runtime,
         pendingQuestion,
@@ -157,6 +176,7 @@ export async function runCodeScenario(config, scenario) {
         taskOrdinal = 0,
         playerCount = 0,
         reviewCount = 0,
+        correctionCount = 0,
         promptFault,
         questionDone = false;
       const recordFault =
@@ -210,6 +230,32 @@ export async function runCodeScenario(config, scenario) {
         if (kind === 'residual')
           await writeFile(join(repo.cwd, 'residual.txt'), 'uncommitted\n');
       };
+      const assertEffectReceipt = () => {
+        diagnostics.effectLedger = host.effectLedger.snapshot();
+        const boundaries = diagnostics.effectLedger.boundaries.filter(
+          (entry) => entry.roleId === profile.role,
+        );
+        assert.equal(
+          boundaries[0]?.physicalReceipt?.classification,
+          acceptedMultiple
+            ? profile.multipleCommitDisposition
+            : scenario.classification,
+          `${scenario.id}: actual Git receipt classification`,
+        );
+        if (acceptedMultiple) {
+          assert.equal(
+            ownCommits.length,
+            2,
+            'two real commits in one Coder phase',
+          );
+          assert.deepEqual(
+            boundaries[0].physicalReceipt.commits,
+            ownCommits,
+            'receipt names both phase commits oldest first',
+          );
+        }
+        return boundaries;
+      };
       const ports = {
         callPlayer: recordFault(async (role, prompt, _signal, options) => {
           (diagnostics.transportedPlayers ??= []).push({
@@ -217,6 +263,38 @@ export async function runCodeScenario(config, scenario) {
             prompt,
             options,
           });
+          if (steps.length === 0 && expectedCorrections === 1) {
+            assert.equal(
+              correctionCount,
+              0,
+              'one corrective exchange within the Coder call',
+            );
+            assert.equal(role, profile.role);
+            assert.equal(options.resume, 'fixture-phase-1');
+            assert.equal(reviewCount, 0);
+            const observation =
+              scenario.effect === 'unchanged'
+                ? 'no change'
+                : 'a change that could not be attributed';
+            assert(
+              prompt.endsWith(
+                `Captain ⟶\nThe repository does not bear out your reply: the step should have left one new commit and the repository shows ${observation}.\nGo on with the step and reply with its result.`,
+              ),
+            );
+            await assertRepositoryIsolation(repo);
+            correctionCount++;
+            diagnostics.callbacks.push({
+              kind: 'effect-correction',
+              role,
+              prompt,
+              options,
+            });
+            return {
+              status: 'ok',
+              finalText: phaseTexts.at(-1),
+              resumeToken: 'fixture-phase-1',
+            };
+          }
           supported(
             steps.length > 0,
             'unexpected extra Coder phase / unsupported source splitting',
@@ -233,17 +311,20 @@ export async function runCodeScenario(config, scenario) {
           );
           assert.equal(
             reviewCount,
-            ownCommits.length,
-            'each preceding own commit has a review barrier',
+            intentReview ? 0 : ownCommits.length,
+            'review barrier follows the selected source phase contract',
           );
           assertRelay(prompt, 'Original request', caller);
           if (runResults !== '') assertRelay(prompt, 'Run results', runResults);
           const later = ownCommits.length > 0;
           if (later) assertRelay(prompt, 'IR number', ir);
-          assertInstructions(prompt, [
-            blocks[later ? 1 : 0],
-            blocks[2].replace('<coder-llm>', IDENTITY),
-          ]);
+          const instructions = profile.instructionBlocks
+            ? profile.instructionBlocks(blocks, later, config.assessment)
+            : [blocks[later ? 1 : 0], blocks[2]];
+          assertInstructions(
+            prompt,
+            instructions.map((block) => block.replace('<coder-llm>', IDENTITY)),
+          );
           await assertRepositoryIsolation(repo);
           if (questionDone) {
             assert.equal(
@@ -276,6 +357,7 @@ export async function runCodeScenario(config, scenario) {
                   ir,
                   task: currentTask,
                   caller,
+                  commitCount: scenario.effect === 'multiple' ? 2 : 1,
                 });
           diagnostics.callbacks.push({
             kind: 'player',
@@ -286,8 +368,10 @@ export async function runCodeScenario(config, scenario) {
             finalText,
           });
           phaseTexts.push(finalText);
-          if (currentStep !== 'question')
+          if (currentStep !== 'question') {
             await effect(scenario.effect ?? 'commit');
+            phaseCommits.push(ownCommits.at(-1));
+          }
           return {
             status: 'ok',
             finalText,
@@ -324,19 +408,49 @@ export async function runCodeScenario(config, scenario) {
         }),
         callPlaybook: recordFault(async (request) => {
           assert.equal(request.playbookId, 'review');
-          assert.equal(
-            ownCommits.length,
-            reviewCount + 1,
-            'one new own commit per review',
-          );
+          if (scenario.expected === 'effect-rejected') {
+            assertEffectReceipt();
+            assert(
+              acceptedMultiple,
+              'rejected Coder effect cannot start REVIEW',
+            );
+          }
+          if (intentReview) {
+            assert.equal(
+              reviewCount,
+              0,
+              'one review for the entire coding intent',
+            );
+            assert.equal(
+              steps.length,
+              0,
+              'review waits for the final Coder phase',
+            );
+            assert(['direct', 'final'].includes(currentStep));
+          } else {
+            assert.equal(
+              ownCommits.length,
+              reviewCount + 1,
+              'one new own commit per review',
+            );
+          }
           assertRelay(request.text, 'Original intent', caller);
           assertRelay(
             request.text,
             'Review scope',
-            `the commit ${ownCommits.at(-1)} from this coding phase and its resulting repository state.`,
+            profile.reviewScope
+              ? profile.reviewScope(phaseCommits, config.assessment)
+              : `the commit ${ownCommits.at(-1)} from this coding phase and its resulting repository state.`,
           );
           assertRelay(request.text, 'Coder output', phaseTexts.at(-1));
-          if (currentStep === 'more' || currentStep === 'final')
+          if (intentReview) {
+            if (currentStep === 'final')
+              assertRelay(request.text, 'IR number', ir);
+            assertInstructions(
+              request.text,
+              profile.reviewInstructions(blocks, config.assessment),
+            );
+          } else if (currentStep === 'more' || currentStep === 'final')
             assertRelay(request.text, 'Current IR task', currentTask);
           reviewCount++;
           assert(
@@ -473,9 +587,15 @@ export async function runCodeScenario(config, scenario) {
           evaluated.push(head);
           const child = profile.reviewResult(scenario.review ?? 'pass', {
             head,
+            assessment: Boolean(config.assessment),
             ownCommit: ownCommits.at(-1),
             childSessionId: pending.childSessionId,
           });
+          diagnostics.assessment = {
+            applicable: Boolean(config.assessment),
+            mode: scenario.review ?? 'clean',
+            childOutput: child.output,
+          };
           diagnostics.callbacks.push({
             kind: 'child-result',
             callId: pending.request.callId,
@@ -498,7 +618,10 @@ export async function runCodeScenario(config, scenario) {
           if (promptFault) throw promptFault;
           diagnostics.results.push(result);
         }
-        const expected = scenario.expected ?? 'success';
+        if (scenario.expected === 'effect-rejected') assertEffectReceipt();
+        const expected = acceptedMultiple
+          ? 'success'
+          : (scenario.expected ?? 'success');
         if (expected === 'success') {
           assert.equal(steps.length, 0);
           assert.equal(result.outcome, 'terminal');
@@ -506,8 +629,18 @@ export async function runCodeScenario(config, scenario) {
           const decoded = profile.decodeSuccess(result);
           assert.equal(decoded.lastOwnedCommit, ownCommits.at(-1));
           assert.equal(decoded.evaluatedRevision, evaluated.at(-1));
-          assert.equal(decoded.allReviewsPassed, true);
-          assert.equal(reviewCount, ownCommits.length);
+          if (config.assessment && scenario.review === 'ready-with-findings') {
+            assert.deepEqual(result.output, {
+              status: 'ready-with-findings',
+              lastCodeCommit: ownCommits.at(-1),
+              finalEvaluatedRevision: evaluated.at(-1),
+              reviewerOutput: diagnostics.assessment.childOutput.reviewerOutput,
+            });
+          } else {
+            assert.equal(decoded.allReviewsPassed, true);
+            if (intentReview) assert.equal(result.output.status, 'complete');
+          }
+          assert.equal(reviewCount, intentReview ? 1 : ownCommits.length);
           assert.equal(await git(repo.cwd, 'status', '--porcelain'), '');
           assert.equal(
             Number(
@@ -515,6 +648,20 @@ export async function runCodeScenario(config, scenario) {
             ),
             ownCommits.length + (scenario.review === 'fix' ? 1 : 0),
           );
+          if (acceptedMultiple) {
+            assert.deepEqual(
+              (
+                await git(
+                  repo.cwd,
+                  'rev-list',
+                  '--reverse',
+                  `${repo.base}..HEAD`,
+                )
+              ).split('\n'),
+              ownCommits,
+              'both original commits remain in linear history oldest first',
+            );
+          }
           if (scenario.review === 'fix')
             assert.notEqual(decoded.lastOwnedCommit, decoded.evaluatedRevision);
           if (scenario.questionMode) {
@@ -537,18 +684,64 @@ export async function runCodeScenario(config, scenario) {
               );
             }
           }
+        } else if (expected === 'review-blocked') {
+          assert.equal(config.assessment, true);
+          assert.equal(steps.length, 0);
+          assert.equal(result.outcome, 'terminal');
+          assert.equal(result.terminal?.kind, 'failure');
+          assert.deepEqual(result.output, {
+            status: 'review-blocked',
+            lastCodeCommit: ownCommits.at(-1),
+            assessment: diagnostics.assessment.childOutput,
+          });
+          assert.equal(playerCount, 1);
+          assert.equal(reviewCount, 1);
+          assert.equal(await git(repo.cwd, 'status', '--porcelain'), '');
         } else if (expected === 'authored-failure') {
           assert.equal(result.outcome, 'terminal');
           assert.equal(result.terminal?.kind, 'failure');
           profile.assertFailure(result, ownCommits.at(-1));
+          if (intentReview) assert.equal(result.output.status, 'review-failed');
           assert.equal(playerCount, 1);
           assert.equal(reviewCount, 1);
         } else if (expected === 'effect-rejected') {
+          assert.equal(
+            correctionCount,
+            expectedCorrections,
+            'selected effect contract requires exactly the expected corrective exchanges',
+          );
           diagnostics.effectLedger = host.effectLedger.snapshot();
           const boundaries = diagnostics.effectLedger.boundaries.filter(
             (boundary) => boundary.roleId === profile.role,
           );
-          assert.equal(boundaries.length, 1, 'one governed Coder boundary');
+          assert.equal(
+            boundaries.length,
+            1 + expectedCorrections,
+            'one governed Coder boundary per scripted exchange',
+          );
+          if (expectedCorrections === 1) {
+            assert.equal(
+              boundaries[1].physicalReceipt?.classification,
+              'unchanged',
+              'corrective exchange performs no additional Git effects',
+            );
+            if (scenario.effect === 'residual') {
+              assert.equal(
+                boundaries[1].callReceipt?.classification,
+                scenario.classification,
+                `${scenario.id}: cumulative actual Git receipt classification`,
+              );
+              const logical = diagnostics.effectLedger.logicalOperations.at(-1);
+              assert.deepEqual(
+                logical.boundaryIds,
+                boundaries.map((entry) => entry.boundaryId),
+              );
+            } else
+              assert.equal(
+                diagnostics.effectLedger.logicalOperations.length,
+                0,
+              );
+          }
           assert(
             scenario.classification,
             'effect case declares its receipt oracle',
@@ -588,7 +781,19 @@ export async function runCodeScenario(config, scenario) {
           exactPromptRelays: true,
           nonemptyRunResultsChecked: runResults !== '',
           actualReceipts: true,
-          coderCalls: playerCount,
+          ...(scenario.classification
+            ? {
+                receiptClassification:
+                  diagnostics.effectLedger.boundaries[0].physicalReceipt
+                    .classification,
+                receiptCommits:
+                  diagnostics.effectLedger.boundaries[0].physicalReceipt
+                    .commits ?? [],
+              }
+            : {}),
+          coderCalls: playerCount + correctionCount,
+          coderPhases: playerCount,
+          effectCorrections: correctionCount,
           reviewCalls: reviewCount,
           ownCommitCount: ownCommits.length,
           reviewFixCommit: scenario.review === 'fix',
@@ -597,8 +802,17 @@ export async function runCodeScenario(config, scenario) {
           outcome: result.outcome,
           terminalKind: result.terminal?.kind,
           childInternalsTested: false,
+          assessment: {
+            applicable: Boolean(config.assessment),
+            mode: scenario.review ?? 'clean',
+            verdict: diagnostics.assessment?.childOutput?.verdict,
+            codeStatus: result.output?.status,
+            outcome: result.outcome,
+            terminalKind: result.terminal?.kind,
+          },
         };
       } finally {
+        if (host) diagnostics.effectLedger = host.effectLedger.snapshot();
         await runtime?.dispose();
       }
     },

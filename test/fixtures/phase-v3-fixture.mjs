@@ -63,11 +63,13 @@ function createPlaybookRuntime(...args) {
   );
 
   const { repository, effectLedger } = construction.hostCapabilities;
-  exactPlainRecord(repository, ['runExclusive', 'runDeferred'], 'repository');
+  const operations = ['runExclusive', 'runDeferred'];
+  if (Object.hasOwn(repository, 'prepareEntry'))
+    operations.push('prepareEntry');
+  exactPlainRecord(repository, operations, 'repository');
   exactPlainRecord(effectLedger, ['snapshot', 'writeAhead'], 'effect ledger');
   if (
-    typeof repository.runExclusive !== 'function' ||
-    typeof repository.runDeferred !== 'function' ||
+    operations.some((name) => typeof repository[name] !== 'function') ||
     typeof effectLedger.snapshot !== 'function' ||
     typeof effectLedger.writeAhead !== 'function'
   ) {
@@ -145,6 +147,9 @@ function createPlaybookRuntime(...args) {
       const request = JSON.parse(line.slice(marker.length));
       const content = (await readFile(request.source, 'utf8')).trim();
 
+      if (content === 'REPOSITORY_ENTRY') {
+        await repository.prepareEntry('new-work', signal);
+      }
       if (content === 'REPOSITORY_EXCLUSIVE') {
         await repository.runExclusive(async () => {
           throw new Error('repository operation was invoked');

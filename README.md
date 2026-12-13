@@ -27,7 +27,7 @@ through it. Why compile prose instead of prompting with it:
   rewritten at compile time into plain shell commands — no LLM call, no
   hallucination.
 - **Your agents, per role.** Compilation and execution run through the
-  agent CLIs you already use — Claude Code, Codex, Gemini, OpenCode —
+  agent CLIs you already use — Claude Code, Codex, and OpenCode —
   selectable per role, with an optional
   [second agent reviewing](#reviewed-compilation-two-agents) every
   compile step.
@@ -54,15 +54,16 @@ slc --version
 ```
 
 For prerelease testing, name the exact published candidate version.
-SLC's required Playbook peer and its ordinary Cligent dependency acquire the
-compatible runtime, Claude Agent SDK and Codex SDK automatically.
-There is no separate SDK install for those two backends.
+SLC installs Cligent, the Claude Agent SDK and the Codex SDK directly.
+npm supplies the compatible Playbook runtime through SLC's required peer.
+Before compilation, Cligent checks each selected runtime and reports how
+to repair missing or incompatible components in that installation.
 An explicit incompatible Playbook dependency remains an npm peer conflict.
 
 Compilation and safe library initialization support macOS, Linux and native
-Windows with Node.js >= 25.5.0 and npm (Node 26 LTS is recommended). Authenticate the selected Agent before
-compiling; installing its SDK does not authenticate it. Gemini and OpenCode
-retain their separate runtime requirements. The interactive tmux host and
+Windows with Node.js >= 25.5.0 and npm (Node 26 LTS is recommended).
+Authenticate the selected agent before compiling. OpenCode requires its
+own SDK and the `opencode` CLI. The interactive tmux host and
 business workflows containing POSIX script steps have their own shell and
 runtime requirements.
 
@@ -241,7 +242,7 @@ either, per key.
 
 ```yaml
 # slc.config.yaml
-agent: claude-code # claude-code | codex | gemini | opencode
+agent: claude-code # claude-code | codex | opencode
 modelDefaults: true # optional adapter-aware model pairs
 model: claude-fable-5-2 # optional explicit override
 subagentModel: claude-opus-5-5 # optional; false disables pin, inherit follows parent

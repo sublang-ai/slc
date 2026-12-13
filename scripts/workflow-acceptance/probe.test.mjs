@@ -44,11 +44,84 @@ test('maintained commands execute every case through an escaped symlink path and
       await readFile(join(destination, 'summary.json'), 'utf8'),
     );
     assert.equal(summary.results.length, count);
-    assert(
-      summary.results.every(
-        (result) => result.status === 'passed' && result.artifactsUnchanged,
-      ),
+    assert.equal(summary.providerCalls, 0);
+    const runs = summary.results.flatMap((row) => [
+      row,
+      ...(row.assessmentVariants ?? []),
+    ]);
+    const contractPath = join(root, 'slc/workflow-contracts.json');
+    const contracts = JSON.parse(await readFile(contractPath, 'utf8'));
+    const assessment = Object.hasOwn(
+      contracts.workflows.review.output.properties ?? {},
+      'verdict',
     );
+    if (command === 'maintained.mjs') {
+      for (const effect of ['unchanged', 'multiple', 'residual', 'rewritten']) {
+        const row = runs.find(({ id }) => id === `code-effect-${effect}`);
+        const expectedCorrections = Number(
+          assessment && ['unchanged', 'residual'].includes(effect),
+        );
+        assert.equal(row.effectCorrections, expectedCorrections, row.id);
+        assert.equal(row.coderCalls, 1 + expectedCorrections, row.id);
+      }
+    }
+    for (const run of runs) {
+      assert.equal(run.status, 'passed', run.id);
+      assert.equal(run.artifactsUnchanged, true, run.id);
+      assert.deepEqual(run.before, run.after);
+      assert(run.before.some(({ path }) => path === contractPath));
+      if (command === 'maintained.mjs')
+        assert.equal(run.assessment.applicable, assessment);
+      else
+        assert.equal(
+          run.assessmentCoverage,
+          assessment ? 'applicable' : 'inapplicable',
+        );
+    }
+    if (!assessment) assert.equal(runs.length, count);
+    else if (command === 'maintained.mjs') {
+      const baseline = runs.find((row) => row.id === 'code-direct');
+      assert.deepEqual(
+        [baseline, ...baseline.assessmentVariants].map(
+          ({ assessment: { verdict, codeStatus } }) => [verdict, codeStatus],
+        ),
+        [
+          ['clean', 'complete'],
+          ['ready-with-findings', 'ready-with-findings'],
+          ['blocked', 'review-blocked'],
+        ],
+      );
+      for (const row of runs.filter(
+        (row) => row.expected === 'authored-failure',
+      ))
+        assert.equal(row.assessment.codeStatus, 'review-failed', row.id);
+      assert.equal(
+        runs.find((row) => row.id === 'code-review-authored-failure').assessment
+          .codeStatus,
+        'review-failed',
+      );
+    } else {
+      for (const child of ['code', 'decide']) {
+        const row = runs.find(
+          ({ id }) =>
+            id === (child === 'code' ? 'dev-code-pr' : 'dev-decide-code-pr'),
+        );
+        assert.deepEqual(
+          [row, ...row.assessmentVariants].map(
+            (run) =>
+              run.childAssessments.find(
+                ({ playbookId }) => playbookId === child,
+              ).status,
+          ),
+          [
+            'complete',
+            'ready-with-findings',
+            'review-blocked',
+            'review-failed',
+          ],
+        );
+      }
+    }
     await assert.rejects(
       exec(process.execPath, [...args, 'no-such-case']),
       (error) => {
