@@ -131,12 +131,54 @@ export const defaultWatchdogTimers: WatchdogTimers = {
   clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout),
 };
 
+/** A supplied adapter may expose only its own availability signal. */
+export async function checkAdapterAvailability(
+  adapter: Pick<AgentAdapter, 'agent' | 'isAvailable'>,
+): Promise<void> {
+  if (!(await adapter.isAvailable())) {
+    throw new CompilerEnvironmentError(
+      `environment: selected ${adapter.agent} adapter is unavailable; check the supplied adapter installation`,
+    );
+  }
+}
+
+/** Check a built-in by name without constructing a Reviewer transport. */
+export async function checkAgentRuntime(
+  agent: string,
+  runtime: AgentRuntimeName,
+): Promise<void> {
+  // Cligent probes the actual SDK and native components in its own tree.
+  // A newer (untested) or unreadable version can still be usable.
+  const readiness = await getAgentRuntimeReadiness(runtime).catch((error) => {
+    throw new CompilerEnvironmentError(
+      `environment: cannot check ${agent} runtime: ${messageOf(error)}`,
+    );
+  });
+  const failures = readiness.filter(
+    ({ state }) => state === 'missing' || state === 'unsupported',
+  );
+  if (compilationAudit.getStore()) {
+    await auditEvent('agent-preflight', {
+      agent,
+      available: failures.length === 0,
+      native:
+        runtime === 'opencode' ? undefined : locateAgentExecutable(runtime),
+      readiness,
+    });
+  }
+  if (failures.length) {
+    throw new CompilerEnvironmentError(
+      `environment: selected ${agent} adapter is unavailable: ${failures.map(describeRuntimeReadiness).join('\n')}`,
+    );
+  }
+}
+
 /** Wraps a Cligent adapter as an {@link AgentClient} for the interpreter. */
 export function createCligentAgent(opts: {
   /** Any Cligent adapter; effort is validated adapter-scoped upstream (cli-12). */
   adapter: AgentAdapter<string, boolean, string>;
-  /** Built-in runtime. A supplied transport owns its own availability check. */
-  runtime?: AgentRuntimeName;
+  /** Detached role check, when available. Other transports check their adapter. */
+  preflight?: () => Promise<void>;
   maxTurns?: number;
   permissions?: PermissionPolicy;
   /** Adapter-scoped reasoning effort, validated by the configuration layer. */
@@ -171,43 +213,11 @@ export function createCligentAgent(opts: {
   const stallMs = opts.stallTimeoutMs ?? 0;
   const timers = opts.watchdogTimers ?? defaultWatchdogTimers;
 
-  const preflight = async () => {
-    const { adapter, runtime } = opts;
-    const { agent } = adapter;
-    if (!runtime) {
-      if (!(await adapter.isAvailable())) {
-        throw new CompilerEnvironmentError(
-          `environment: selected ${agent} adapter is unavailable; check the supplied adapter installation`,
-        );
-      }
-      return;
-    }
-
-    // Cligent probes the actual SDK and native components in its own tree.
-    // A newer (untested) or unreadable version can still be usable.
-    const readiness = await getAgentRuntimeReadiness(runtime).catch((error) => {
-      throw new CompilerEnvironmentError(
-        `environment: cannot check ${agent} runtime: ${messageOf(error)}`,
-      );
-    });
-    const failures = readiness.filter(
-      ({ state }) => state === 'missing' || state === 'unsupported',
-    );
-    if (compilationAudit.getStore()) {
-      await auditEvent('agent-preflight', {
-        agent,
-        available: failures.length === 0,
-        native:
-          runtime === 'opencode' ? undefined : locateAgentExecutable(runtime),
-        readiness,
-      });
-    }
-    if (failures.length) {
-      throw new CompilerEnvironmentError(
-        `environment: selected ${agent} adapter is unavailable: ${failures.map(describeRuntimeReadiness).join('\n')}`,
-      );
-    }
-  };
+  let ready: Promise<void> | undefined;
+  const preflight = () =>
+    (ready ??= opts.preflight
+      ? opts.preflight()
+      : checkAdapterAvailability(opts.adapter));
   return {
     preflight,
     async run({

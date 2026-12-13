@@ -39,6 +39,10 @@ function verifyFreshGlobalCompilation(installArgs) {
   ).trim();
   const compiler = join(globalModules, '@sublang', 'slc');
   const { sdks } = verifyInstalledSdks(compiler, globalModules);
+  const claude = sdks.find(
+    ({ name }) => name === '@anthropic-ai/claude-agent-sdk',
+  );
+  const codex = sdks.find(({ name }) => name === '@openai/codex-sdk');
   const dist = join(compiler, 'dist');
   const fixture = join(repoRoot, 'demo', 'reference', 'workflow.playbook');
   const cwd = join(scratch, 'fresh workflow');
@@ -54,6 +58,7 @@ function verifyFreshGlobalCompilation(installArgs) {
     link: ['workflow.playbook.ts', linked],
   };
   const adapterHook = join(scratch, 'fixture-adapter.mjs');
+  const calls = join(scratch, 'fixture-agent-calls.jsonl');
   mkdirSync(cwd);
   cpSync(join(fixture, 'workflow.text.md'), source);
   // The retained demo predates artifact-owned entry options. Give this new
@@ -70,28 +75,21 @@ function verifyFreshGlobalCompilation(installArgs) {
       '\nexport { snapshotOptions as validateOptions };\n',
   );
 
-  // Use the installed bin and replace only its provider transport. The
-  // isolated verifier workers load the actual artifacts and installed engine.
+  // Keep the installed built-in adapters and their actual readiness probes;
+  // replace only run(), so no provider can be called. Verifier workers still
+  // load the actual artifacts and installed engine.
   writeFileSync(
     adapterHook,
-    `import { copyFile } from 'node:fs/promises';
-import { registerHooks } from 'node:module';
+    `import { appendFile, copyFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 const config = pathToFileURL(${JSON.stringify(join(dist, 'config.js'))}).href;
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === '@sublang/cligent/adapters/codex' && context.parentURL === config) {
-      return { url: import.meta.url, shortCircuit: true };
-    }
-    return nextResolve(specifier, context);
-  },
-});
+const { CodexAdapter } = await import(import.meta.resolve('@sublang/cligent/adapters/codex', config));
+const { ClaudeCodeAdapter } = await import(import.meta.resolve('@sublang/cligent/adapters/claude-code', config));
 const fixtures = ${JSON.stringify(fixtures)};
-export class CodexAdapter {
-  agent = 'codex';
-  async isAvailable() { return true; }
-  async *run(prompt) {
+for (const Adapter of [CodexAdapter, ClaudeCodeAdapter]) {
+  Adapter.prototype.run = async function* (prompt) {
+    await appendFile(${JSON.stringify(calls)}, JSON.stringify({ agent: this.agent }) + '\\n');
     const definition = /^- definition file: (.+)$/m.exec(prompt)?.[1];
     const target = /^- artifact to write: (.+)$/m.exec(prompt)?.[1];
     const phase = definition && basename(JSON.parse(definition), '.md');
@@ -112,7 +110,7 @@ export class CodexAdapter {
         durationMs: 0,
       },
     };
-  }
+  };
 }
 `,
   );
@@ -120,6 +118,7 @@ export class CodexAdapter {
     spawnSync(
       process.execPath,
       [
+        '--experimental-import-meta-resolve',
         '--import',
         pathToFileURL(adapterHook).href,
         join(dist, 'cli.js'),
@@ -139,7 +138,45 @@ export class CodexAdapter {
         },
       },
     );
-  const result = compile(cwd);
+  // Cligent observes Claude's SDK version, but Codex's exact SDK-selected
+  // @openai/codex version. Change that authority and its declaration together;
+  // changing only the SDK version would not exercise the Codex floor at all.
+  function withRuntimeVersion(sdk, version, run) {
+    const originals = new Map();
+    const edit = (root, update) => {
+      const path = join(root, 'package.json');
+      const original = readFileSync(path, 'utf8');
+      originals.set(path, original);
+      const manifest = JSON.parse(original);
+      update(manifest);
+      writeFileSync(path, JSON.stringify(manifest));
+    };
+    try {
+      edit(sdk.root, (manifest) => {
+        manifest.version = version;
+        if (sdk.authority) {
+          const dependencies = Object.hasOwn(
+            manifest.dependencies ?? {},
+            sdk.authority.name,
+          )
+            ? manifest.dependencies
+            : manifest.optionalDependencies;
+          dependencies[sdk.authority.name] = version;
+        }
+      });
+      if (sdk.authority)
+        edit(sdk.authority.root, (manifest) => {
+          manifest.version = version;
+        });
+      return run();
+    } finally {
+      for (const [path, original] of originals) writeFileSync(path, original);
+    }
+  }
+  const tested = codex.target.tested.split('.').map(Number);
+  const untested = [tested[0], tested[1], tested[2] + 1].join('.');
+  renameSync(claude.root, claude.root + '.hidden');
+  const result = withRuntimeVersion(codex, untested, () => compile(cwd));
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const entry = join(cwd, 'workflow.mjs');
@@ -180,31 +217,28 @@ export class CodexAdapter {
     result.stderr,
     /FSM coverage information for .*workflow\.fsm\.ts/,
   );
-  // Break only this disposable installation. The real Cligent loader still
-  // runs even though the fixture substitutes the provider's run method.
-  const claude = sdks.find(
-    ({ name }) => name === '@anthropic-ai/claude-agent-sdk',
-  );
-  const codex = sdks.find(({ name }) => name === '@openai/codex-sdk');
+  // A deliberately newer usable runtime and an absent unselected built-in
+  // must both admit fresh generation through the ordinary selection path.
   const preflight = events.find(({ kind }) => kind === 'agent-preflight');
   const [runtime] = preflight.data.readiness;
   assert.equal(runtime.target.package, codex.name);
-  assert.equal(runtime.state, codex.state);
-  assert.equal(runtime.installed, codex.runtimeVersion);
-  renameSync(claude.root, claude.root + '.hidden');
-  for (const role of ['reviewer', 'coder']) {
-    const reviewer = role === 'reviewer';
-    if (!reviewer) renameSync(codex.executable, codex.executable + '.hidden');
-    const fresh = join(scratch, 'missing-' + role);
+  assert.equal(runtime.state, 'untested');
+  assert.equal(runtime.installed, untested);
+  assert.ok(
+    !events.some(
+      ({ kind, data }) =>
+        kind === 'agent-preflight' && data.agent === 'claude-code',
+    ),
+  );
+  const priorCalls = readFileSync(calls, 'utf8');
+  function refusedBeforePhase(label, sdk, env = {}, version) {
+    const fresh = join(scratch, label);
     mkdirSync(fresh);
     cpSync(source, join(fresh, 'workflow.text.md'));
-    const failed = compile(
-      fresh,
-      reviewer ? { SLC_REVIEWER_AGENT: 'claude-code' } : {},
-    );
+    const failed = compile(fresh, env);
     assert.ifError(failed.error);
     assert.equal(failed.status, 1, failed.stdout + failed.stderr);
-    const agent = reviewer ? 'claude-code' : 'codex';
+    const agent = sdk === claude ? 'claude-code' : 'codex';
     assert.ok(
       failed.stderr.includes(
         `environment: selected ${agent} adapter is unavailable`,
@@ -212,15 +246,53 @@ export class CodexAdapter {
       failed.stderr,
     );
     assert.ok(
-      failed.stderr.includes(reviewer ? claude.name : codex.name),
+      failed.stderr.includes(sdk.target.bundles ?? sdk.name),
       failed.stderr,
     );
+    if (version) {
+      assert.ok(failed.stderr.includes(version), failed.stderr);
+      assert.match(failed.stderr, /older than|too old/i);
+      assert.ok(
+        failed.stderr.includes(sdk.target.supportedFrom),
+        failed.stderr,
+      );
+    }
     assert.match(failed.stderr, /repair|reinstall|restore/i);
     assert.ok(failed.stderr.includes(prefix), failed.stderr);
+    assert.doesNotMatch(
+      failed.stderr,
+      /\b(?:change|edit|rewrite|revise|modify)\b[^\n]*(?:workflow|semantics|source|GEARS|FSM)/i,
+    );
+    assert.equal(readFileSync(calls, 'utf8'), priorCalls);
+    assert.equal(
+      readFileSync(join(fresh, 'workflow.text.md'), 'utf8'),
+      readFileSync(source, 'utf8'),
+    );
     assert.ok(
       !existsSync(join(fresh, 'workflow.playbook', 'workflow.gears.raw.md')),
     );
   }
+  refusedBeforePhase('missing-reviewer', claude, {
+    SLC_REVIEWER_AGENT: 'claude-code',
+  });
+  renameSync(claude.root + '.hidden', claude.root);
+  for (const [role, sdk, env] of [
+    ['coder', codex, {}],
+    ['reviewer', claude, { SLC_REVIEWER_AGENT: 'claude-code' }],
+  ]) {
+    const floor = sdk.target.supportedFrom.split('.').map(Number);
+    const last = floor.findLastIndex((part) => part > 0);
+    assert.ok(last >= 0, 'runtime floor must have a lower numeric version');
+    floor[last] -= 1;
+    floor.fill(0, last + 1);
+    const unsupported = floor.join('.');
+    withRuntimeVersion(sdk, unsupported, () =>
+      refusedBeforePhase('unsupported-' + role, sdk, env, unsupported),
+    );
+  }
+  renameSync(claude.root, claude.root + '.hidden');
+  renameSync(codex.executable, codex.executable + '.hidden');
+  refusedBeforePhase('missing-coder', codex);
   // Reuse does not need either SDK, a native executable or provider access.
   const reuse = compile(cwd);
   assert.ifError(reuse.error);

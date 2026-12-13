@@ -55,6 +55,16 @@ test('maintained commands execute every case through an escaped symlink path and
       contracts.workflows.review.output.properties ?? {},
       'verdict',
     );
+    if (command === 'maintained.mjs') {
+      for (const effect of ['unchanged', 'multiple', 'residual', 'rewritten']) {
+        const row = runs.find(({ id }) => id === `code-effect-${effect}`);
+        const expectedCorrections = Number(
+          assessment && ['unchanged', 'residual'].includes(effect),
+        );
+        assert.equal(row.effectCorrections, expectedCorrections, row.id);
+        assert.equal(row.coderCalls, 1 + expectedCorrections, row.id);
+      }
+    }
     for (const run of runs) {
       assert.equal(run.status, 'passed', run.id);
       assert.equal(run.artifactsUnchanged, true, run.id);

@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -109,8 +110,18 @@ if (import.meta.main) {
     assert.equal(acquired(join(verdict.resolvedFrom, name)), sdk.root);
     const native = locateAgentExecutable(agent);
     assert.equal(native.state, 'present');
+    const authority = verdict.target.bundles
+      ? owningPackage(
+          createRequire(sdkUrl).resolve(
+            `${verdict.target.bundles}/package.json`,
+          ),
+          verdict.target.bundles,
+        )
+      : undefined;
     sdks.push({
       ...sdk,
+      target: verdict.target,
+      authority,
       state: verdict.state,
       runtimeVersion: verdict.installed,
       executable: acquired(native.path),

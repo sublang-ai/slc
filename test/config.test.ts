@@ -666,6 +666,142 @@ describe('createConfiguredExecutor (cli-7, cli-8)', () => {
     }
   });
 
+  it('preflights both compiled roles once and constructs the Reviewer only after mechanical repair (phase-execution-46, phase-execution-56, verification-83)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'slc-compiled-lazy-reviewer-'));
+    const definitionPath = join(dir, 'phase.md');
+    const source = join(dir, 'source.md');
+    const target = join(dir, 'target.ts');
+    const events: string[] = [];
+    const reviewerOptions: AgentOptions[] = [];
+    let coderCalls = 0;
+    let checks = 0;
+    const factory: AdapterFactory = (agent) => {
+      events.push(`construct:${agent}`);
+      return {
+        agent,
+        async isAvailable() {
+          return true;
+        },
+        async *run(prompt: string, options?: AgentOptions) {
+          let result = 'control reply';
+          if (agent === 'claude-code') {
+            events.push('run:reviewer');
+            if (options !== undefined) reviewerOptions.push(options);
+            result = 'NO_FINDINGS';
+          } else {
+            const call = ['judge', 'routing', 'performing', 'correction'][
+              coderCalls++
+            ];
+            events.push(`run:${call}`);
+            if (call === 'performing') {
+              await writeFile(target, 'compiled output');
+              result = 'wrote output';
+            } else if (call === 'correction') {
+              expect(prompt).toContain('FINDINGS:\n1. repair the output');
+              result = JSON.stringify({
+                dispositions: [
+                  { finding: 1, decision: 'accept', reason: 'repaired' },
+                ],
+                result: 'repaired output',
+              });
+            }
+          }
+          yield {
+            type: 'done',
+            agent,
+            timestamp: 1,
+            sessionId: `${agent}-session`,
+            payload: {
+              status: 'success',
+              result,
+              usage: { inputTokens: 0, outputTokens: 0, toolUses: 0 },
+              durationMs: 1,
+            },
+          } as never;
+        },
+      };
+    };
+    factory.preflight = async (agent) => {
+      events.push(`preflight:${agent}`);
+    };
+
+    try {
+      await writeFile(definitionPath, 'compiled phase definition');
+      await writeFile(source, 'source input');
+      await writeFile(
+        join(dir, 'phase.playbook.mjs'),
+        [
+          'export default function createPlaybookRuntime() {',
+          '  let ports;',
+          '  return {',
+          '    async init(session) { ports = session.ports; },',
+          '    async handleBossInput({ text, signal }) {',
+          "      await ports.callJudge('Adjudicate this.', signal);",
+          "      await ports.callCaptain('Route this.', signal, { allowedTools: [], resume: false, visibility: 'visible' });",
+          "      const result = await ports.callCaptain(text, signal, { resume: false, visibility: 'visible' });",
+          "      if (result.status !== 'ok') throw new Error('Captain failed');",
+          '      return {',
+          "        outcome: 'terminal',",
+          "        state: { value: 'done', activeStateIds: ['done'], tags: [], status: 'done', quiescent: true, stateId: 'done' },",
+          '      };',
+          '    },',
+          '    async dispose() {},',
+          '  };',
+          '}',
+        ].join('\n'),
+      );
+      const executor = await createConfiguredCompiledFactory(
+        { agent: 'codex', reviewer: { agent: 'claude-code' } },
+        { adapterFactory: factory, cwd: dir },
+      )({
+        phase: 'phase',
+        pipelineDir: dir,
+        record: {
+          artifact: { path: 'phase.playbook.mjs' },
+          linkTarget: { provenance: '@sublang/playbook@2.0.0' },
+        },
+      } as unknown as CompiledSelection);
+
+      await expect(
+        executor.run(
+          {
+            kind: 'compile',
+            definitionPath,
+            source,
+            target,
+            mechanicalReview: async () => {
+              const clean = checks++ > 0;
+              events.push(clean ? 'check:clean' : 'check:finding');
+              return clean ? [] : ['repair the output'];
+            },
+          },
+          new AbortController().signal,
+        ),
+      ).resolves.toMatchObject({ status: 'ok' });
+      expect(events).toEqual([
+        'construct:codex',
+        'preflight:codex',
+        'preflight:claude-code',
+        'run:judge',
+        'run:routing',
+        'run:performing',
+        'check:finding',
+        'run:correction',
+        'check:clean',
+        'construct:claude-code',
+        'run:reviewer',
+      ]);
+      expect(reviewerOptions).toHaveLength(1);
+      expect(reviewerOptions[0]?.permissions).toMatchObject({
+        fileWrite: 'deny',
+        shellExecute: 'deny',
+        networkAccess: 'deny',
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('turns native skill discovery off on every call where the adapter can (phase-execution-71, phase-execution-72)', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'slc-native-skills-'));
     const definitionPath = join(dir, 'phase.md');

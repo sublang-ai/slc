@@ -33,7 +33,7 @@ import {
 } from '@sublang/cligent';
 import type { AgentAdapter, PermissionPolicy } from '@sublang/cligent';
 
-import { createCligentAgent } from './cligent-agent.js';
+import { checkAgentRuntime, createCligentAgent } from './cligent-agent.js';
 import { createCompiledExecutor } from './compiled-executor.js';
 import { messageOf } from './errors.js';
 import type { PhaseExecutor } from './execution.js';
@@ -62,9 +62,11 @@ export type SupportedAgent = (typeof SUPPORTED_AGENTS)[number];
  * shape; the configuration layer validates effort against Cligent's
  * per-agent support metadata (cli-12).
  */
-export type AdapterFactory = (
-  agent: SupportedAgent,
-) => AgentAdapter<string, boolean, string>;
+export interface AdapterFactory {
+  (agent: SupportedAgent): AgentAdapter<string, boolean, string>;
+  /** Optional installation check independent of constructing an adapter. */
+  preflight?(agent: SupportedAgent): Promise<void>;
+}
 
 /** Default factory: Cligent's built-in adapters, constructed on demand (cli-7). */
 export const defaultAdapterFactory: AdapterFactory = (agent) => {
@@ -77,6 +79,9 @@ export const defaultAdapterFactory: AdapterFactory = (agent) => {
       return new OpenCodeAdapter();
   }
 };
+
+defaultAdapterFactory.preflight = (agent) =>
+  checkAgentRuntime(agent, agent === 'claude-code' ? 'claude' : agent);
 
 /** A resolved Coder and optional Reviewer selection (cli-7, DR-022). */
 export interface AgentSelection {
@@ -343,16 +348,17 @@ export function createConfiguredAgentClient(
     adapterFactory?: AdapterFactory;
     maxTurns?: number;
     permissions?: PermissionPolicy;
+    /** Shared readiness for roles participating in reviewed execution. */
+    preflight?: () => Promise<void>;
     /** Agent-stall watchdog window in milliseconds; 0/absent disables (DR-019). */
     stallTimeoutMs?: number;
   } = {},
 ): AgentClient {
   const factory = opts.adapterFactory ?? defaultAdapterFactory;
-  const runtime =
-    selection.agent === 'claude-code' ? 'claude' : selection.agent;
+  const check = factory.preflight;
   return createCligentAgent({
     adapter: factory(selection.agent),
-    runtime: factory === defaultAdapterFactory ? runtime : undefined,
+    preflight: opts.preflight ?? (check && (() => check(selection.agent))),
     maxTurns: opts.maxTurns,
     permissions: opts.permissions,
     effort: selection.effort,
@@ -410,31 +416,35 @@ function configuredReviewingClient(
   selection: AgentSelection,
   opts: Parameters<typeof createConfiguredAgentClient>[1],
 ): AgentClient {
-  const coder = createConfiguredAgentClient(selection, opts);
   const reviewer = selection.reviewer;
-  if (!reviewer) return createReviewingAgent({ coder });
+  if (!reviewer)
+    return createReviewingAgent({
+      coder: createConfiguredAgentClient(selection, opts),
+    });
 
-  return {
-    async run(request) {
-      // A compiled artifact can finish without calling any agent. Check both
-      // roles at the first transport boundary, before the Coder can write.
-      await coder.preflight?.();
-      const readOnly = createConfiguredAgentClient(reviewer, {
+  // The first transport call checks both installations before the Coder
+  // can write. A fresh Reviewer session still waits for clean mechanical
+  // checks. Unchanged reuse can finish without probing either role.
+  const check = (opts?.adapterFactory ?? defaultAdapterFactory).preflight;
+  let ready: Promise<void> | undefined;
+  const preflight =
+    check &&
+    (() =>
+      (ready ??= check(selection.agent).then(() => check(reviewer.agent))));
+  return createReviewingAgent({
+    coder: createConfiguredAgentClient(selection, { ...opts, preflight }),
+    reviewer: () =>
+      createConfiguredAgentClient(reviewer, {
         ...opts,
+        preflight,
         permissions: {
           fileWrite: 'deny',
           shellExecute: 'deny',
           networkAccess: 'deny',
         },
-      });
-      await readOnly.preflight?.();
-      return createReviewingAgent({
-        coder,
-        reviewer: () => readOnly,
-        reviewerModel: reviewer.model,
-      }).run(request);
-    },
-  };
+      }),
+    reviewerModel: reviewer.model,
+  });
 }
 
 /**

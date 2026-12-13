@@ -147,6 +147,11 @@ async function runCodeVariant(config, scenario) {
       const acceptedMultiple =
         scenario.classification === 'multiple-commits' &&
         profile.multipleCommitDisposition === 'one-descendant-commit';
+      const expectedCorrections = Number(
+        Boolean(config.assessment) &&
+          scenario.expected === 'effect-rejected' &&
+          ['unchanged', 'residual'].includes(scenario.effect),
+      );
       const questionRepositoryDisposition = scenario.questionMode
         ? profile.questionRepositoryDisposition
         : undefined;
@@ -258,12 +263,7 @@ async function runCodeVariant(config, scenario) {
             prompt,
             options,
           });
-          if (
-            steps.length === 0 &&
-            scenario.expected === 'effect-rejected' &&
-            config.assessment &&
-            ['unchanged', 'residual'].includes(scenario.effect)
-          ) {
+          if (steps.length === 0 && expectedCorrections === 1) {
             assert.equal(
               correctionCount,
               0,
@@ -705,16 +705,21 @@ async function runCodeVariant(config, scenario) {
           assert.equal(playerCount, 1);
           assert.equal(reviewCount, 1);
         } else if (expected === 'effect-rejected') {
+          assert.equal(
+            correctionCount,
+            expectedCorrections,
+            'selected effect contract requires exactly the expected corrective exchanges',
+          );
           diagnostics.effectLedger = host.effectLedger.snapshot();
           const boundaries = diagnostics.effectLedger.boundaries.filter(
             (boundary) => boundary.roleId === profile.role,
           );
           assert.equal(
             boundaries.length,
-            1 + correctionCount,
+            1 + expectedCorrections,
             'one governed Coder boundary per scripted exchange',
           );
-          if (correctionCount) {
+          if (expectedCorrections === 1) {
             assert.equal(
               boundaries[1].physicalReceipt?.classification,
               'unchanged',

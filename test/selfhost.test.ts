@@ -36,6 +36,7 @@ import {
   serializeControllerContractEvidence,
   writeControllerContractReceipt,
 } from '../src/controller-contract-evidence.js';
+import { checkAdapterAvailability } from '../src/cligent-agent.js';
 import * as checker from '../src/isolated-check.js';
 import { emitEntryModule } from '../src/entry-module.js';
 import { CompilerEnvironmentError } from '../src/errors.js';
@@ -1055,17 +1056,20 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
       const run = vi.fn(() => {
         throw new Error('SDK preflight must prevent an Agent call');
       });
+      const adapterFactory: AdapterFactory = (agent) => ({
+        agent,
+        isAvailable: () => isAvailable(agent),
+        run,
+      });
+      adapterFactory.preflight = (agent) =>
+        checkAdapterAvailability({
+          agent,
+          isAvailable: () => isAvailable(agent),
+        });
       const compiled = vi.fn(
         createConfiguredCompiledFactory(
           { agent: 'codex', reviewer: { agent: 'claude-code' } },
-          {
-            cwd: work,
-            adapterFactory: (agent) => ({
-              agent,
-              isAvailable: () => isAvailable(agent),
-              run,
-            }),
-          },
+          { cwd: work, adapterFactory },
         ),
       );
       const result = await runSlc(['playbook.text2gears', entrySource], {

@@ -20,7 +20,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   hash,
   identity,
-  measureAdapter,
+  measureAdapterFactory,
   pipelineInputDiscovery,
   pipelineInputIdentity,
 } from './benchmark-compile.mjs';
@@ -335,17 +335,16 @@ export async function recordPhase(options, injected = {}) {
     if (event.kind !== 'status') record(event);
     checkpoint();
   };
-  const adapterFactory = (agent) =>
-    measureAdapter(
-      (injected.adapterFactory ?? runtime.defaultAdapterFactory)(agent),
-      {
-        calls: summary.calls,
-        currentPhase: () => phase?.name ?? null,
-        record,
-        checkpoint,
-        freshPhaseSessions: false,
-      },
-    );
+  const adapterFactory = measureAdapterFactory(
+    injected.adapterFactory ?? runtime.defaultAdapterFactory,
+    {
+      calls: summary.calls,
+      currentPhase: () => phase?.name ?? null,
+      record,
+      checkpoint,
+      freshPhaseSessions: false,
+    },
+  );
   const select = (selection) => {
     const value = { ...selection };
     delete value.reviewer;
