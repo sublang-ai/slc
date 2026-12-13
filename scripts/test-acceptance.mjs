@@ -49,7 +49,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { stringify } from 'yaml';
@@ -417,9 +417,9 @@ function compileStage(consumer) {
   );
 
   const bundle = join(consumer, 'minimal.playbook');
-  const entry = join(consumer, 'minimal.ts');
+  const entry = join(consumer, 'minimal.mjs');
   if (!existsSync(bundle)) fail('compile produced no minimal.playbook/ bundle');
-  if (!existsSync(entry)) fail('compile emitted no minimal.ts entry');
+  if (!existsSync(entry)) fail('compile emitted no minimal.mjs entry');
   const emitted = readdirSync(bundle);
   for (const required of [
     'minimal.text.md',
@@ -536,7 +536,7 @@ async function runStage(consumer, scratch, source) {
 
   const work = join(consumer, 'run');
   mkdirSync(work);
-  const entryPath = join(work, `${source.basename}.ts`);
+  const entryPath = join(work, basename(source.entry));
   cpSync(source.entry, entryPath);
   cpSync(source.bundle, join(work, `${source.basename}.playbook`), {
     recursive: true,
@@ -563,7 +563,7 @@ async function runStage(consumer, scratch, source) {
         '--input-type=module',
         '--eval',
         [
-          `const entry = (await import('./${source.basename}.ts')).default;`,
+          `const entry = (await import(${JSON.stringify(pathToFileURL(entryPath).href)})).default;`,
           'process.stdout.write(JSON.stringify({',
           '  id: entry.id,',
           '  command: entry.command ?? entry.id,',

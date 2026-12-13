@@ -740,7 +740,11 @@ function inspectSchema3Registry(
     'validateOptions',
     'createRuntime',
   ] as const;
-  const allowed = new Set<string>([...required, 'summaryPolicy']);
+  const allowed = new Set<string>([
+    ...required,
+    'summaryPolicy',
+    'repositoryEntry',
+  ]);
   if (
     entry === undefined ||
     required.some((key) => !Object.prototype.hasOwnProperty.call(entry, key)) ||
@@ -768,6 +772,21 @@ function inspectSchema3Registry(
   ) {
     findings.push('schema-3 registry summaryPolicy is malformed');
     return { findings };
+  }
+  if (Object.hasOwn(entry, 'repositoryEntry')) {
+    const modes = ownDataRecord(entry.repositoryEntry);
+    if (
+      !modes ||
+      Object.entries(modes).some(
+        ([state, mode]) =>
+          !state ||
+          state !== state.trim() ||
+          (mode !== 'new-work' && mode !== 'existing-work'),
+      )
+    ) {
+      findings.push('schema-3 registry repositoryEntry is malformed');
+      return { findings };
+    }
   }
   const roles = schema3RoleIds(entry.requiredRoleIds);
   const concurrent = schema3ConcurrentRoleSets(entry.concurrentRoleSets, roles);
@@ -1310,7 +1329,8 @@ function ownDataRecord(
     ) {
       return undefined;
     }
-    const out: Record<string, unknown> = {};
+    // State names such as __proto__ are ordinary data keys.
+    const out: Record<string, unknown> = Object.create(null);
     for (const key of keys as string[]) {
       const descriptor = descriptors[key];
       if (

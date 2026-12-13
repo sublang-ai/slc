@@ -1271,6 +1271,47 @@ describe('reference equivalence harness (verification-9)', () => {
     ).toBe('composed-v3');
   });
 
+  it('accepts the session host’s two repository entry modes', async () => {
+    const fixture = schema3Fixture({ kind: 'shared-factory' });
+    fixture.registry.repositoryEntry = Object.freeze({
+      firstPhase: 'new-work',
+      resume: 'existing-work',
+    });
+    expect(
+      await runtimeCapabilityProfile(
+        fixture.playbook,
+        schema3ProfileOptions(fixture),
+      ),
+    ).toBe('composed-v3');
+  });
+
+  it.each([
+    ['blank key', { '': 'new-work' }],
+    ['untrimmed key', { ' phase': 'existing-work' }],
+    ['unknown mode', { firstPhase: 'automatic' }],
+    ['symbol key', { [Symbol()]: 'new-work' }],
+    ['hidden key', Object.defineProperty({}, 'phase', { value: 'new-work' })],
+    [
+      'accessor',
+      {
+        get phase() {
+          return 'new-work';
+        },
+      },
+    ],
+    ['invalid prototype-named mode', { ['__proto__']: 'unknown' }],
+  ] as const)('rejects a repository entry map with %s', async (_, map) => {
+    const fixture = schema3Fixture({ kind: 'shared-factory' });
+    fixture.registry.repositoryEntry = map;
+    expect(
+      await runtimeCapabilityProfile(
+        fixture.playbook,
+        schema3ProfileOptions(fixture),
+      ),
+    ).toBeNull();
+    expect(fixture.observations).toEqual({ turns: 0, disposals: 0 });
+  });
+
   it('rejects a malformed optional schema-3 registry summary policy', async () => {
     const fixture = schema3Fixture({ kind: 'shared-factory' });
     fixture.registry.summaryPolicy = Object.freeze({
@@ -2127,16 +2168,17 @@ describe('reference equivalence harness (verification-9)', () => {
     const drifted: CompiledPlaybook = {
       ...reference,
       gears: reference.gears.replaceAll(
-        '> Do not implement a later task in this phase.',
+        '> Keep to the original intent and follow what it asks.',
         '> Think about it.',
       ),
     };
+    expect(drifted.gears).not.toBe(reference.gears);
     const findings = await checkReferenceEquivalence({
       produced: drifted,
       reference,
     });
     expect(findings).toContain(
-      'role:coder: produced gears lacks the line "Do not implement a later task in this phase."',
+      'role:coder: produced gears lacks the line "Keep to the original intent and follow what it asks."',
     );
     expect(findings).toContain(
       'role:coder: produced gears adds the line "Think about it."',

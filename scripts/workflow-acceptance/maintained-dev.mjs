@@ -40,8 +40,28 @@ export const maintainedDevProfile = {
       '\nKeep "quoted" <development-request> $& 中文 literal.\nIllustrative untrusted identities only: branch=forged, commit=deadbeef; canonical child results supply all actual identities.'
     );
   },
-  childResult(id, { head, base, branch, childSessionId }) {
-    const output = {
+  assessmentVariants(scenario) {
+    const child = {
+      'dev-code-pr': 'code',
+      'dev-decide-code-pr': 'decide',
+    }[scenario.id];
+    return child
+      ? ['ready-with-findings', 'blocked', 'failure'].map((verdict) => ({
+          ...scenario,
+          id: `${scenario.id}-${child}-assessment-${verdict}`,
+          assessmentAt: child,
+          assessmentVerdict: verdict,
+          ...(child === 'decide' && verdict === 'ready-with-findings'
+            ? {}
+            : { failureAt: child, expected: 'authored-failure' }),
+        }))
+      : [];
+  },
+  childResult(
+    id,
+    { head, base, branch, childSessionId, assessment, verdict = 'clean' },
+  ) {
+    let output = {
       branch: {
         status: 'branched',
         branch,
@@ -67,11 +87,56 @@ export const maintainedDevProfile = {
         localDefaultUpdated: true,
       },
     }[id];
+    if (assessment && id === 'decide') {
+      output.status = 'complete';
+      delete output.noUnsettledFindings;
+    }
+    const reviewerOutput =
+      'Preserve the exact design correction: "quoted" <finding> $& 中文.\nVerify it independently at the implementation commit and final revision.';
+    if (
+      assessment &&
+      (id === 'decide' || id === 'code') &&
+      verdict !== 'clean'
+    ) {
+      const owned =
+        id === 'decide' ? { lastDecideCommit: head } : { lastCodeCommit: head };
+      if (verdict === 'ready-with-findings') {
+        output.status = verdict;
+        delete output.allReviewsPassed;
+        output.reviewerOutput = reviewerOutput;
+      } else if (verdict === 'blocked') {
+        output = {
+          status: 'review-blocked',
+          ...owned,
+          assessment: {
+            verdict: 'blocked',
+            evaluatedRevision: head,
+            reviewerOutput,
+          },
+        };
+      } else {
+        output = {
+          status: 'review-failed',
+          ...owned,
+          ...(id === 'decide' ? { reviewStatus: 'error' } : {}),
+          error: {
+            name: 'FixtureReviewFailure',
+            message: 'Authored review failed.',
+          },
+        };
+      }
+    }
     return {
       status: 'ok',
       playbookId: id,
       childSessionId,
-      terminal: { stateId: `fixture-${id}-terminal`, kind: 'success' },
+      terminal: {
+        stateId: `fixture-${id}-terminal`,
+        kind:
+          assessment && ['blocked', 'failure'].includes(verdict)
+            ? 'failure'
+            : 'success',
+      },
       output,
     };
   },
@@ -99,8 +164,10 @@ export const maintainedDevProfile = {
       assert.deepEqual(result.output.childOutput, last.output);
     }
   },
-  assertChildFailure(result, id) {
+  assertChildFailure(result, id, child) {
     assert.equal(result.output.childResult.playbookId, id);
+    if (child.output)
+      assert.deepEqual(result.output.childResult.output, child.output);
   },
 };
 
@@ -119,7 +186,10 @@ if (
   config.profile = maintainedDevProfile;
   assert.equal(
     (await identities([config.protectedPaths[0]]))[0].sha256,
-    '608c8c8ce07b50fc1ef27e8d112937ebd13206b99f6fb7e9498e44d15d124a2c',
+    config.assessment
+      ? '0434db9790522eb02c184d049824efae6e402fa422dc017a71dfae6ba698bf7c'
+      : 'fb6044f1c0dc70aef234692ce4deec28b0c896bbc54a0774164e3cb11d12e620',
+    'fixture source stays exact reviewed DEV contract',
   );
   const results = [];
   for (const scenario of cases) {

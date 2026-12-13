@@ -14,6 +14,7 @@ import {
   governedReply,
   nestedGit,
   preserveRun,
+  runWithAssessments,
   quoted,
   session,
   supported,
@@ -96,7 +97,11 @@ function assertDiscussion(text, exchanges) {
   }
 }
 
-export async function runDevScenario(config, scenario) {
+export function runDevScenario(config, scenario) {
+  return runWithAssessments(config, scenario, runSingleDevScenario);
+}
+
+async function runSingleDevScenario(config, scenario) {
   const {
     registry,
     createHost,
@@ -125,6 +130,7 @@ export async function runDevScenario(config, scenario) {
       const steps = [...scenario.steps],
         childIds = [],
         childValues = {},
+        childResults = {},
         exchanges = [];
       let runtime,
         host,
@@ -254,7 +260,7 @@ export async function runDevScenario(config, scenario) {
           );
           assert.equal(pending, undefined, 'must await prior child result');
           assertRelay(request.text, 'Original request', caller);
-          if (request.playbookId !== 'pr') {
+          if (request.playbookId !== 'pr' || config.assessment) {
             assertRelay(request.text, 'Planning result', planningText);
             assertDiscussion(request.text, exchanges);
           }
@@ -269,6 +275,16 @@ export async function runDevScenario(config, scenario) {
               'Evaluated revision',
               childValues.decide.evaluatedRevision,
             );
+            if (config.assessment) {
+              const findings = childValues.decide.reviewerOutput;
+              if (childValues.decide.status === 'ready-with-findings')
+                assertRelay(
+                  request.text,
+                  'Design corrections',
+                  `Record these findings in the IR and settle them in the first implementation task. Verify each correction independently at that commit and at the final evaluated revision: ${findings}`,
+                );
+              else assert(!request.text.includes('> Design corrections:'));
+            }
           }
           if (request.playbookId === 'pr') {
             for (const [label, value] of [
@@ -279,6 +295,8 @@ export async function runDevScenario(config, scenario) {
               ['Evaluated revision', childValues.code.finalEvaluatedRevision],
             ])
               assertRelay(request.text, label, value);
+            if (config.assessment)
+              assertRelay(request.text, 'CODE review', 'passed');
           }
           childIds.push(request.playbookId);
           const childSessionId = `fixture-${request.playbookId}-${childIds.length}`;
@@ -413,10 +431,16 @@ export async function runDevScenario(config, scenario) {
             base: repo.base,
             branch: await git(repo.cwd, 'branch', '--show-current'),
             childSessionId: opened.childSessionId,
+            assessment: config.assessment === true,
+            verdict:
+              scenario.assessmentAt === id
+                ? scenario.assessmentVerdict
+                : 'clean',
           });
           childValues[id] = child.output;
           if (id === scenario.failureAt)
             profile.mutateChild(child, scenario.childMode);
+          childResults[id] = child;
           diagnostics.callbacks.push({
             kind: 'child-result',
             callId: opened.request.callId,
@@ -458,7 +482,19 @@ export async function runDevScenario(config, scenario) {
           assert.equal(result.outcome, 'terminal');
           assert.equal(result.terminal?.kind, 'failure');
           assert.equal(childIds.at(-1), scenario.failureAt);
-          profile.assertChildFailure(result, scenario.failureAt);
+          profile.assertChildFailure(
+            result,
+            scenario.failureAt,
+            childResults[scenario.failureAt],
+          );
+          assert.deepEqual(
+            childIds,
+            paths[semantic].slice(
+              0,
+              paths[semantic].indexOf(scenario.failureAt) + 1,
+            ),
+            'no child follows an authored rejection',
+          );
         } else {
           assert.equal(childIds.at(-1), scenario.failureAt);
           assert.notEqual(result.terminal?.kind, 'success');
@@ -477,6 +513,21 @@ export async function runDevScenario(config, scenario) {
           actualPlanningReceipts: true,
           analystCalls: playerCalls,
           childSequence: childIds,
+          assessmentCoverage: config.assessment ? 'applicable' : 'inapplicable',
+          ...(config.assessment
+            ? {
+                childAssessments: childIds
+                  .filter((id) => id === 'code' || id === 'decide')
+                  .map((id) => ({
+                    playbookId: id,
+                    verdict:
+                      scenario.assessmentAt === id
+                        ? scenario.assessmentVerdict
+                        : 'clean',
+                    status: childResults[id]?.output?.status,
+                  })),
+              }
+            : {}),
           durableRestores: answered,
           outcome: result.outcome,
           terminalKind: result.terminal?.kind,
