@@ -53,7 +53,7 @@ const prepushRepo = () => {
   };
   git('init', '-q', '--initial-branch=work');
   mkdirSync(join(dir, 'scripts'));
-  for (const script of ['prepush.sh', 'check-commit-messages.sh']) {
+  for (const script of ['prepush.sh', 'artifact-policy.mjs']) {
     writeFileSync(join(dir, 'scripts', script), read(`scripts/${script}`));
   }
   writeFileSync(
@@ -147,7 +147,8 @@ describe('merge gate (continuous-integration-12)', () => {
       const badHead = commit(`chore: bad outgoing credit\n\n${badLine}`);
       const bad = run(...args);
       expect(bad.status).toBe(1);
-      expect(bad.stderr.split('\n')).toContain(`${badHead}: ${badLine}`);
+      expect(bad.stderr).toContain(badHead);
+      expect(bad.stderr).toMatch(/actual versioned model/);
       expect(bad.stdout).not.toMatch(/fixture:|prepush: clean/);
     },
   );
@@ -168,21 +169,30 @@ describe('merge gate (continuous-integration-12)', () => {
     },
   );
 
-  it('checks the pull-request range immediately after checkout (continuous-integration-13)', () => {
-    const job = workflow.jobs.quality;
-    expect(job.if).toBeUndefined();
-    expect(job['continue-on-error']).toBeUndefined();
-    const [checkout, check] = job.steps;
-    expect(checkout.uses).toBe('actions/checkout@v6');
-    expect(checkout.with).toEqual({ 'fetch-depth': 0 });
-    expect(check.if).toBe("github.event_name == 'pull_request'");
-    expect(check['continue-on-error']).toBeUndefined();
-    expect(check.env).toEqual({
-      BASE_SHA: '${{ github.event.pull_request.base.sha }}',
-      HEAD_SHA: '${{ github.event.pull_request.head.sha }}',
+  it('checks PR metadata on the trusted default branch instead of in package CI', () => {
+    const policy = parse(read('.github/workflows/artifact-policy.yml'));
+    expect(policy.on.pull_request_target.types).toEqual([
+      'opened',
+      'reopened',
+      'synchronize',
+      'edited',
+      'closed',
+    ]);
+    const [checkout, check] = policy.jobs['check-pr'].steps;
+    expect(checkout.with).toEqual({
+      ref: 'refs/heads/${{ github.event.repository.default_branch }}',
+      'persist-credentials': false,
     });
+    expect(policy.jobs['check-pr'].permissions.statuses).toBe('write');
     expect(check.run).toBe(
-      'bash scripts/check-commit-messages.sh "$BASE_SHA" "$HEAD_SHA"',
+      'node scripts/artifact-policy.mjs pr-status "$PR_HEAD"',
+    );
+    expect(policy.on.release.types).toEqual(['published', 'edited']);
+    expect(
+      policy.jobs['release-text-audit'].steps.map((step) => step.run),
+    ).toContain('node scripts/artifact-policy.mjs release-event');
+    expect(JSON.stringify(workflow.jobs)).not.toMatch(
+      /check-commit-messages|commit-range|pr-status/,
     );
   });
 });

@@ -13,3 +13,7 @@ test/fixtures/captain-controller/*.fsm.ts
 
 # Markdown is hand-authored (specs follow their own conventions, e.g. meta-25).
 *.md
+
+# Shared SubLang artifact policy, kept byte-identical to the Spex source.
+scripts/artifact-policy.mjs
+.github/workflows/artifact-policy.yml
