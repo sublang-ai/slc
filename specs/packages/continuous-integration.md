@@ -63,9 +63,9 @@ When a demo reference check drives an English or Chinese committed reference ove
 
 #### continuous-integration-8
 
-When a pull request into `main` is ready, the maintainer shall ask GitHub to merge it on green, which merges it with a merge commit once every job of the CI workflow has passed on the pull request's head, requiring no job to be re-run for a later move of `main` ([DR-060](../decisions/060-merge-on-green.md)):
+When a pull request into `main` is ready, the maintainer shall ask GitHub to merge it on green, which merges it with a merge commit once its `quality` check and artifact policy status [[continuous-integration-13](#continuous-integration-13)] have passed on the pull request's head, requiring no job to be re-run for a later move of `main` ([DR-060](../decisions/060-merge-on-green.md)):
 
-- `main` is a protected branch whose required status checks are exactly the CI workflow's jobs — its one `quality` job — with the branch not required to be up to date;
+- `main` is a protected branch whose required status checks are `quality` and `artifact-policy`, with the branch not required to be up to date;
 - a conflicting pull request merges only once the branch merges `main` and its checks pass again on that head;
 - a base branch is never deleted while a pull request still targets it.
 
@@ -86,10 +86,13 @@ When a contributor or maintainer is about to push a branch, they shall push only
 
 #### continuous-integration-13
 
-When CI runs, the `quality` job shall apply the commit-message gate according to the event ([DR-060](../decisions/060-merge-on-green.md)):
+When a pull request opens, reopens, changes head, is edited or closes, the artifact policy shall inspect the current title, description and introduced commit messages using the shared attribution rules [[git-4](git.md#git-4)] [[git-7](git.md#git-7)] [[git-8](git.md#git-8)]:
 
-- Pull request — immediately after checking out full history, fail unless the commit-message check [[git-9](git.md#git-9)] passes from the event's pull-request base SHA to its head SHA.
-- Push to `main` — skip the commit-message check.
+- Run trusted code from the default branch without executing pull-request code or repeating package CI.
+- Reject AI credits in pull-request text as well as prohibited session metadata, links and footers.
+- For `main`, report `artifact-policy` on the checked head after checking every open pull request into `main` sharing that head.
+- Recheck the old head after a synchronization or removal from the default-branch group.
+- For an open pull request into another base, use a pull-request-specific status.
 
 #### continuous-integration-11
 
@@ -111,7 +114,6 @@ Where the repository workflow, dependency lock, reviewed Playbook assets, and pi
 | Gate group | Required outcome |
 | --- | --- |
 | Source quality | Require a push trigger filtered to `main` and an unfiltered pull-request trigger, a clean repository checkout, a Node.js version satisfying the package engine, locked installation, and unconditional fail-closed formatting, lint, build, and full-suite gates [[continuous-integration-1](#continuous-integration-1)]. |
-| Commit messages | Require a blocking commit-message step immediately after a full-history checkout on pull requests and skip that step on pushes to `main` [[continuous-integration-13](#continuous-integration-13)]. |
 | Reviewed artifacts | Require all twelve generated bundle tests in the full suite, the three independent artifact reviews with each artifact's own schema evidence — its current pin's provenance and the link target's engine declaration —, canonical linked module, actor-applicable composers, and compiled-execution fidelity against the recorded definition with a not-applicable report for a sectionless definition. Require refusal on schema, conformance, fidelity, composition, and demonstrated transition or relay defects, informational coverage reporting without failure in both independent review and generated verification, pin regeneration, and a byte-identical pin-index diff [[continuous-integration-2](#continuous-integration-2)] [[continuous-integration-4](#continuous-integration-4)]. |
 | Runtime-contract boundary | Require locked installation with no sibling checkout or unaudited artifact-refresh step, and retain historical runtime-profile behavior, current `composed-v3` behavior, absent- and exact-historical-provenance executor selection, declaration-based `composed-v3` selection, declaration-naming rejection, and delegated structured-semantics fixtures in the full suite [[continuous-integration-3](#continuous-integration-3)]. |
 | Locked Playbook set | Require the manifest, registry lock, definitions gate, generated tests, independent reviews, and every recorded Playbook provenance to form one set for the exact release the lock resolves [[continuous-integration-4](#continuous-integration-4)]. |
@@ -124,7 +126,7 @@ Where the repository workflow, dependency lock, reviewed Playbook assets, and pi
 When the merge-gate audit reads the committed CI workflow and runs the pre-push check over a scratch repository holding a conflict marker, the audit shall assert:
 
 - only a push to `main` and a pull request start a run, and the workflow's concurrency groups a pull request's runs by its number and cancels the run in progress for a pull request and never for a push [[continuous-integration-9](#continuous-integration-9)];
-- the workflow holds exactly one job, `quality`, with no matrix, so the merge rule's required checks are that one job [[continuous-integration-8](#continuous-integration-8)];
+- the workflow holds exactly one job, `quality`, with no matrix, so the merge rule requires that job alongside `artifact-policy` [[continuous-integration-8](#continuous-integration-8)];
 - `npm run prepush` runs the pre-push script, which exits non-zero naming the file holding the marker before checking commit messages [[continuous-integration-10](#continuous-integration-10)].
 
 #### continuous-integration-14
@@ -133,4 +135,4 @@ When the merge-gate audit checks commit-message enforcement in a temporary Git r
 
 - For an existing remote-tracking branch, a new branch and an explicit base, `npm run prepush` reaches spec lint with violations confined to the base history and refuses a bad outgoing commit before lint, naming the commit and offending line [[continuous-integration-10](#continuous-integration-10)].
 - An unavailable default or explicit base stops `npm run prepush` before lint [[continuous-integration-10](#continuous-integration-10)].
-- The `quality` job invokes the check with the pull-request event's base and head SHAs in that order and fails on any nonzero exit [[continuous-integration-13](#continuous-integration-13)].
+- The PR policy checks out the trusted default branch, runs on PR edits and reports status independently of the package CI job [[continuous-integration-13](#continuous-integration-13)].

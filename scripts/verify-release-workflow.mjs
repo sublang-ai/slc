@@ -46,6 +46,7 @@ const orderedSteps = [
   'Install locked dependencies',
   'Run release checks',
   'Extract release notes',
+  'Check release source and prepared notes',
   'Detect an already published version',
   'Publish to npm with trusted OIDC',
   'Skip the already published version',
@@ -235,6 +236,15 @@ assert.equal(
 );
 assert.equal(step('Install locked dependencies').run, 'npm ci');
 assert.equal(step('Run release checks').run, 'npm run release:check');
+
+const policy = step('Check release source and prepared notes');
+assert.equal(policy.if, undefined);
+assert.equal(policy['continue-on-error'], undefined);
+assert.deepEqual(policy.env, { GH_TOKEN: '${{ github.token }}' });
+assert.equal(
+  policy.run,
+  'node scripts/artifact-policy.mjs release-file "$(git rev-parse HEAD)" /tmp/release-notes.md',
+);
 
 const notes = step('Extract release notes');
 assert.match(notes.run, /GITHUB_REF_NAME#v/);

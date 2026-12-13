@@ -28,7 +28,7 @@ else
   fi
 fi
 echo "prepush: checking commit messages in $base..HEAD"
-bash scripts/check-commit-messages.sh "$base" HEAD
+node scripts/artifact-policy.mjs commit-range "$base" HEAD
 
 npx @sublang/spex lint
 npm run -s typecheck

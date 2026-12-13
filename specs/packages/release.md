@@ -47,10 +47,22 @@ When a stable release tag is pushed, the GitHub release workflow shall execute t
 
 | Process case | Required outcome |
 | --- | --- |
-| Baseline ordered process | Verify the tag against `package.json`; require the CI workflow for the tagged commit on `main` to have concluded successfully; install the locked dependency closure; run the release checks including package smoke; extract the matching changelog section into a file; determine whether the tagged package version already exists; publish when needed; and create the GitHub release from the extracted notes when missing. |
+| Baseline ordered process | Verify the tag against `package.json`; require the CI workflow for the tagged commit on `main` to have concluded successfully; install the locked dependency closure; run the release checks including package smoke; extract the matching changelog section into a file; check the exact source and prepared notes [[release-32](#release-32)]; determine whether the tagged package version already exists; publish when needed; and create the GitHub release from the extracted notes when missing. |
 | Tagged version is absent from the registry | Publish the package with lifecycle scripts disabled only after the same `release:check` has completed in the workflow without registry credentials, so final publication cannot expose credentials to validation. |
 | Tagged version is already on the registry because a maintainer published the first version or a tag is rerun | Skip package publication and continue to the GitHub release step. |
 | The corresponding GitHub release already exists | Leave it unchanged, so rerunning the tag completes idempotently. |
+
+#### release-32
+
+When preparing a GitHub release, the tag workflow shall check the exact source commit and prepared notes before publishing to npm or GitHub:
+
+- Require GitHub to verify the source signature, and check its commit message against the AI attribution rules [[git-4](git.md#git-4)] [[git-7](git.md#git-7)] [[git-8](git.md#git-8)].
+- Check the prepared notes for AI credits, attribution footers and agent session metadata or links under the same rules.
+- Fail publication when verification evidence is unavailable or any check fails.
+
+#### release-33
+
+When a GitHub release is published, edited or explicitly audited by ID, the artifact policy shall check the current title and description for AI credits, attribution footers and agent session metadata or links [[git-7](git.md#git-7)] [[git-8](git.md#git-8)].
 
 #### release-8
 
@@ -203,7 +215,7 @@ Where the repository contains its release manifest, changelog, tag workflow, and
 | --- | --- |
 | Version policy | The manifest version is strict `MAJOR.MINOR.PATCH` and the changelog declares Semantic Versioning [[release-1](#release-1)]. |
 | Changelog format | The changelog declares Keep a Changelog [[release-3](#release-3)], keeps `[Unreleased]` first and requires it to be empty in tag context before the manifest's dated release section with a complete comparison-link chain [[release-4](#release-4)], and uses only the allowed change-group headings in required order [[release-5](#release-5)]. |
-| Tag trigger and workflow | The workflow selects release tags and strictly validates `vMAJOR.MINOR.PATCH` [[release-6](#release-6)], then in order checks the tag against the manifest, requires successful `main` CI for the tagged commit, installs the lock, runs `release:check`, extracts versioned notes, handles an existing registry version, and creates at most one idempotent GitHub release [[release-7](#release-7)]. |
+| Tag trigger and workflow | The workflow selects release tags and strictly validates `vMAJOR.MINOR.PATCH` [[release-6](#release-6)], then in order checks the tag against the manifest, requires successful `main` CI for the tagged commit, installs the lock, runs `release:check`, extracts versioned notes, validates the source signature and notes against the shared policy [[release-32](#release-32)], handles an existing registry version, and creates at most one idempotent GitHub release [[release-7](#release-7)] whose publication and edits invoke the release text audit [[release-33](#release-33)]. |
 | Release gates | `prepublishOnly` invokes `release:check`; the explicit release-check closure contains every required check; the workflow runs that gate before lifecycle-disabled publication [[release-12](#release-12)]; and the opt-in live acceptance entry remains separately invocable for compiler-changing release preparation [[release-13](#release-13)]. |
 | Clean build | The build command removes generated output before invoking the compiler [[release-19](#release-19)]. |
 | Acceptance isolation | The opt-in acceptance entry binds the installed Playbook host's shared configuration root, session state home, and superseded configuration path to its own scratch tree, writes its configuration under that configuration root, and passes those homes to the host invocation [[release-17](#release-17)]. |
