@@ -96,6 +96,10 @@ Where a compiled thin artifact imports the shared Playbook runtime and XState, t
 
 Where SLC emits a schema-3 registry entry, the README and English and Chinese demo instructions shall show its activation through an explicit Playbook registry configuration and role bindings, followed by its effective slash command [[self-hosting-14](self-hosting.md#self-hosting-14)], with a supplied demo configuration that enables both retained reference entries and pins its agent models and effort explicitly.
 
+#### release-34
+
+Where the SLC version is stable, the demo consumer manifest shall require SLC at the caret range of that version and Playbook at SLC's required peer range [[release-25](#release-25)] ([DR-018](../decisions/018-playbook-3-1-adoption.md), [DR-027](../decisions/027-complete-playbook-10-activation.md)).
+
 #### release-12
 
 When publication validation is configured, the project shall apply the corresponding release-gate outcome:
@@ -214,6 +218,7 @@ Where the repository contains its release manifest, changelog, tag workflow, and
 | Contract area | Required assertion |
 | --- | --- |
 | Version policy | The manifest version is strict `MAJOR.MINOR.PATCH` and the changelog declares Semantic Versioning [[release-1](#release-1)]. |
+| Stable demo dependencies | The demo requires the current SLC caret range and the same Playbook range as the compiler's peer [[release-34](#release-34)]. |
 | Changelog format | The changelog declares Keep a Changelog [[release-3](#release-3)], keeps `[Unreleased]` first and requires it to be empty in tag context before the manifest's dated release section with a complete comparison-link chain [[release-4](#release-4)], and uses only the allowed change-group headings in required order [[release-5](#release-5)]. |
 | Tag trigger and workflow | The workflow selects release tags and strictly validates `vMAJOR.MINOR.PATCH` [[release-6](#release-6)], then in order checks the tag against the manifest, requires successful `main` CI for the tagged commit, installs the lock, runs `release:check`, extracts versioned notes, validates the source signature and notes against the shared policy [[release-32](#release-32)], handles an existing registry version, and creates at most one idempotent GitHub release [[release-7](#release-7)] whose publication and edits invoke the release text audit [[release-33](#release-33)]. |
 | Release gates | `prepublishOnly` invokes `release:check`; the explicit release-check closure contains every required check; the workflow runs that gate before lifecycle-disabled publication [[release-12](#release-12)]; and the opt-in live acceptance entry remains separately invocable for compiler-changing release preparation [[release-13](#release-13)]. |

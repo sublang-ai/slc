@@ -11,6 +11,44 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-17
+
+### Added
+
+- `slc check fsm` accepts `--definitions <directory>` to check an existing
+  FSM against the producer and linker definitions and any recorded receipt.
+  Use `--producer-definitions <directory>` for a fresh FSM to check those
+  definitions alone and leave the receipt untouched.
+
+### Changed
+
+- Require Playbook `^21.0.0`. Projects that pin Playbook 20 must upgrade.
+  The compiler uses the published 21.0.0 definitions with the existing
+  compiled phase bundles and both demo references.
+- Install the Claude Agent and Codex SDKs directly with SLC. Cligent 0.41
+  checks the selected Coder and Reviewer runtimes before the first agent
+  call and reports how to repair missing or incompatible installations.
+- FSM coverage now rejects defects that can be proved locally, such as a
+  declared result with no accepting transition. Checks that depend on
+  earlier workflow state can remain open without blocking compilation.
+  Find them in `information` on CLI check reports and `coverageInformation`
+  on `runSlc` results. Legacy search limits are still validated but no
+  longer affect verification or generated tests.
+- Before publishing, the release workflow requires GitHub to verify the
+  source commit's signature and checks the commit message and release notes.
+
+### Removed
+
+- Removed the Gemini adapter. Replace `gemini` in Coder or Reviewer settings
+  with `claude-code`, `codex` or `opencode`. OpenCode requires its own SDK
+  and CLI.
+
+### Fixed
+
+- Preserve the original failure cause and diagnostic when a pinned phase
+  fails or a later input audit or restoration also fails. Managed Playbook
+  runs record the same result in `result.json` when writable.
+
 ## [0.24.0] - 2026-11-30
 
 ### Changed
@@ -1197,7 +1235,8 @@ and this project adheres to
 - Made demo repository-root initialization safe inside a containing checkout.
 - Rejected unrelated shared-engine imports as pinned runtime factories.
 
-[Unreleased]: https://github.com/sublang-ai/slc/compare/v0.24.0...HEAD
+[Unreleased]: https://github.com/sublang-ai/slc/compare/v0.25.0...HEAD
+[0.25.0]: https://github.com/sublang-ai/slc/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/sublang-ai/slc/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/sublang-ai/slc/compare/v0.23.0-rc.13...v0.23.0
 [0.23.0-rc.13]: https://github.com/sublang-ai/slc/compare/v0.23.0-rc.11...v0.23.0-rc.13

@@ -80,6 +80,19 @@ for (const name of orderedSteps) {
 // The repository version and changelog are one current SemVer release unit
 // (release-1, release-3, release-4, release-5).
 assert.match(manifest.version, coreSemver);
+if (!manifest.version.includes('-rc.')) {
+  const demo = JSON.parse(await readProjectFile('demo/package.json'));
+  assert.equal(
+    demo.dependencies['@sublang/playbook'],
+    manifest.peerDependencies['@sublang/playbook'],
+    'demo/package.json must match the required Playbook peer range',
+  );
+  assert.equal(
+    demo.dependencies['@sublang/slc'],
+    `^${manifest.version}`,
+    'demo/package.json must require the current SLC release',
+  );
+}
 assert.match(
   changelog,
   /\[Keep a Changelog\]\(https:\/\/keepachangelog\.com\/en\/1\.1\.0\/\)/,

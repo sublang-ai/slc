@@ -8,7 +8,7 @@
     "text2gears": {
       "definition": {
         "path": "text2gears.md",
-        "hash": "sha256:5eecdc1f1cecfa7f59aae6181c78868a0939568cd49d9d43daf155ce17a22545"
+        "hash": "sha256:9e3f1519fd97a406893b247aba9e912a4cdf40877e1d0075609090e99c80faaf"
       },
       "artifact": {
         "path": "text2gears.slc/text2gears.playbook.ts",
@@ -29,11 +29,11 @@
         },
         {
           "path": "../../package-lock.json",
-          "hash": "sha256:4a8d34553a7a5894a1a60a44088febb160ba5f3375ae960fd5a5c096320fef3c"
+          "hash": "sha256:72ecea2ad85c7d6a3afe3989a72c8229605bb12cb62de92358e4a34c7d3acd95"
         },
         {
           "path": "workflow-contracts.json",
-          "hash": "sha256:ffb802c4a542a8289cd24b0a06fee4321ec712771035aa61f1f25b71baae796b"
+          "hash": "sha256:21ed0590a4e04e0308fdb2fedca73fcd6291386937db824b0ed3531fb46bca05"
         }
       ],
       "externalInputs": [],
@@ -41,9 +41,9 @@
         {
           "kind": "package",
           "locator": "../../node_modules/@sublang/playbook",
-          "provenance": "@sublang/playbook@20.0.0",
+          "provenance": "@sublang/playbook@21.0.0",
           "specifier": "@sublang/playbook/xstate-runtime",
-          "identity": "sha256:d42688a1eeaaac2937fcf831999722f2ca2c11dd6201d6756a732ec0a7ff6aa8"
+          "identity": "sha256:f292acf6a76d51b651d152c4c97fd8dacd112960ff1a2476f7394ad4892e848c"
         },
         {
           "kind": "package",
@@ -56,8 +56,8 @@
       "linkTarget": {
         "kind": "file",
         "locator": "../../node_modules/@sublang/playbook/src/runtime.ts",
-        "identity": "sha256:ced1de279fb43cb05379e0005cdcbc44d9c29422da2e8a8d391fd107ac14461b",
-        "provenance": "@sublang/playbook@20.0.0"
+        "identity": "sha256:52929a9d89d0d20a8617581e55ed4f2e46ef02c361eb011b221bcc5067ea2287",
+        "provenance": "@sublang/playbook@21.0.0"
       },
       "producer": {
         "pipeline": "slc"
@@ -66,7 +66,7 @@
     "gears2fsm": {
       "definition": {
         "path": "gears2fsm.md",
-        "hash": "sha256:634f47e8635aa01dc09e88fab72e7894e27a70c5af54649bf85df92e3769b7ce"
+        "hash": "sha256:f5de85f9f1ed4f32272a588733e67b23e722c329284e6c5064da20abde30edb8"
       },
       "artifact": {
         "path": "gears2fsm.slc/gears2fsm.playbook.ts",
@@ -87,19 +87,19 @@
         },
         {
           "path": "../../package-lock.json",
-          "hash": "sha256:4a8d34553a7a5894a1a60a44088febb160ba5f3375ae960fd5a5c096320fef3c"
+          "hash": "sha256:72ecea2ad85c7d6a3afe3989a72c8229605bb12cb62de92358e4a34c7d3acd95"
         },
         {
           "path": "link.md",
-          "hash": "sha256:2a495dbc9c07657ebc052c0f6ddd4eeb6e36ea2c570203c4c310692c01c8cf2a"
+          "hash": "sha256:abcfdf40a593eecc054ab8961024bc8d9376d7706ad1b57c74ccafe3e089d25d"
         },
         {
           "path": "text2gears.md",
-          "hash": "sha256:5eecdc1f1cecfa7f59aae6181c78868a0939568cd49d9d43daf155ce17a22545"
+          "hash": "sha256:9e3f1519fd97a406893b247aba9e912a4cdf40877e1d0075609090e99c80faaf"
         },
         {
           "path": "workflow-contracts.json",
-          "hash": "sha256:ffb802c4a542a8289cd24b0a06fee4321ec712771035aa61f1f25b71baae796b"
+          "hash": "sha256:21ed0590a4e04e0308fdb2fedca73fcd6291386937db824b0ed3531fb46bca05"
         }
       ],
       "externalInputs": [],
@@ -107,9 +107,9 @@
         {
           "kind": "package",
           "locator": "../../node_modules/@sublang/playbook",
-          "provenance": "@sublang/playbook@20.0.0",
+          "provenance": "@sublang/playbook@21.0.0",
           "specifier": "@sublang/playbook/xstate-runtime",
-          "identity": "sha256:d42688a1eeaaac2937fcf831999722f2ca2c11dd6201d6756a732ec0a7ff6aa8"
+          "identity": "sha256:f292acf6a76d51b651d152c4c97fd8dacd112960ff1a2476f7394ad4892e848c"
         },
         {
           "kind": "package",
@@ -122,8 +122,8 @@
       "linkTarget": {
         "kind": "file",
         "locator": "../../node_modules/@sublang/playbook/src/runtime.ts",
-        "identity": "sha256:ced1de279fb43cb05379e0005cdcbc44d9c29422da2e8a8d391fd107ac14461b",
-        "provenance": "@sublang/playbook@20.0.0"
+        "identity": "sha256:52929a9d89d0d20a8617581e55ed4f2e46ef02c361eb011b221bcc5067ea2287",
+        "provenance": "@sublang/playbook@21.0.0"
       },
       "producer": {
         "pipeline": "slc"
@@ -132,7 +132,7 @@
     "link": {
       "definition": {
         "path": "link.md",
-        "hash": "sha256:2a495dbc9c07657ebc052c0f6ddd4eeb6e36ea2c570203c4c310692c01c8cf2a"
+        "hash": "sha256:abcfdf40a593eecc054ab8961024bc8d9376d7706ad1b57c74ccafe3e089d25d"
       },
       "artifact": {
         "path": "link.slc/link.playbook.ts",
@@ -153,11 +153,11 @@
         },
         {
           "path": "../../package-lock.json",
-          "hash": "sha256:4a8d34553a7a5894a1a60a44088febb160ba5f3375ae960fd5a5c096320fef3c"
+          "hash": "sha256:72ecea2ad85c7d6a3afe3989a72c8229605bb12cb62de92358e4a34c7d3acd95"
         },
         {
           "path": "gears2fsm.md",
-          "hash": "sha256:634f47e8635aa01dc09e88fab72e7894e27a70c5af54649bf85df92e3769b7ce"
+          "hash": "sha256:f5de85f9f1ed4f32272a588733e67b23e722c329284e6c5064da20abde30edb8"
         },
         {
           "path": "materialize-link.mjs",
@@ -165,15 +165,15 @@
         },
         {
           "path": "optimize.md",
-          "hash": "sha256:3c1d305691bcf6a776916d99fccf3921fda018bedef33c9be51edb3e8f2d6576"
+          "hash": "sha256:0a46445c9518a0899960ae01df67f5ebf730e31330f2b34b1863a69987c800ff"
         },
         {
           "path": "text2gears.md",
-          "hash": "sha256:5eecdc1f1cecfa7f59aae6181c78868a0939568cd49d9d43daf155ce17a22545"
+          "hash": "sha256:9e3f1519fd97a406893b247aba9e912a4cdf40877e1d0075609090e99c80faaf"
         },
         {
           "path": "workflow-contracts.json",
-          "hash": "sha256:ffb802c4a542a8289cd24b0a06fee4321ec712771035aa61f1f25b71baae796b"
+          "hash": "sha256:21ed0590a4e04e0308fdb2fedca73fcd6291386937db824b0ed3531fb46bca05"
         }
       ],
       "externalInputs": [],
@@ -181,9 +181,9 @@
         {
           "kind": "package",
           "locator": "../../node_modules/@sublang/playbook",
-          "provenance": "@sublang/playbook@20.0.0",
+          "provenance": "@sublang/playbook@21.0.0",
           "specifier": "@sublang/playbook/xstate-runtime",
-          "identity": "sha256:d42688a1eeaaac2937fcf831999722f2ca2c11dd6201d6756a732ec0a7ff6aa8"
+          "identity": "sha256:f292acf6a76d51b651d152c4c97fd8dacd112960ff1a2476f7394ad4892e848c"
         },
         {
           "kind": "package",
@@ -196,8 +196,8 @@
       "linkTarget": {
         "kind": "file",
         "locator": "../../node_modules/@sublang/playbook/src/runtime.ts",
-        "identity": "sha256:ced1de279fb43cb05379e0005cdcbc44d9c29422da2e8a8d391fd107ac14461b",
-        "provenance": "@sublang/playbook@20.0.0"
+        "identity": "sha256:52929a9d89d0d20a8617581e55ed4f2e46ef02c361eb011b221bcc5067ea2287",
+        "provenance": "@sublang/playbook@21.0.0"
       },
       "producer": {
         "pipeline": "slc"
