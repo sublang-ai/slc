@@ -29,7 +29,7 @@
         },
         {
           "path": "../../package-lock.json",
-          "hash": "sha256:16a44aae5f8616d1379794dfc5f49f80445c32d228b9b2f720aacdc41df6a2fa"
+          "hash": "sha256:96fb5813e5ab3449b03644d167a5d19a90c56f8f9f30f562f9312a41b56227e8"
         },
         {
           "path": "workflow-contracts.json",
@@ -87,7 +87,7 @@
         },
         {
           "path": "../../package-lock.json",
-          "hash": "sha256:16a44aae5f8616d1379794dfc5f49f80445c32d228b9b2f720aacdc41df6a2fa"
+          "hash": "sha256:96fb5813e5ab3449b03644d167a5d19a90c56f8f9f30f562f9312a41b56227e8"
         },
         {
           "path": "link.md",
@@ -153,7 +153,7 @@
         },
         {
           "path": "../../package-lock.json",
-          "hash": "sha256:16a44aae5f8616d1379794dfc5f49f80445c32d228b9b2f720aacdc41df6a2fa"
+          "hash": "sha256:96fb5813e5ab3449b03644d167a5d19a90c56f8f9f30f562f9312a41b56227e8"
         },
         {
           "path": "gears2fsm.md",
