@@ -146,7 +146,7 @@ describe.sequential('controller contract adoption (self-hosting-22)', () => {
           'utf8',
         );
         // Keep the fixture's initial declaration state independent of later
-        // Playbook adoptions. The locked 20.0.0 files are already unmarked.
+        // Playbook adoptions.
         const base = original.replaceAll(heading, '## Previous contract');
         const text = suffix ? `${base}\n\n${suffix}\n` : base;
         writeFileSync(

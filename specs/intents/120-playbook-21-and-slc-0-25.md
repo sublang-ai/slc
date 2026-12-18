@@ -5,7 +5,8 @@
 
 ## Status
 
-Planned (2026-12-17).
+Playbook 21 adoption complete (2026-12-17).
+SLC 0.25.0 preparation remains pending.
 Independent review, owner acceptance and delivery follow implementation.
 
 ## Intent
@@ -17,12 +18,12 @@ Leave tag creation, tag push and publication outside this work.
 
 ## Deliverables
 
-- [ ] A registry-locked Playbook 21 adoption with matching definitions, verified bundles and demos, current pins and passing acceptance for both REVIEW contracts.
+- [x] A registry-locked Playbook 21 adoption with matching definitions, verified bundles and demos, current pins and passing acceptance for both REVIEW contracts.
 - [ ] A checked SLC 0.25.0 package and dated release notes covering the changes since `v0.24.0`.
 
 ## Tasks
 
-1. [ ] Reconcile the manifest wording in [[pinning-15](../packages/pinning.md#pinning-15)] with exact development provenance and the consumer peer. Set the development dependency to `21.0.0` and required peer to `^21.0.0` [[release-25](../packages/release.md#release-25)]. Run `npm install --package-lock-only` against npm, synchronize all five definitions and published local inputs byte-for-byte, preserve SLC's sidecar inputs and regenerate the pins [[self-hosting-11](../packages/self-hosting.md#self-hosting-11)]. Retain passing bundles and demo references, rebuilding only on failed verification. Limit further spec, code and test changes to what adoption requires.
+1. [x] Reconcile the manifest wording in [[pinning-15](../packages/pinning.md#pinning-15)] with exact development provenance and the consumer peer. Set the development dependency to `21.0.0` and required peer to `^21.0.0` [[release-25](../packages/release.md#release-25)]. Run `npm install --package-lock-only` against npm, synchronize all five definitions and published local inputs byte-for-byte, preserve SLC's sidecar inputs and regenerate the pins [[self-hosting-11](../packages/self-hosting.md#self-hosting-11)]. Retain passing bundles and demo references, rebuilding only on failed verification. Limit further spec, code and test changes to what adoption requires.
 2. [ ] Review `git log v0.24.0..HEAD`, set the manifest and lockfile versions to `0.25.0` and regenerate pins because the lockfile is a semantic input. Move notable changes into the dated changelog section, leave Unreleased empty and update comparison links [[release-4](../packages/release.md#release-4)]. Address any release check failures with corresponding specs and tests and complete verification on the final inputs.
 
 ## Verification
