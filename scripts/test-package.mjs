@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
+  copyFileSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -610,6 +611,10 @@ try {
   });
 
   verifyFreshGlobalCompilation(installArgs);
+
+  // The release publishes these checked bytes (release-7).
+  if (process.env.CHECKED_PACKAGE)
+    copyFileSync(tarball, process.env.CHECKED_PACKAGE);
 
   console.log(
     `package smoke passed: ${manifest.name}@${manifest.version} (${paths.size} files; production SDKs; automatic, shared, and incompatible Playbook peers)`,

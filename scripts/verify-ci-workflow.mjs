@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
 
-// continuous-integration-6: audit the committed push/pull-request quality job
-// and the repository inputs that make its gates complete and reproducible.
+// continuous-integration-6: audit the committed push/pull-request quality job,
+// the full checks that must contain it, and the repository inputs that make its gates complete and reproducible.
 
 import assert from 'node:assert/strict';
 import {
@@ -26,6 +26,7 @@ const repoRoot = new URL('../', import.meta.url);
 const readProjectFile = (path) => readFile(new URL(path, repoRoot), 'utf8');
 const [
   workflowSource,
+  fullChecksSource,
   manifestSource,
   lockSource,
   pinsSource,
@@ -39,6 +40,7 @@ const [
   compiledExecutorSource,
 ] = await Promise.all([
   readProjectFile('.github/workflows/ci.yml'),
+  readProjectFile('.github/workflows/full-checks.yml'),
   readProjectFile('package.json'),
   readProjectFile('package-lock.json'),
   readProjectFile('pipelines/playbook/slc.pins.json'),
@@ -53,6 +55,7 @@ const [
 ]);
 
 const workflow = parse(workflowSource);
+const fullChecks = parse(fullChecksSource);
 const manifest = JSON.parse(manifestSource);
 const lock = JSON.parse(lockSource);
 const pins = JSON.parse(pinsSource);
@@ -67,88 +70,92 @@ assert.equal(
   null,
   'CI must run on every pull request',
 );
-assert.equal(
-  workflow.defaults?.run?.['working-directory'],
-  undefined,
-  'CI commands must run from the repository root',
-);
 
-const quality = workflow.jobs?.quality;
-assert.ok(quality, 'CI is missing the quality job');
-assert.equal(quality.if, undefined, 'quality must run unconditionally');
-assert.equal(
-  quality.needs,
-  undefined,
-  'quality must not depend on a skippable prerequisite job',
-);
-assert.equal(
-  quality['continue-on-error'],
-  undefined,
-  'quality must fail the workflow',
-);
-assert.equal(
-  quality.defaults?.run?.['working-directory'],
-  undefined,
-  'quality commands must run from the repository root',
-);
-assert.equal(quality['runs-on'], 'ubuntu-latest');
-assert.ok(
-  Number.isInteger(quality['timeout-minutes']) &&
-    quality['timeout-minutes'] > 0,
-  'quality needs a positive timeout',
-);
-
-const steps = quality.steps;
-assert.ok(Array.isArray(steps), 'quality has no steps');
-const step = (name) => {
-  const matches = steps.filter((candidate) => candidate.name === name);
-  assert.equal(matches.length, 1, `quality needs exactly one ${name} step`);
-  return matches[0];
+// Both gates run every step unconditionally, in order, on one clean checkout,
+// and fail on the first failing step.
+const auditGate = (gateWorkflow, jobName, orderedSteps) => {
+  assert.equal(
+    gateWorkflow.defaults,
+    undefined,
+    `${jobName} commands must run from the repository root`,
+  );
+  assert.deepEqual(Object.keys(gateWorkflow.jobs), [jobName]);
+  const job = gateWorkflow.jobs[jobName];
+  for (const property of [
+    'if',
+    'needs',
+    'strategy',
+    'continue-on-error',
+    'concurrency',
+    'defaults',
+  ]) {
+    assert.equal(
+      job[property],
+      undefined,
+      `${jobName} must run once and fail the workflow, without ${property}`,
+    );
+  }
+  assert.equal(job['runs-on'], 'ubuntu-latest');
+  assert.ok(
+    Number.isInteger(job['timeout-minutes']) && job['timeout-minutes'] > 0,
+    `${jobName} needs a positive timeout`,
+  );
+  assert.deepEqual(
+    job.steps.map((candidate) => candidate.name),
+    orderedSteps,
+    `${jobName} has a missing, unaudited or misplaced step`,
+  );
+  for (const candidate of job.steps) {
+    for (const property of [
+      'if',
+      'continue-on-error',
+      'background',
+      'shell',
+      'working-directory',
+    ]) {
+      assert.equal(
+        candidate[property],
+        undefined,
+        `${candidate.name} must run and fail plainly, without ${property}`,
+      );
+    }
+  }
+  return job.steps;
 };
-
-const orderedSteps = [
+const commonSteps = [
   'Check out repository',
   'Set up Node.js',
   'Install locked dependencies',
+];
+const steps = auditGate(workflow, 'quality', [
+  ...commonSteps,
   'Verify CI workflow',
-  'Verify vendored Playbook definitions',
   'Verify release workflow',
   'Check formatting',
   'Lint',
   'Build',
   'Test',
-  'Verify English demo reference',
-  'Review compiled meta-phase artifacts',
-  'Verify reproducible current pins',
-  'Verify publishable package',
-];
-assert.equal(
-  steps.length,
-  orderedSteps.length,
-  'quality contains an unaudited step',
-);
-let previousStep = -1;
-for (const name of orderedSteps) {
-  const index = steps.findIndex((candidate) => candidate.name === name);
-  assert.ok(index > previousStep, `${name} is out of quality-gate order`);
-  previousStep = index;
-
-  const candidate = step(name);
-  assert.equal(
-    candidate['continue-on-error'],
-    undefined,
-    `${name} must fail the quality job`,
-  );
-  assert.equal(
-    candidate.background,
-    undefined,
-    `${name} must finish before the next quality gate`,
-  );
-  assert.equal(candidate.if, undefined, `${name} must run unconditionally`);
-  assert.equal(
-    candidate['working-directory'],
-    undefined,
-    `${name} must run from the repository root`,
+]);
+const fullSteps = auditGate(fullChecks, 'full-checks', [
+  ...commonSteps,
+  'Run the full checks',
+  'Record the checked package',
+  'Upload the checked package',
+]);
+// A called workflow sharing its caller's concurrency group would deadlock.
+assert.equal(fullChecks.concurrency, undefined);
+assert.deepEqual(Object.keys(fullChecks.on), [
+  'workflow_call',
+  'workflow_dispatch',
+]);
+const step = (name) => steps.find((candidate) => candidate.name === name);
+const fullStep = (name) =>
+  fullSteps.find((candidate) => candidate.name === name);
+for (const name of commonSteps) {
+  assert.deepEqual(
+    fullStep(name),
+    step(name),
+    `the full checks need the quality job's ${name} step`,
   );
 }
 
@@ -191,31 +198,56 @@ assert.ok(
 
 const exactCommands = new Map([
   ['Install locked dependencies', 'npm ci'],
-  ['Verify CI workflow', 'node scripts/verify-ci-workflow.mjs'],
-  ['Verify vendored Playbook definitions', 'npm run verify:definitions'],
+  ['Verify CI workflow', 'npm run verify:ci'],
   ['Verify release workflow', 'npm run verify:release'],
   ['Check formatting', 'npm run format:check'],
   ['Lint', 'npm run lint'],
   ['Build', 'npm run build'],
-  ['Test', 'npm test'],
-  ['Verify English demo reference', 'node demo/reference/check.mjs en'],
-  ['Verify publishable package', 'npm run test:package'],
+  ['Test', 'npm run test:fast'],
 ]);
 for (const [name, command] of exactCommands) {
   assert.equal(step(name).run, command);
 }
+assert.equal(fullStep('Run the full checks').run, 'npm run release:check');
 
-assert.deepEqual(
-  step('Review compiled meta-phase artifacts')
-    .run.trim()
-    .split('\n')
-    .map((line) => line.trim()),
-  [
-    'node scripts/verify-artifacts.mjs pipelines/playbook/text2gears.slc text2gears',
-    'node scripts/verify-artifacts.mjs pipelines/playbook/gears2fsm.slc gears2fsm',
-    'node scripts/verify-artifacts.mjs pipelines/playbook/link.slc link',
-  ],
+// The full checks run every command the quality job runs (continuous-integration-15):
+// expand both through the package scripts, then compare the commands themselves.
+assert.doesNotMatch(
+  workflowSource,
+  /^\s*env:/m,
+  'an environment would make a quality command differ from the full one',
 );
+const commandsOf = (source) =>
+  source
+    .split(/&&|\n/)
+    .map((command) => command.trim())
+    .filter(Boolean)
+    .flatMap((command) => {
+      const name = command.match(/^npm (?:run )?([\w:-]+)$/)?.[1];
+      const script = manifest.scripts[name];
+      if (script === undefined) return [command];
+      for (const hook of [`pre${name}`, `post${name}`])
+        assert.equal(
+          manifest.scripts[hook],
+          undefined,
+          `${hook} hides a command from this audit`,
+        );
+      return commandsOf(script);
+    });
+const runCommands = (gateSteps) =>
+  gateSteps.flatMap((candidate) => commandsOf(candidate.run ?? ''));
+const fullCommands = new Set(runCommands(fullSteps));
+for (const command of runCommands(steps)) {
+  // Leaving files out of the whole suite leaves a part of it.
+  const contained = command.replace(
+    /^(vitest run)(?: --exclude test\/[\w-]+\.test\.(?:ts|mjs))+$/,
+    '$1',
+  );
+  assert.ok(
+    fullCommands.has(contained),
+    `the full checks do not run the quality job's "${command}"`,
+  );
+}
 
 // Exercise the actual independent-review orchestration through observable
 // inputs and outputs. This stays stable across formatting and implementation
@@ -564,17 +596,8 @@ try {
 } finally {
   await rm(artifactReviewRoot, { recursive: true, force: true });
 }
-assert.deepEqual(
-  step('Verify reproducible current pins')
-    .run.trim()
-    .split('\n')
-    .map((line) => line.trim()),
-  [
-    'node scripts/generate-pins.mjs',
-    'git diff --exit-code -- pipelines/playbook/slc.pins.json',
-  ],
-);
 
+const bundles = ['text2gears', 'gears2fsm', 'link'];
 const exactScripts = new Map([
   ['format:check', 'prettier --check .'],
   ['lint', 'eslint .'],
@@ -583,15 +606,32 @@ const exactScripts = new Map([
     'rm -rf dist && node node_modules/@typescript/native/bin/tsc --project tsconfig.json && cp src/normalize.md src/slc.config.template.yaml dist/',
   ],
   ['test', 'vitest run'],
+  ['verify:ci', 'node scripts/verify-ci-workflow.mjs'],
   ['verify:definitions', 'node scripts/verify-playbook-definitions.mjs'],
   ['verify:release', 'node scripts/verify-release-workflow.mjs'],
+  [
+    'verify:artifacts',
+    bundles
+      .map(
+        (bundle) =>
+          `node scripts/verify-artifacts.mjs pipelines/playbook/${bundle}.slc ${bundle}`,
+      )
+      .join(' && '),
+  ],
+  [
+    'verify:pins',
+    'node scripts/generate-pins.mjs && git diff --exit-code -- pipelines/playbook/slc.pins.json',
+  ],
+  [
+    'verify:demo',
+    'node demo/reference/check.mjs en && node demo/reference/check.mjs zh',
+  ],
   ['test:package', 'node scripts/test-package.mjs'],
 ]);
 for (const [name, command] of exactScripts) {
   assert.equal(manifest.scripts[name], command, `${name} is not the full gate`);
 }
 
-const bundles = ['text2gears', 'gears2fsm', 'link'];
 const generatedTestSuffixes = [
   'gears-fsm.test.ts',
   'fsm.introspect.test.ts',
@@ -969,4 +1009,6 @@ for (const bundle of bundles) {
   );
 }
 
-console.log('CI repository contract preserves every required quality gate');
+console.log(
+  'CI repository contract preserves every required merge and full check',
+);

@@ -16,10 +16,12 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The minimal checks a merge needs. full-checks.yml runs these and every
+# other check (continuous-integration-15).
 jobs:
   quality:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
 
     steps:
       - name: Check out repository
@@ -37,10 +39,7 @@ jobs:
         run: npm ci
 
       - name: Verify CI workflow
-        run: node scripts/verify-ci-workflow.mjs
-
-      - name: Verify vendored Playbook definitions
-        run: npm run verify:definitions
+        run: npm run verify:ci
 
       - name: Verify release workflow
         run: npm run verify:release
@@ -55,21 +54,4 @@ jobs:
         run: npm run build
 
       - name: Test
-        run: npm test
-
-      - name: Verify English demo reference
-        run: node demo/reference/check.mjs en
-
-      - name: Review compiled meta-phase artifacts
-        run: |
-          node scripts/verify-artifacts.mjs pipelines/playbook/text2gears.slc text2gears
-          node scripts/verify-artifacts.mjs pipelines/playbook/gears2fsm.slc gears2fsm
-          node scripts/verify-artifacts.mjs pipelines/playbook/link.slc link
-
-      - name: Verify reproducible current pins
-        run: |
-          node scripts/generate-pins.mjs
-          git diff --exit-code -- pipelines/playbook/slc.pins.json
-
-      - name: Verify publishable package
-        run: npm run test:package
+        run: npm run test:fast

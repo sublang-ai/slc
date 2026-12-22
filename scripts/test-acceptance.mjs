@@ -11,7 +11,7 @@
  * with real agents — through the *installed* executables.
  *
  * It spends real model calls and takes minutes, so it never runs in CI and is
- * not part of `release:check`. Invoke it deliberately before tagging:
+ * not part of `release:check`. Invoke it deliberately before releasing:
  *
  *   npm run test:acceptance                  # compile, then run what it built
  *   npm run test:acceptance -- --compile-only  # stop after compiling

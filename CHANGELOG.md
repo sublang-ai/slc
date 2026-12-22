@@ -11,6 +11,12 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- Releases start from a dispatched workflow instead of a pushed tag. The tag
+  is created only after the full checks pass, and npm receives the package
+  they checked.
+
 ## [0.25.0] - 2026-12-17
 
 ### Added

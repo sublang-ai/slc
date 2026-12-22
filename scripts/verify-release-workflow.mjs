@@ -2,28 +2,35 @@
 // SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
 
 import assert from 'node:assert/strict';
-import {
-  releaseChannel,
-  authorizedCandidatePull,
-  passingReleaseRun,
-} from './release-source-guard.mjs';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 
 import { parse } from 'yaml';
 
+import {
+  authorizedCandidatePull,
+  prepareRelease,
+  releaseChannel,
+  releaseNotes,
+} from './prepare-release.mjs';
+
 const repoRoot = new URL('../', import.meta.url);
 const readProjectFile = (path) => readFile(new URL(path, repoRoot), 'utf8');
-const [workflowSource, manifestSource, changelog, acceptanceSource] =
-  await Promise.all([
-    readProjectFile('.github/workflows/release.yml'),
-    readProjectFile('package.json'),
-    readProjectFile('CHANGELOG.md'),
-    readProjectFile('scripts/test-acceptance.mjs'),
-  ]);
+const [
+  workflowSource,
+  fullChecksSource,
+  manifestSource,
+  changelog,
+  acceptanceSource,
+] = await Promise.all([
+  readProjectFile('.github/workflows/release.yml'),
+  readProjectFile('.github/workflows/full-checks.yml'),
+  readProjectFile('package.json'),
+  readProjectFile('CHANGELOG.md'),
+  readProjectFile('scripts/test-acceptance.mjs'),
+]);
 const workflow = parse(workflowSource);
+const fullChecks = parse(fullChecksSource);
 const manifest = JSON.parse(manifestSource);
-const releaseJob = workflow.jobs.release;
-const steps = releaseJob.steps;
 const jobs = Object.values(workflow.jobs);
 const allSteps = jobs.flatMap((job) => job.steps ?? []);
 const registryCredential =
@@ -31,51 +38,105 @@ const registryCredential =
 const coreSemver =
   /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-rc\.(?:0|[1-9][0-9]*))?$/;
 
-const step = (name) => {
+// Only a dispatch naming the version starts a release (release-6).
+for (const file of await readdir(new URL('.github/workflows/', repoRoot))) {
+  const { on } = parse(await readProjectFile(`.github/workflows/${file}`));
+  const events =
+    typeof on === 'string' || Array.isArray(on) ? [on].flat() : Object.keys(on);
+  if (events.includes('push'))
+    assert.deepEqual(on.push, { branches: ['main'] }, `${file} runs on a tag`);
+  assert.ok(!events.includes('create'), `${file} runs on a tag`);
+}
+assert.deepEqual(Object.keys(workflow.on), ['workflow_dispatch']);
+assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), [
+  'version',
+]);
+assert.equal(workflow.on.workflow_dispatch.inputs.version.required, true);
+assert.deepEqual(workflow.concurrency, {
+  group: 'release',
+  'cancel-in-progress': false,
+});
+
+// Preparation, then the full checks, then publication (release-7). A needed
+// job that fails, is cancelled or is skipped skips the jobs after it, as long
+// as no condition or tolerated failure lets one through.
+const { prepare, publish } = workflow.jobs;
+assert.deepEqual(Object.keys(workflow.jobs), [
+  'prepare',
+  'full-checks',
+  'publish',
+]);
+assert.equal(prepare.needs, undefined);
+assert.deepEqual(workflow.jobs['full-checks'], {
+  needs: 'prepare',
+  uses: './.github/workflows/full-checks.yml',
+});
+assert.deepEqual(publish.needs, ['prepare', 'full-checks']);
+const fullSteps = Object.values(fullChecks.jobs).flatMap((job) => job.steps);
+for (const candidate of [
+  ...jobs,
+  ...Object.values(fullChecks.jobs),
+  ...allSteps,
+  ...fullSteps,
+]) {
+  assert.equal(candidate.if, undefined, 'a release condition skips a failure');
+  assert.equal(
+    candidate['continue-on-error'],
+    undefined,
+    'a release failure is tolerated',
+  );
+  // The dispatched commit is the only source; inputs reach shells as data.
+  if (candidate.uses?.startsWith('actions/checkout@'))
+    assert.deepEqual(
+      Object.keys(candidate.with ?? {}).filter((key) => key !== 'fetch-depth'),
+      [],
+      'a release checkout must use the dispatched commit',
+    );
+  assert.doesNotMatch(
+    candidate.run ?? '',
+    /\$\{\{/,
+    `${candidate.name} interpolates an expression into its shell`,
+  );
+}
+
+// Only publication may write or request an identity token.
+const readOnly = { contents: 'read' };
+assert.deepEqual(workflow.permissions, readOnly);
+assert.deepEqual(fullChecks.permissions, readOnly);
+for (const job of Object.values(fullChecks.jobs))
+  assert.equal(job.permissions, undefined);
+assert.deepEqual(prepare.permissions, {
+  contents: 'read',
+  'pull-requests': 'read',
+});
+assert.deepEqual(publish.permissions, {
+  contents: 'write',
+  'id-token': 'write',
+});
+
+const stepNames = (job) => job.steps.map((candidate) => candidate.name);
+assert.deepEqual(stepNames(prepare), [
+  'Check out repository',
+  'Set up Node.js',
+  'Check that the version can be released',
+  'Check release source and prepared notes',
+  'Upload the checked notes',
+]);
+assert.deepEqual(stepNames(publish), [
+  'Set up Node.js',
+  'Upgrade npm for trusted publishing',
+  'Download the checked package',
+  'Download the checked notes',
+  'Verify the checked package',
+  'Create the release tag',
+  'Publish to npm with trusted OIDC',
+  'Create GitHub release',
+]);
+const step = (name, steps = allSteps) => {
   const match = steps.find((candidate) => candidate.name === name);
   assert.ok(match, `release workflow is missing the ${name} step`);
   return match;
 };
-
-const orderedSteps = [
-  'Check out repository',
-  'Set up Node.js',
-  'Verify tag matches package version',
-  'Require passing CI for this commit',
-  'Upgrade npm for trusted publishing',
-  'Install locked dependencies',
-  'Run release checks',
-  'Extract release notes',
-  'Check release source and prepared notes',
-  'Detect an already published version',
-  'Publish to npm with trusted OIDC',
-  'Skip the already published version',
-  'Create GitHub release',
-];
-const conditionalSteps = new Set([
-  'Publish to npm with trusted OIDC',
-  'Skip the already published version',
-]);
-let previousStep = -1;
-for (const name of orderedSteps) {
-  const index = steps.findIndex((candidate) => candidate.name === name);
-  assert.ok(index > previousStep, `${name} is out of release-process order`);
-  previousStep = index;
-  const candidate = step(name);
-  assert.equal(
-    candidate['continue-on-error'],
-    undefined,
-    `${name} must fail the release job`,
-  );
-  assert.equal(
-    candidate.background,
-    undefined,
-    `${name} must finish before the next release step`,
-  );
-  if (!conditionalSteps.has(name)) {
-    assert.equal(candidate.if, undefined, `${name} must run unconditionally`);
-  }
-}
 
 // The repository version and changelog are one current SemVer release unit
 // (release-1, release-3, release-4, release-5).
@@ -121,10 +182,6 @@ const sectionBody = (index) => {
     next?.index ?? changelog.length,
   );
 };
-if (process.env.GITHUB_REF_TYPE === 'tag') {
-  assert.equal(sectionBody(0).trim(), '', 'Unreleased must be empty for a tag');
-}
-
 const changelogGroups = [
   'Added',
   'Changed',
@@ -174,113 +231,154 @@ for (let index = 1; index < changelogSections.length; index += 1) {
   );
 }
 
-// A tag is the only release trigger, and the workflow validates and processes
-// it through the complete release path (release-6, release-7).
-assert.deepEqual(workflow.on.push.tags, ['v[0-9]*']);
-const tagCheck = step('Verify tag matches package version');
-assert.ok(tagCheck.run.includes('(-rc\\.[0-9]+)?$'));
-assert.match(tagCheck.run, /require\('\.\/package\.json'\)\.version/);
-assert.match(tagCheck.run, /GITHUB_REF_NAME/);
+// Preparation refuses what cannot be released (release-7, release-30).
+const preparation = step('Check that the version can be released');
+assert.equal(
+  preparation.run,
+  'node scripts/prepare-release.mjs release-notes.md',
+);
+assert.deepEqual(preparation.env, {
+  GH_TOKEN: '${{ github.token }}',
+  VERSION: '${{ inputs.version }}',
+});
+assert.deepEqual(prepare.outputs, {
+  tag: `\${{ steps.${preparation.id}.outputs.tag }}`,
+  channel: `\${{ steps.${preparation.id}.outputs.channel }}`,
+});
+assert.deepEqual(publish.env, { TAG: '${{ needs.prepare.outputs.tag }}' });
+assert.equal(releaseChannel('1.2.3'), 'latest');
+assert.equal(releaseChannel('1.2.3-rc.1'), 'rc-global-cli');
+for (const version of ['v1.2.3', '01.2.3', '1.2.3-beta.1', '1.2.3-rc.01'])
+  assert.throws(() => releaseChannel(version));
 
-const ciGate = step('Require passing CI for this commit');
-assert.equal(ciGate.run, 'node scripts/release-source-guard.mjs');
-assert.equal(workflow.permissions['actions'], 'read');
-assert.equal(workflow.permissions['pull-requests'], 'read');
-const sourceGate = await readProjectFile('scripts/release-source-guard.mjs');
-assert.match(sourceGate, /attempt < 60/);
-assert.match(sourceGate, /candidate must be the fixed current head/);
-assert.equal(releaseChannel('v1.2.3', '1.2.3'), 'latest');
-assert.equal(releaseChannel('v1.2.3-rc.1', '1.2.3-rc.1'), 'rc-global-cli');
-for (const tag of ['v01.2.3', 'v1.2.3-beta.1', 'v1.2.3-rc.01'])
-  assert.throws(() => releaseChannel(tag, tag.slice(1)));
-const repo = 'sublang-ai/slc',
-  sha = 'candidate-head';
+const notesFor = (version, unreleased = '') =>
+  `# Changelog\n\n## [Unreleased]\n${unreleased}\n## [${version}] - 2026-01-02\n\n### Fixed\n\n- One.\n\n## [1.0.0] - 2026-01-01\n\n### Added\n\n- Old.\n`;
+assert.equal(releaseNotes(notesFor('1.2.3'), '1.2.3'), '### Fixed\n\n- One.\n');
+for (const [source, version] of [
+  [notesFor('1.2.3', '\n### Added\n\n- Later.\n'), '1.2.3'],
+  [notesFor('1.2.3-rc.1'), '1.2.3'],
+  [notesFor('1.2.3').replace(/### Fixed[\s\S]*?One\.\n/, ''), '1.2.3'],
+])
+  assert.throws(() => releaseNotes(source, version));
+
+const repo = 'sublang-ai/slc';
+const sha = 'release-head';
 const pr = {
-  number: 123,
   state: 'open',
   base: { ref: 'main', repo: { full_name: repo } },
   head: { ref: 'candidate', sha, repo: { full_name: repo } },
 };
 assert.equal(authorizedCandidatePull([pr], repo, sha), pr);
-assert.equal(
-  authorizedCandidatePull([{ ...pr, state: 'closed' }], repo, sha),
-  undefined,
-);
-const run = {
-  head_sha: sha,
-  head_repository: { full_name: repo },
-  head_branch: 'candidate',
-  event: 'pull_request',
-  pull_requests: [],
-  status: 'completed',
-  conclusion: 'success',
-  created_at: '2026-11-17T00:00:00Z',
-  run_attempt: 1,
-};
-const context = { candidate: true, repo, sha, pr };
-assert.equal(passingReleaseRun([run], context), true);
-for (const patch of [
-  { head_sha: 'other' },
-  { head_branch: 'main' },
-  { event: 'push' },
-  { conclusion: 'failure' },
-  { status: 'in_progress' },
-  { head_repository: { full_name: 'fork/slc' } },
-  { pull_requests: [{ number: 999 }] },
+for (const other of [
+  { ...pr, state: 'closed' },
+  { ...pr, base: { ...pr.base, ref: 'next' } },
+  { ...pr, head: { ...pr.head, sha: 'moved' } },
+  { ...pr, head: { ...pr.head, repo: { full_name: 'fork/slc' } } },
 ])
-  assert.equal(passingReleaseRun([{ ...run, ...patch }], context), false);
+  assert.equal(authorizedCandidatePull([other], repo, sha), undefined);
+
+const attempt = ({
+  version = '1.2.3',
+  ref = 'refs/heads/main',
+  pulls = [],
+  released,
+  tagged,
+  published,
+  ...rest
+} = {}) =>
+  prepareRelease({
+    version,
+    manifest: { name: '@sublang/slc', version },
+    changelog: notesFor(version),
+    repo,
+    ref,
+    sha,
+    github: async (path) =>
+      ({
+        [`commits/${sha}/pulls?per_page=100`]: pulls,
+        [`releases/tags/v${version}`]: released,
+        [`git/ref/tags/v${version}`]: tagged && {},
+        [`commits/refs/tags/v${version}`]: tagged && { sha: tagged },
+      })[path],
+    npm: async () => published,
+    ...rest,
+  });
+const candidate = { version: '1.2.3-rc.1', ref: 'refs/heads/candidate' };
+assert.deepEqual(await attempt(), {
+  tag: 'v1.2.3',
+  channel: 'latest',
+  notes: '### Fixed\n\n- One.\n',
+});
+await attempt({ tagged: sha });
+await attempt({ tagged: sha, published: {} });
 assert.equal(
-  passingReleaseRun([{ ...run, event: 'push', head_branch: 'main' }], {
-    ...context,
-    candidate: false,
-  }),
-  true,
+  (await attempt({ ...candidate, pulls: [pr] })).channel,
+  'rc-global-cli',
 );
-assert.equal(passingReleaseRun([run], { ...context, candidate: false }), false);
-assert.equal(
-  passingReleaseRun(
-    [
-      run,
-      { ...run, created_at: '2026-11-17T00:01:00Z', conclusion: 'failure' },
-    ],
-    context,
-  ),
-  false,
-);
-assert.equal(step('Install locked dependencies').run, 'npm ci');
-assert.equal(step('Run release checks').run, 'npm run release:check');
+for (const [refused, reason] of [
+  [{ manifest: { version: '1.2.4' } }, /does not match package\.json/],
+  [{ ref: 'refs/heads/other' }, /starts from main/],
+  [{ ref: 'refs/tags/v1.2.3' }, /starts from main/],
+  [candidate, /current head of an open/],
+  [{ tagged: 'another-commit' }, /already names another-commit/],
+  [{ tagged: sha, published: {}, released: {} }, /already released/],
+  [{ published: {} }, /on npm without its tag/],
+])
+  await assert.rejects(attempt(refused), reason);
 
 const policy = step('Check release source and prepared notes');
-assert.equal(policy.if, undefined);
-assert.equal(policy['continue-on-error'], undefined);
 assert.deepEqual(policy.env, { GH_TOKEN: '${{ github.token }}' });
 assert.equal(
   policy.run,
-  'node scripts/artifact-policy.mjs release-file "$(git rev-parse HEAD)" /tmp/release-notes.md',
+  'node scripts/artifact-policy.mjs release-file "$GITHUB_SHA" release-notes.md',
 );
 
-const notes = step('Extract release notes');
-assert.match(notes.run, /GITHUB_REF_NAME#v/);
-assert.ok(notes.run.includes('awk -v ver="$VERSION"'));
-assert.ok(notes.run.includes('$0 == "## [" ver "]"'));
-assert.ok(notes.run.includes('index($0, "## [" ver "] -")'));
-assert.ok(notes.run.includes('/^## \\[/ { if (found) exit;'));
-assert.ok(notes.run.includes('found { print }'));
-assert.match(notes.run, /CHANGELOG\.md/);
-assert.match(notes.run, /> \/tmp\/release-notes\.md/);
-assert.ok(notes.run.includes("grep -q '[^[:space:]]' /tmp/release-notes.md"));
-const notesGuard = notes.run.match(
-  /if ! \[ -s \/tmp\/release-notes\.md \][\s\S]*?; then([\s\S]*?)\n\s*fi/,
+// The published bytes are the package the full checks verified (release-7).
+const checkedPackage = '${{ runner.temp }}/slc.tgz';
+assert.deepEqual(step('Run the full checks', fullSteps).env, {
+  CHECKED_PACKAGE: checkedPackage,
+});
+const digest = step('Record the checked package', fullSteps);
+assert.equal(digest.env.CHECKED_PACKAGE, checkedPackage);
+assert.match(digest.run, /sha256sum < "\$CHECKED_PACKAGE"/);
+assert.deepEqual(step('Upload the checked package', fullSteps).with, {
+  name: 'package',
+  path: checkedPackage,
+  'if-no-files-found': 'error',
+});
+assert.equal(
+  fullChecks.on.workflow_call.outputs.sha256.value,
+  '${{ jobs.full-checks.outputs.sha256 }}',
 );
-assert.ok(notesGuard, 'release notes need a nonempty-output guard');
-assert.match(notesGuard[1], /\bexit 1\b/);
+assert.equal(
+  fullChecks.jobs['full-checks'].outputs.sha256,
+  `\${{ steps.${digest.id}.outputs.sha256 }}`,
+);
+assert.equal(step('Download the checked package').with.name, 'package');
+assert.equal(
+  step('Upload the checked notes').with.name,
+  step('Download the checked notes').with.name,
+);
+const verified = step('Verify the checked package');
+assert.equal(verified.env.SHA256, '${{ needs.full-checks.outputs.sha256 }}');
+assert.equal(
+  verified.run,
+  'echo "$SHA256  slc.tgz" | shasum -a 256 --check --strict',
+);
+for (const candidateStep of publish.steps)
+  assert.doesNotMatch(
+    candidateStep.run ?? '',
+    /npm (?:ci|pack|run|test)\b|git |--force|PATCH|DELETE/,
+    `${candidateStep.name} rebuilds the package or moves a tag`,
+  );
 
-// Manual and tag publication share one complete credential-free gate, while
+// Manual and workflow publication share one complete credential-free gate, while
 // a compiler-changing release can invoke the separate live acceptance entry
 // (release-12, release-13, release-19).
 assert.equal(manifest.scripts.prepublishOnly, 'npm run release:check');
 const releaseChecks = manifest.scripts['release:check'].split(' && ');
 const requiredReleaseChecks = [
+  'npm run verify:ci',
   'npm run format:check',
   'npm run lint',
   'npm run build',
@@ -338,38 +436,24 @@ assert.deepEqual(manifest.scripts.build.split(' && ').slice(0, 2), [
   'node node_modules/@typescript/native/bin/tsc --project tsconfig.json',
 ]);
 
-assert.equal(workflow.permissions['id-token'], 'write');
+// Publication is trusted OIDC only (release-8), and no static registry
+// credential exists anywhere in the workflow.
 assert.doesNotMatch(JSON.stringify(workflow.env ?? {}), registryCredential);
-
-// Publication is trusted OIDC only (release-8): the detection step decides
-// idempotently whether the tagged version still needs publishing, and no
-// static registry credential exists anywhere in the workflow.
-const detection = step('Detect an already published version');
-assert.equal(detection.id, 'npm_version');
-assert.match(detection.run, /npm view/);
-assert.match(detection.run, /E404/);
-assert.match(detection.run, /::error::/);
-
 const trusted = step('Publish to npm with trusted OIDC');
-assert.equal(trusted.if, "steps.npm_version.outputs.published == 'false'");
-assert.ok(
-  trusted.run.startsWith(
-    'npm publish --ignore-scripts --provenance --access public --tag ',
-  ),
+assert.match(
+  trusted.run,
+  /npm publish \.\/slc\.tgz --ignore-scripts --provenance --access public --tag "\$CHANNEL"/,
 );
-assert.match(trusted.run, /releaseChannel/);
-assert.equal(trusted.env, undefined);
-
-const skip = step('Skip the already published version');
-assert.equal(skip.if, "steps.npm_version.outputs.published == 'true'");
-assert.doesNotMatch(skip.run ?? '', /npm publish/);
+assert.deepEqual(trusted.env, {
+  CHANNEL: '${{ needs.prepare.outputs.channel }}',
+});
 
 const githubRelease = step('Create GitHub release');
 assert.match(
   githubRelease.run,
-  /if gh release view[\s\S]+?then[\s\S]+?else\s+gh release create/,
+  /if gh release view[\s\S]+?then[\s\S]+?else\s+gh release create "\$TAG" --verify-tag/,
 );
-assert.match(githubRelease.run, /--notes-file \/tmp\/release-notes\.md/);
+assert.match(githubRelease.run, /--notes-file release-notes\.md/);
 
 const githubCreateSteps = allSteps.flatMap((candidate) =>
   [...(candidate.run ?? '').matchAll(/(?:^|\n)\s*gh release create\b/g)].map(
@@ -382,7 +466,7 @@ assert.deepEqual(
   'only the guarded GitHub release step may create a release',
 );
 
-const serialized = JSON.stringify(workflow);
+const serialized = JSON.stringify([workflow, fullChecks]);
 assert.equal(
   serialized.match(/\$\{\{\s*secrets\./g),
   null,

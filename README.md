@@ -373,9 +373,29 @@ npm links.
 
 A checkout's own [`slc.config.yaml`](slc.config.yaml) routes the
 `playbook` pipeline to the bundled copy under `pipelines/`, so repo
-compiles exercise the pinned artifacts. CI additionally re-verifies the
-compiled meta-phase bundles and checks that pin regeneration is
-byte-identical to the committed index.
+compiles exercise the pinned artifacts.
+
+A pull request merges on the minimal checks in
+[`ci.yml`](.github/workflows/ci.yml): the workflow audits, formatting, lint,
+the build and the fast tests (`npm run test:fast`). The full checks
+(`npm run release:check`) add the slow tests, the compiled meta-phase bundle
+reviews, byte-identical pin regeneration, both demo references and the
+installed-package smoke. To run them on GitHub without releasing, dispatch
+**Full Checks** on any branch.
+
+To release, merge the version, changelog and demo dependency changes into
+`main`, then dispatch **Release** from `main` with the version in
+`package.json`:
+
+```bash
+gh workflow run release.yml --ref main -f version=<version>
+```
+
+It runs the full checks on that commit, creates the tag only after they pass,
+and publishes the package they checked. Pushing a tag releases nothing. If
+publishing fails partway, re-run the failed jobs to finish. See the
+[release spec](specs/packages/release.md) for the checklist and for release
+candidates.
 
 ## Contributing
 
