@@ -6,6 +6,7 @@
 ## Status
 
 Accepted (2026-10-23); revised (2026-12-12).
+Amended by [DR-073](073-release-what-was-checked.md).
 
 ## Context
 
@@ -15,7 +16,7 @@ As many as four pull requests have merged into `main` in one day.
 The CI workflow ran on every push and every pull request, grouping runs by ref and cancelling the run in progress for any event:
 
 - every push to a branch with an open pull request ran the job twice, once per event;
-- a second merge into `main` could cancel the first merge's run, the run the release workflow requires before it publishes a tagged commit [[release-7](../packages/release.md#release-7)].
+- a second merge into `main` could cancel the first merge's run.
 
 Nothing ran before a push: CI runs no spec lint, so a duplicate item ID or a broken citation could reach a pull request unless its author ran the linter, and a type error showed only after a CI install.
 The suites held assumptions a loaded runner did not share: a cancellation case bounded by a 250 ms wall-clock deadline failed a pull request's run after passing locally and on its branch, and each such hazard cost a full CI round to find.
@@ -28,9 +29,9 @@ Commits made on GitHub bypass the local pre-push check.
 
 - `main` is protected: a merge into it requires every job of the CI workflow — its one `quality` job — and the artifact-policy status to have passed on the pull request's head, with no requirement that the branch be up to date with `main`, so a green run stands until the branch itself changes.
 - A pull request merges with a merge commit by GitHub's auto-merge once its checks pass, the maintainer having asked for the merge when the pull request was ready, so no interval stands between green and merged for `main` to move in.
-- The CI workflow runs for a push to `main` and for every pull request, one run per pull-request head: a push to the branch cancels the run of the head it supersedes, while a push to `main` cancels nothing, so every commit on `main` keeps the run the release workflow reads.
+- The CI workflow runs for a push to `main` and for every pull request, one run per pull-request head: a push to the branch cancels the run of the head it supersedes, while a push to `main` cancels nothing, so every merge has its combined result checked.
   A branch push no longer starts a run of its own beside its pull request's.
-- The matrix is left alone: the workflow has no macOS matrix, its one `quality` job running on Linux for every event, so a pull request already runs the whole matrix and no reduced pull-request matrix or nightly run is needed.
+- The workflow has no matrix: its one `quality` job runs on Linux for every event.
 - A base branch is never deleted while a pull request still targets it: deleting a base that has not merged closes the pull requests stacked on it.
 - Before pushing, the contributor or maintainer runs the pre-push check for conflict markers, outgoing commit messages, spec lint and TypeScript type checking, in that order.
 - A shared Node.js validator checks outgoing commits locally and validates introduced commits, PR text and release notes in trusted workflows.
@@ -46,5 +47,5 @@ Commits made on GitHub bypass the local pre-push check.
 - `continuous-integration` scopes CI to pushes to `main` and pull requests, with one run per pull-request head.
   It defines the merge rule, the pre-push check, the pull-request commit-message gate and the suites' determinism.
   Its merge-gate audit covers the triggers, cancellation, the required statuses, conflict markers and both paths through the commit-message check.
-- A branch pushed without a pull request, and a tag, no longer run CI; the release workflow still finds the run of the push to `main` that carried the tagged commit.
+- A branch pushed without a pull request runs no CI.
 - The repository's branch protection — the up-to-date requirement turned off — and its auto-merge setting are the operator's to set; the record names them so a person can check them against the specs.

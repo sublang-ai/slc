@@ -1,0 +1,56 @@
+name: Full Checks
+
+# Everything a release must pass, on the calling commit (continuous-integration-15).
+# Dispatch it to run the checks without releasing.
+on:
+  workflow_call:
+    outputs:
+      sha256:
+        description: SHA-256 of the checked package in the `package` artifact
+        value: ${{ jobs.full-checks.outputs.sha256 }}
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  full-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      sha256: ${{ steps.package.outputs.sha256 }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 25.5.0
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Run the full checks
+        env:
+          CHECKED_PACKAGE: ${{ runner.temp }}/slc.tgz
+        run: npm run release:check
+
+      - name: Record the checked package
+        id: package
+        env:
+          CHECKED_PACKAGE: ${{ runner.temp }}/slc.tgz
+        run: |
+          sha256=$(sha256sum < "$CHECKED_PACKAGE")
+          echo "sha256=${sha256%% *}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the checked package
+        uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: ${{ runner.temp }}/slc.tgz
+          if-no-files-found: error

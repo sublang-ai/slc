@@ -43,6 +43,7 @@
   "scripts": {
     "build": "rm -rf dist && node node_modules/@typescript/native/bin/tsc --project tsconfig.json && cp src/normalize.md src/slc.config.template.yaml dist/",
     "test": "vitest run",
+    "test:fast": "vitest run --exclude test/captain-controller-gate.test.ts --exclude test/compiler-checker-failure.test.ts --exclude test/completion.test.ts --exclude test/controller-contract-producer.test.ts --exclude test/fsm-conformance-gate.test.ts --exclude test/selfhost.test.ts",
     "test:package": "node scripts/test-package.mjs",
     "test:acceptance": "node scripts/test-acceptance.mjs",
     "lint": "eslint .",
@@ -51,11 +52,12 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "verify:definitions": "node scripts/verify-playbook-definitions.mjs",
+    "verify:ci": "node scripts/verify-ci-workflow.mjs",
     "verify:release": "node scripts/verify-release-workflow.mjs",
     "verify:artifacts": "node scripts/verify-artifacts.mjs pipelines/playbook/text2gears.slc text2gears && node scripts/verify-artifacts.mjs pipelines/playbook/gears2fsm.slc gears2fsm && node scripts/verify-artifacts.mjs pipelines/playbook/link.slc link",
     "verify:pins": "node scripts/generate-pins.mjs && git diff --exit-code -- pipelines/playbook/slc.pins.json",
     "verify:demo": "node demo/reference/check.mjs en && node demo/reference/check.mjs zh",
-    "release:check": "npm run format:check && npm run lint && npm run build && npm test && npm run verify:definitions && npm run verify:release && npm run verify:artifacts && npm run verify:pins && npm run verify:demo && npm run test:package",
+    "release:check": "npm run verify:ci && npm run format:check && npm run lint && npm run build && npm test && npm run verify:definitions && npm run verify:release && npm run verify:artifacts && npm run verify:pins && npm run verify:demo && npm run test:package",
     "prepublishOnly": "npm run release:check"
   },
   "devDependencies": {
