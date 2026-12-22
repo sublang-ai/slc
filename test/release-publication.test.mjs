@@ -59,7 +59,7 @@ case "$*" in
     cat registry ;;
   "publish ./slc.tgz --ignore-scripts --provenance --access public --tag $CHANNEL")
     if [ -e npm-refuses ]; then exit 1; fi
-    echo "sha512-$(openssl dgst -sha512 -binary slc.tgz | base64 -w0)" > registry
+    echo "sha512-$(openssl dgst -sha512 -binary slc.tgz | openssl base64 -A)" > registry
     echo "publish $CHANNEL" >> effects ;;
   *) echo "unexpected npm $*" >&2; exit 9 ;;
 esac

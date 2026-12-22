@@ -357,7 +357,7 @@ const verified = step('Verify the checked package');
 assert.equal(verified.env.SHA256, '${{ needs.full-checks.outputs.sha256 }}');
 assert.equal(
   verified.run,
-  'echo "$SHA256  slc.tgz" | sha256sum --check --strict',
+  'echo "$SHA256  slc.tgz" | shasum -a 256 --check --strict',
 );
 for (const candidateStep of publish.steps)
   assert.doesNotMatch(

@@ -95,7 +95,7 @@ jobs:
       - name: Verify the checked package
         env:
           SHA256: ${{ needs.full-checks.outputs.sha256 }}
-        run: echo "$SHA256  slc.tgz" | sha256sum --check --strict
+        run: echo "$SHA256  slc.tgz" | shasum -a 256 --check --strict
 
       - name: Create the release tag
         env:
@@ -128,7 +128,7 @@ jobs:
           fi
           if [ -z "$published" ]; then
             npm publish ./slc.tgz --ignore-scripts --provenance --access public --tag "$CHANNEL"
-          elif [ "$published" = "sha512-$(openssl dgst -sha512 -binary slc.tgz | base64 -w0)" ]; then
+          elif [ "$published" = "sha512-$(openssl dgst -sha512 -binary slc.tgz | openssl base64 -A)" ]; then
             echo "$package is already published from this package."
           else
             echo "::error::$package was published from another package"
