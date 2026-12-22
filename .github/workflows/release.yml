@@ -1,19 +1,32 @@
 name: Release
+run-name: Release ${{ inputs.version }}
 
 on:
-  push:
-    tags: ['v[0-9]*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version in package.json, without a leading v
+        required: true
+        type: string
 
 permissions:
-  contents: write
-  id-token: write
-  actions: read
-  pull-requests: read
+  contents: read
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+# Every job uses the dispatched commit, github.sha.
 jobs:
-  release:
+  prepare:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      channel: ${{ steps.release.outputs.channel }}
 
     steps:
       - name: Check out repository
@@ -23,86 +36,112 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 25.5.0
-          registry-url: https://registry.npmjs.org
-          cache: npm
 
-      - name: Verify tag matches package version
-        run: |
-          TAG="${GITHUB_REF_NAME}"
-          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
-            echo "::error::Release tag $TAG must match vMAJOR.MINOR.PATCH"
-            exit 1
-          fi
-          PACKAGE_VERSION="v$(node -p "require('./package.json').version")"
-          if [ "$TAG" != "$PACKAGE_VERSION" ]; then
-            echo "::error::Tag $TAG does not match package version $PACKAGE_VERSION"
-            exit 1
-          fi
-
-      - name: Require passing CI for this commit
+      - name: Check that the version can be released
+        id: release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/release-source-guard.mjs
-
-      - name: Upgrade npm for trusted publishing
-        run: npm install -g npm@11.8.0
-
-      - name: Install locked dependencies
-        run: npm ci
-
-      - name: Run release checks
-        run: npm run release:check
-
-      - name: Extract release notes
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          awk -v ver="$VERSION" '
-            /^## \[/ { if (found) exit; if ($0 == "## [" ver "]" || index($0, "## [" ver "] -")) found=1; next }
-            found { print }
-          ' CHANGELOG.md > /tmp/release-notes.md
-          if ! [ -s /tmp/release-notes.md ] || ! grep -q '[^[:space:]]' /tmp/release-notes.md; then
-            echo "::error::No release notes found for version $VERSION"
-            exit 1
-          fi
+          VERSION: ${{ inputs.version }}
+        run: node scripts/prepare-release.mjs release-notes.md
 
       - name: Check release source and prepared notes
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/artifact-policy.mjs release-file "$(git rev-parse HEAD)" /tmp/release-notes.md
+        run: node scripts/artifact-policy.mjs release-file "$GITHUB_SHA" release-notes.md
 
-      - name: Detect an already published version
-        id: npm_version
+      - name: Upload the checked notes
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+
+  full-checks:
+    needs: prepare
+    uses: ./.github/workflows/full-checks.yml
+
+  # Each step completes or confirms its own effect, so re-running the failed
+  # job finishes a partial release.
+  publish:
+    needs: [prepare, full-checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+
+    steps:
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 25.5.0
+          registry-url: https://registry.npmjs.org
+
+      - name: Upgrade npm for trusted publishing
+        run: npm install -g npm@11.8.0
+
+      - name: Download the checked package
+        uses: actions/download-artifact@v8
+        with:
+          name: package
+
+      - name: Download the checked notes
+        uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+
+      - name: Verify the checked package
+        env:
+          SHA256: ${{ needs.full-checks.outputs.sha256 }}
+        run: echo "$SHA256  slc.tgz" | sha256sum --check --strict
+
+      - name: Create the release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          PACKAGE_NAME=$(node -p "require('./package.json').name")
-          VERSION="${GITHUB_REF_NAME#v}"
-          if output=$(npm view "${PACKAGE_NAME}@${VERSION}" version --json 2>&1); then
-            if printf '%s' "$output" | grep -q '[^[:space:]]'; then
-              echo "published=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "published=false" >> "$GITHUB_OUTPUT"
-            fi
-          elif printf '%s' "$output" | grep -q 'E404'; then
-            echo "published=false" >> "$GITHUB_OUTPUT"
+          if gh api --silent "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"; then
+            echo "Created $TAG at $GITHUB_SHA."
           else
-            printf '%s\n' "$output"
-            echo "::error::Could not determine whether ${PACKAGE_NAME}@${VERSION} is published"
-            exit 1
+            tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)
+            if [ "$tagged" != "$GITHUB_SHA" ]; then
+              echo "::error::$TAG names $tagged, not $GITHUB_SHA"
+              exit 1
+            fi
+            echo "$TAG already names $GITHUB_SHA."
           fi
 
       - name: Publish to npm with trusted OIDC
-        if: steps.npm_version.outputs.published == 'false'
-        run: npm publish --ignore-scripts --provenance --access public --tag "$(node --input-type=module -e 'import { releaseChannel } from "./scripts/release-source-guard.mjs"; import { readFileSync } from "node:fs"; console.log(releaseChannel(process.env.GITHUB_REF_NAME, JSON.parse(readFileSync("package.json", "utf8")).version));')"
-
-      - name: Skip the already published version
-        if: steps.npm_version.outputs.published == 'true'
-        run: echo "The tagged version is already on the registry (maintainer-published first version or a re-run tag); skipping publish and continuing to the GitHub release."
+        env:
+          CHANNEL: ${{ needs.prepare.outputs.channel }}
+        run: |
+          package="@sublang/slc@${TAG#v}"
+          if ! published=$(npm view "$package" dist.integrity 2> npm-view.log); then
+            if ! grep -q E404 npm-view.log; then
+              cat npm-view.log
+              echo "::error::Could not determine whether $package is published"
+              exit 1
+            fi
+            published=
+          fi
+          if [ -z "$published" ]; then
+            npm publish ./slc.tgz --ignore-scripts --provenance --access public --tag "$CHANNEL"
+          elif [ "$published" = "sha512-$(openssl dgst -sha512 -binary slc.tgz | base64 -w0)" ]; then
+            echo "$package is already published from this package."
+          else
+            echo "::error::$package was published from another package"
+            exit 1
+          fi
 
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "Release $GITHUB_REF_NAME already exists; leaving it unchanged."
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release $TAG already exists; leaving it unchanged."
           else
-            gh release create "$GITHUB_REF_NAME" $([[ "$GITHUB_REF_NAME" == *-rc.* ]] && echo --prerelease) --title "$GITHUB_REF_NAME" --notes-file /tmp/release-notes.md
+            gh release create "$TAG" --verify-tag $([[ "$TAG" == *-rc.* ]] && echo --prerelease) --title "$TAG" --notes-file release-notes.md
           fi

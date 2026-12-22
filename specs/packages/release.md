@@ -6,8 +6,8 @@
 ## Intent
 
 This package defines the workflow for publishing `@sublang/slc` to npm, creating the corresponding GitHub release, and verifying the publishable package and release machinery.
-It covers versioning and changelog policy, tag-triggered trusted publication, the package contract, pre-release preparation, deterministic package smoke, and the opt-in installed-package acceptance gate.
-Essential project-specific references are `slc`, this project's compiler CLI; `release.yml`, the tag-triggered GitHub Actions workflow; and `release:check`, the credential-free publication gate.
+It covers versioning and changelog policy, dispatched trusted publication, the package contract, pre-release preparation, deterministic package smoke, and the opt-in installed-package acceptance gate.
+Essential project-specific references are `slc`, this project's compiler CLI; `release.yml`, the GitHub Actions workflow a maintainer dispatches to release; `full-checks.yml`, the workflow it calls to run the full checks; and `release:check`, the credential-free command holding those checks.
 
 ## External Behavior
 
@@ -39,26 +39,31 @@ The changelog shall group entries under the headings `Added`, `Changed`, `Deprec
 
 #### release-6
 
-A stable release shall be triggered by pushing a git tag matching `vMAJOR.MINOR.PATCH`.
+A release shall start only when a maintainer dispatches the release workflow with the version to release, with no workflow started by a pushed tag ([DR-073](../decisions/073-release-what-was-checked.md)).
 
 #### release-7
 
-When a stable release tag is pushed, the GitHub release workflow shall execute the release process and applicable idempotency outcomes:
+When a release is dispatched, the release workflow shall complete these stages in order on the dispatched commit, one release at a time, starting a stage only after every earlier one has succeeded ([DR-073](../decisions/073-release-what-was-checked.md)):
 
-| Process case | Required outcome |
+| Stage | Required outcome |
 | --- | --- |
-| Baseline ordered process | Verify the tag against `package.json`; require the CI workflow for the tagged commit on `main` to have concluded successfully; install the locked dependency closure; run the release checks including package smoke; extract the matching changelog section into a file; check the exact source and prepared notes [[release-32](#release-32)]; determine whether the tagged package version already exists; publish when needed; and create the GitHub release from the extracted notes when missing. |
-| Tagged version is absent from the registry | Publish the package with lifecycle scripts disabled only after the same `release:check` has completed in the workflow without registry credentials, so final publication cannot expose credentials to validation. |
-| Tagged version is already on the registry because a maintainer published the first version or a tag is rerun | Skip package publication and continue to the GitHub release step. |
-| The corresponding GitHub release already exists | Leave it unchanged, so rerunning the tag completes idempotently. |
+| Prepare | Refuse a version that is malformed, differs from `package.json`, has no changelog section directly below an empty `[Unreleased]`, or is already released on GitHub; a stable version not dispatched from `main`; a candidate version outside its lane [[release-30](#release-30)]; a tag at another commit; and a version on npm without its tag. Check the source and the notes taken from that section [[release-32](#release-32)]. |
+| Check | Run the full checks [[continuous-integration-15](continuous-integration.md#continuous-integration-15)], and pass on the package they verified [[release-12](#release-12)] with its SHA-256. |
+| Tag | Verify the package against that SHA-256, then create the tag `v<version>` at the commit, accepting an existing tag there and refusing one at another commit without moving it. |
+| Publish to npm | Publish the verified package without rebuilding it and with lifecycle scripts disabled, accepting a version already published from the same bytes and refusing one published from others. |
+| Release on GitHub | Create the release from the checked notes, leaving an existing release unchanged. |
+
+- A stage that fails publishes nothing further, and a failure before the tag stage leaves no tag.
+- Re-running the failed stage finishes a partial release.
+- Only the job holding the tag and publication stages has write permission or can request an npm identity.
 
 #### release-32
 
-When preparing a GitHub release, the tag workflow shall check the exact source commit and prepared notes before publishing to npm or GitHub:
+When preparing a release, the release workflow shall check the exact source commit and prepared notes before running the full checks:
 
 - Require GitHub to verify the source signature, and check its commit message against the AI attribution rules [[git-4](git.md#git-4)] [[git-7](git.md#git-7)] [[git-8](git.md#git-8)].
 - Check the prepared notes for AI credits, attribution footers and agent session metadata or links under the same rules.
-- Fail publication when verification evidence is unavailable or any check fails.
+- Refuse the release when verification evidence is unavailable or any check fails.
 
 #### release-33
 
@@ -70,9 +75,9 @@ When npm publication is established for `@sublang/slc`, the project shall apply 
 
 | Publication case | Required outcome |
 | --- | --- |
-| The tag workflow publishes. | Use OIDC trusted publishing with `--provenance`, with no static registry token in workflow configuration or repository Actions secrets. |
+| The release workflow publishes. | Use OIDC trusted publishing with `--provenance`, with no static registry token in workflow configuration or repository Actions secrets. |
 | The package does not yet exist, so npm cannot configure its trusted publisher [[3]]. | A maintainer performs the first publication from an interactive `npm login` session protected by the same `prepublishOnly` release gate. |
-| The first publication has completed and the next release tag has not yet been pushed. | Configure `sublang-ai/slc` with `release.yml` as the package's trusted GitHub Actions publisher, for example `npm trust github @sublang/slc --repo sublang-ai/slc --file release.yml`, using the bare workflow filename rather than its repository path. |
+| The first publication has completed and the release workflow has not yet published. | Configure `sublang-ai/slc` with `release.yml` as the package's trusted GitHub Actions publisher, for example `npm trust github @sublang/slc --repo sublang-ai/slc --file release.yml`, using the bare workflow filename rather than its repository path. |
 
 #### release-9
 
@@ -107,8 +112,8 @@ When publication validation is configured, the project shall apply the correspon
 | Publication path | Release-gate outcome |
 | --- | --- |
 | Manual publication | Run `release:check` through the package's `prepublishOnly` lifecycle. |
-| Tag-workflow publication | Run the same `release:check` explicitly, then invoke npm with lifecycle scripts disabled so registry credentials cannot reach validation. |
-| `release:check` execution | Run formatting, lint, build, tests, immutable Playbook-definition verification, release-workflow verification, reviewed-artifact verification, reproducible pin verification, the English and Chinese demo reference checks [[continuous-integration-5](continuous-integration.md#continuous-integration-5)], and the installed-tarball smoke. |
+| Release-workflow publication | Run the same `release:check` in the full checks, without registry credentials, then publish the package it verified with lifecycle scripts disabled. |
+| `release:check` execution | Run CI-workflow verification, formatting, lint, build, the whole test suite, immutable Playbook-definition verification, release-workflow verification, reviewed-artifact verification, reproducible pin verification, the English and Chinese demo reference checks [[continuous-integration-5](continuous-integration.md#continuous-integration-5)], and the installed-tarball smoke, which hands over the tarball it verified where `CHECKED_PACKAGE` names a file. |
 
 #### release-21
 
@@ -128,19 +133,19 @@ When the package build runs, it shall remove any previously generated output bef
 
 #### release-13
 
-When preparing a stable release tag, the developer or agent shall complete the checklist for every applicable case:
+When preparing a stable release, the developer or agent shall complete the checklist for every applicable case:
 
 | Preparation case | Required checklist |
 | --- | --- |
-| Every release tag | Verify that all release checks pass from a clean locked install, the changelog and package version name the release, all changes are committed and pushed to `main`, the publishable tarball contains only intended production files, and CI is green for the release commit. |
-| The release changes compiler execution behavior | Run the opt-in local acceptance gate [[release-17](#release-17)] before tagging. |
-| The first tag | Perform the interactive first publication and configure the trusted publisher required by [[release-8](#release-8)]. |
+| Every release | Before dispatching it, verify that the changelog and package version name the release, all changes are merged into `main`, and the publishable tarball contains only intended production files. |
+| The release changes compiler execution behavior | Run the opt-in local acceptance gate [[release-17](#release-17)] before dispatching the release. |
+| The first release | Perform the interactive first publication and configure the trusted publisher required by [[release-8](#release-8)]. |
 
 ### Local acceptance
 
 #### release-17
 
-Where a maintainer prepares a release tag, when the opt-in local acceptance gate runs, the gate shall execute every selected stage and applicable outcome while remaining outside continuous integration and the [[release-13](#release-13)] release checks because it spends real model calls:
+Where a maintainer prepares a release [[release-13](#release-13)], when the opt-in local acceptance gate runs, the gate shall execute every selected stage and applicable outcome while remaining outside the merge checks and the full checks [[continuous-integration-15](continuous-integration.md#continuous-integration-15)] because it spends real model calls:
 
 | Gate case | Required outcome |
 | --- | --- |
@@ -176,7 +181,7 @@ When compiler-changing release acceptance runs against a freshly packed candidat
 
 When a same-repository branch candidate is published for pre-merge delivery acceptance, the publisher shall use a distinct candidate lane under [DR-068](../decisions/068-standalone-compilation-environment.md):
 
-- a unique SemVer `MAJOR.MINOR.PATCH-rc.N` package version, a matching immutable candidate source/tag identity, passing checks for that exact branch/PR head, and no requirement that the candidate already be merged into `main`;
+- a unique SemVer `MAJOR.MINOR.PATCH-rc.N` package version, a matching immutable candidate source/tag identity, dispatch at the current head of an open same-repository pull request into `main`, the full checks passed on that head [[release-7](#release-7)], and no requirement that the candidate already be merged into `main`;
 - an explicit non-`latest` npm dist-tag, provenance, public scoped-package access and the existing trusted OIDC publication authority, with no stable-tag publication or stable GitHub release as a side effect;
 - ordinary build, package, dependency-audit and credential-free gates retained, with the stable-only `main` and final stable preparation-record requirements confined to stable publication;
 - coordinated candidate dependencies naming the exact intended Cligent/Playbook candidate versions where needed, recorded separately from stable caret-range policy, with no checkout path, workspace link or manual SDK installation in the registry consumer;
@@ -209,21 +214,35 @@ Where the built tarball is installed with npm's normal peer resolution into isol
 
 #### release-16
 
-Where the release workflow can publish a package version, when deterministic publication acceptance runs, the check shall require one trusted-OIDC publish step with no static registry credential [[release-8](#release-8)] and public access [[release-9](#release-9)], reject every static-secret or additional publication path, and require lifecycle scripts to remain disabled for the publication command in CI while the prepublish release gate remains configured [[release-12](#release-12)].
+Where the release workflow can publish a package version, when deterministic publication acceptance runs, the check shall require one trusted-OIDC publish step in the only job that can request an identity token [[release-7](#release-7)], with public access [[release-9](#release-9)] and no static registry credential [[release-8](#release-8)], reject every static-secret or additional publication path, and require lifecycle scripts to remain disabled for the publication command in CI while the prepublish release gate remains configured [[release-12](#release-12)].
 
 #### release-20
 
-Where the repository contains its release manifest, changelog, tag workflow, and acceptance entry point, when the deterministic repository release audit runs, the audit shall verify every release-contract area against the committed files:
+Where the repository contains its release manifest, changelog, release and full-check workflows, and acceptance entry point, when the deterministic repository release audit runs, the audit shall verify every release-contract area against the committed files:
 
 | Contract area | Required assertion |
 | --- | --- |
 | Version policy | The manifest version is strict `MAJOR.MINOR.PATCH` and the changelog declares Semantic Versioning [[release-1](#release-1)]. |
 | Stable demo dependencies | The demo requires the current SLC caret range and the same Playbook range as the compiler's peer [[release-34](#release-34)]. |
-| Changelog format | The changelog declares Keep a Changelog [[release-3](#release-3)], keeps `[Unreleased]` first and requires it to be empty in tag context before the manifest's dated release section with a complete comparison-link chain [[release-4](#release-4)], and uses only the allowed change-group headings in required order [[release-5](#release-5)]. |
-| Tag trigger and workflow | The workflow selects release tags and strictly validates `vMAJOR.MINOR.PATCH` [[release-6](#release-6)], then in order checks the tag against the manifest, requires successful `main` CI for the tagged commit, installs the lock, runs `release:check`, extracts versioned notes, validates the source signature and notes against the shared policy [[release-32](#release-32)], handles an existing registry version, and creates at most one idempotent GitHub release [[release-7](#release-7)] whose publication and edits invoke the release text audit [[release-33](#release-33)]. |
-| Release gates | `prepublishOnly` invokes `release:check`; the explicit release-check closure contains every required check; the workflow runs that gate before lifecycle-disabled publication [[release-12](#release-12)]; and the opt-in live acceptance entry remains separately invocable for compiler-changing release preparation [[release-13](#release-13)]. |
+| Changelog format | The changelog declares Keep a Changelog [[release-3](#release-3)], keeps `[Unreleased]` first before the manifest's dated release section with a complete comparison-link chain [[release-4](#release-4)], and uses only the allowed change-group headings in required order [[release-5](#release-5)]. |
+| Trigger and source | Only a dispatch naming a version starts the release workflow, no workflow runs on a pushed tag [[release-6](#release-6)], and every release checkout takes the dispatched commit [[release-7](#release-7)]. |
+| Release stages | Preparation, the full checks and publication depend on each other in that order with no condition or tolerated failure, and only publication can write [[release-7](#release-7)]. The source and notes are checked before the full checks [[release-32](#release-32)]. The package digest reaches the job that creates the tag, publishes to npm and creates the release, in that order and without a rebuild [[release-7](#release-7)]. Release publication and edits invoke the release text audit [[release-33](#release-33)]. |
+| Preparation outcomes | Preparation accepts a new stable version, an authorized candidate [[release-30](#release-30)] and a release resuming at its tagged commit, and refuses every case its stage lists [[release-7](#release-7)]. |
+| Release gates | `prepublishOnly` invokes `release:check`; the explicit release-check closure contains every required check; the full checks run that gate before lifecycle-disabled publication [[release-12](#release-12)]; and the opt-in live acceptance entry remains separately invocable for compiler-changing release preparation [[release-13](#release-13)]. |
 | Clean build | The build command removes generated output before invoking the compiler [[release-19](#release-19)]. |
 | Acceptance isolation | The opt-in acceptance entry binds the installed Playbook host's shared configuration root, session state home, and superseded configuration path to its own scratch tree, writes its configuration under that configuration root, and passes those homes to the host invocation [[release-17](#release-17)]. |
+
+#### release-35
+
+Where the publishing job's own steps run over a temporary Git repository with substitute GitHub and npm commands, when release publication acceptance runs, the suite shall verify each case of the tag and publication stages [[release-7](#release-7)]:
+
+| Case | Required outcome |
+| --- | --- |
+| A stable or candidate version, run twice | The tag at the checked commit, one npm publication in its channel and one GitHub release, in that order and none repeated. |
+| A package whose digest differs, or no recorded digest | A refusal before the tag. |
+| The tag at another commit | A refusal that leaves the tag in place and publishes nothing. |
+| An npm publication that failed after the tag | The same steps run again finish the release. |
+| The version on npm from other bytes, or an unreadable registry | A refusal before the GitHub release. |
 
 ### Installed-package acceptance
 
