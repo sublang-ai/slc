@@ -41,9 +41,11 @@ const coreSemver =
 // Only a dispatch naming the version starts a release (release-6).
 for (const file of await readdir(new URL('.github/workflows/', repoRoot))) {
   const { on } = parse(await readProjectFile(`.github/workflows/${file}`));
-  if (on?.push !== undefined)
+  const events =
+    typeof on === 'string' || Array.isArray(on) ? [on].flat() : Object.keys(on);
+  if (events.includes('push'))
     assert.deepEqual(on.push, { branches: ['main'] }, `${file} runs on a tag`);
-  assert.equal(on?.create, undefined, `${file} runs on a tag`);
+  assert.ok(!events.includes('create'), `${file} runs on a tag`);
 }
 assert.deepEqual(Object.keys(workflow.on), ['workflow_dispatch']);
 assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), [
@@ -239,6 +241,11 @@ assert.deepEqual(preparation.env, {
   GH_TOKEN: '${{ github.token }}',
   VERSION: '${{ inputs.version }}',
 });
+assert.deepEqual(prepare.outputs, {
+  tag: `\${{ steps.${preparation.id}.outputs.tag }}`,
+  channel: `\${{ steps.${preparation.id}.outputs.channel }}`,
+});
+assert.deepEqual(publish.env, { TAG: '${{ needs.prepare.outputs.tag }}' });
 assert.equal(releaseChannel('1.2.3'), 'latest');
 assert.equal(releaseChannel('1.2.3-rc.1'), 'rc-global-cli');
 for (const version of ['v1.2.3', '01.2.3', '1.2.3-beta.1', '1.2.3-rc.01'])
@@ -328,10 +335,9 @@ assert.equal(
 
 // The published bytes are the package the full checks verified (release-7).
 const checkedPackage = '${{ runner.temp }}/slc.tgz';
-assert.equal(
-  step('Run the full checks', fullSteps).env.CHECKED_PACKAGE,
-  checkedPackage,
-);
+assert.deepEqual(step('Run the full checks', fullSteps).env, {
+  CHECKED_PACKAGE: checkedPackage,
+});
 const digest = step('Record the checked package', fullSteps);
 assert.equal(digest.env.CHECKED_PACKAGE, checkedPackage);
 assert.match(digest.run, /sha256sum < "\$CHECKED_PACKAGE"/);

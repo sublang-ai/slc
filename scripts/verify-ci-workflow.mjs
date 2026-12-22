@@ -86,6 +86,7 @@ const auditGate = (gateWorkflow, jobName, orderedSteps) => {
     'needs',
     'strategy',
     'continue-on-error',
+    'concurrency',
     'defaults',
   ]) {
     assert.equal(
@@ -140,6 +141,12 @@ const fullSteps = auditGate(fullChecks, 'full-checks', [
   'Run the full checks',
   'Record the checked package',
   'Upload the checked package',
+]);
+// A called workflow sharing its caller's concurrency group would deadlock.
+assert.equal(fullChecks.concurrency, undefined);
+assert.deepEqual(Object.keys(fullChecks.on), [
+  'workflow_call',
+  'workflow_dispatch',
 ]);
 const step = (name) => steps.find((candidate) => candidate.name === name);
 const fullStep = (name) =>
@@ -205,6 +212,11 @@ assert.equal(fullStep('Run the full checks').run, 'npm run release:check');
 
 // The full checks run every command the quality job runs (continuous-integration-15):
 // expand both through the package scripts, then compare the commands themselves.
+assert.doesNotMatch(
+  workflowSource,
+  /^\s*env:/m,
+  'an environment would make a quality command differ from the full one',
+);
 const commandsOf = (source) =>
   source
     .split(/&&|\n/)
@@ -228,7 +240,7 @@ const fullCommands = new Set(runCommands(fullSteps));
 for (const command of runCommands(steps)) {
   // Leaving files out of the whole suite leaves a part of it.
   const contained = command.replace(
-    /^(vitest run)(?: --exclude [\w./-]+)+$/,
+    /^(vitest run)(?: --exclude test\/[\w-]+\.test\.(?:ts|mjs))+$/,
     '$1',
   );
   assert.ok(

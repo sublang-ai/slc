@@ -40,7 +40,7 @@ Commits made on GitHub bypass the local pre-push check.
 
 ## Consequences
 
-- A red test on `main` blocks every merge until `main` is fixed, which is what keeps `main` green: a fix for `main` is a pull request like any other, and it merges once its own checks pass.
+- A red merge check on `main` blocks every merge until `main` is fixed, which is what keeps those checks green: a fix for `main` is a pull request like any other, and it merges once its own checks pass.
 - The artifact-policy status checks PR text on edits independently of CI.
   The operator adds the status to the required checks for `main`.
 - `git` defines the credit, trailer and session-link rules and the shared check over a commit range.
