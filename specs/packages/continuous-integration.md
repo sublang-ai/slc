@@ -96,7 +96,7 @@ When a contributor or maintainer is about to push a branch, they shall push only
 When a pull request opens, reopens, changes head, is edited or closes, the artifact policy shall inspect the current title, description and introduced commit messages using the shared attribution rules [[git-4](git.md#git-4)] [[git-7](git.md#git-7)] [[git-8](git.md#git-8)]:
 
 - Run trusted code from the default branch without executing pull-request code or repeating package CI.
-- Reject AI credits in pull-request text as well as prohibited session metadata, links and footers.
+- Reject AI credits in pull-request text as well as prohibited session metadata, links and footers, except that a description may carry AI attribution footers ([DR-060](../decisions/060-merge-on-green.md)).
 - For `main`, report `artifact-policy` on the checked head after checking every open pull request into `main` sharing that head.
 - Recheck the old head after a synchronization or removal from the default-branch group.
 - For an open pull request into another base, use a pull-request-specific status.
@@ -143,4 +143,4 @@ When the merge-gate audit checks commit-message enforcement in a temporary Git r
 
 - For an existing remote-tracking branch, a new branch and an explicit base, `npm run prepush` reaches spec lint with violations confined to the base history and refuses a bad outgoing commit before lint, naming the commit and offending line [[continuous-integration-10](#continuous-integration-10)].
 - An unavailable default or explicit base stops `npm run prepush` before lint [[continuous-integration-10](#continuous-integration-10)].
-- The PR policy checks out the trusted default branch, runs on PR edits and reports status independently of the package CI job [[continuous-integration-13](#continuous-integration-13)].
+- The PR policy checks out the trusted default branch, runs on PR edits and reports status independently of the package CI job, and accepts an AI attribution footer in a description but not in a title [[continuous-integration-13](#continuous-integration-13)].

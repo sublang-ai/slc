@@ -5,7 +5,7 @@
 
 ## Status
 
-Accepted (2026-10-23); revised (2026-12-12).
+Accepted (2026-10-23); revised (2026-12-22).
 Amended by [DR-073](073-release-what-was-checked.md).
 
 ## Context
@@ -36,6 +36,8 @@ Commits made on GitHub bypass the local pre-push check.
 - Before pushing, the contributor or maintainer runs the pre-push check for conflict markers, outgoing commit messages, spec lint and TypeScript type checking, in that order.
 - A shared Node.js validator checks outgoing commits locally and validates introduced commits, PR text and release notes in trusted workflows.
   AI credits must name the versioned model that actually ran.
+- A pull request description may carry AI attribution footers: it enters no commit or release, and agent tools add such a footer on every edit, so rejecting it blocks merges without protecting history.
+  Titles, which become merge commit messages, and the rest of the description keep the release notes' rules.
 - A suite is deterministic by construction: it takes no order from Git's listings or a directory listing but sorts both sides or reads the order its subject promises, bounds no step by wall-clock time but by the event the behavior names, counts no tool's calls exactly but asserts where they went, and scripts a fault to outlast every call that may consume it before the call under test.
 
 ## Consequences
