@@ -255,6 +255,23 @@ describe('format checks follow the format (DR-075)', () => {
       expect(calls).toEqual(['text2gears', 'optimize']);
     });
 
+    it('resumes a stopped pass against the Source the run checked it against (incremental-compilation-34)', async () => {
+      const failed = await runSlc(['flow', source], deps(writing(artifacts)));
+      const resume = `resume from the last accepted target with: slc flow.optimize ${join(root, 'task.flow', 'task.gears.raw.md')} -o ${join(root, 'task.flow', 'task.gears.md')} --against ${source}`;
+      expect(failed.diagnostics).toContain(resume);
+      const argv = resume.slice(resume.indexOf('slc ') + 4).split(' ');
+      const replayed = await runSlc(argv, deps(writing(artifacts)));
+      expect(replayed.ok).toBe(false);
+      expect(replayed.diagnostics.join('\n')).toContain(FINDING);
+      const repaired = await runSlc(
+        argv,
+        deps(writing({ ...artifacts, optimize: CONSERVANT })),
+      );
+      expect(repaired, JSON.stringify(repaired.diagnostics)).toMatchObject({
+        ok: true,
+      });
+    });
+
     it('checks the pass against the normalized Source of a raw input', async () => {
       const raw = join(root, 'task.txt');
       await writeFile(raw, 'Do the work, then repeat the workflow.\n');
@@ -298,6 +315,106 @@ describe('format checks follow the format (DR-075)', () => {
       expect(standalone, JSON.stringify(standalone.diagnostics)).toMatchObject({
         ok: true,
       });
+    });
+  });
+
+  describe('the file a pass run alone is checked against (pipeline-46)', () => {
+    const SOURCE =
+      'Repeat the workflow.\n\n```markdown\nDo the work exactly as authored.\n```\n';
+    const ALTERED =
+      '# Task\n\n### TASK-1\n\nWhen work starts, Captain shall act:\n\n> Do the work roughly as authored.\n\nResults:\n- `done`: The work completed.\n';
+    let text: string;
+    let gears: string;
+    beforeEach(async () => {
+      await phase('text2gears', TEXT, GEARS_MD);
+      await phase('optimize', GEARS_MD, GEARS_MD);
+      await phase('gears2fsm', GEARS_MD, FSM_TS);
+      await phase('tidy', FSM_TS, FSM_TS);
+      await phase('fsm2output', FSM_TS, ['output', '.md']);
+      await phase('polish', ['output', '.md'], ['output', '.md']);
+      text = join(root, 'authored.md');
+      gears = join(root, 'task.gears.md');
+      await writeFile(text, SOURCE);
+      await writeFile(gears, ALTERED);
+    });
+
+    it('checks a gears pass for Source fidelity against the named Source', async () => {
+      const result = await runSlc(
+        ['flow.optimize', gears, '--against', text],
+        deps(writing({ optimize: ALTERED })),
+      );
+      expect(result.ok).toBe(false);
+      expect(result.diagnostics.join('\n')).toContain(
+        'source instruction fragment at line 3 was dropped or changed',
+      );
+      expect(calls).toEqual(['optimize']);
+    });
+
+    it('checks an fsm pass against the named GEARS in place of its sibling', async () => {
+      const named = join(root, 'elsewhere.md');
+      const input = join(root, 'task.fsm.ts');
+      await writeFile(named, FSM_GEARS);
+      await writeFile(input, fsm());
+      const stated: (string | undefined)[] = [];
+      const result = await runSlc(['flow.tidy', input, '--against', named], {
+        ...deps(writing({})),
+        executor: {
+          async run(request) {
+            stated.push(request.outputContract);
+            if (request.kind === 'compile')
+              await writeFile(
+                request.target,
+                fsm(false, 'Carry out <boss-intent> at once.'),
+              );
+            return { status: 'ok' };
+          },
+        },
+      });
+      expect(result.ok).toBe(false);
+      expect(result.diagnostics.join('\n')).toContain('TASK-1');
+      expect(stated[0]).toContain(`'check' 'fsm' '${named}'`);
+    });
+
+    it.each([
+      {
+        refused: 'a path that is not a file',
+        argv: () => ['flow.optimize', gears, '--against', join(root, 'absent')],
+        names: 'absent',
+      },
+      {
+        refused: 'a pass of the reserved slc meta-pipeline',
+        argv: () => ['slc.optimize', gears, '--against', text],
+        names: '--against is not valid for pass "optimize"',
+      },
+      {
+        refused: 'a pass of a format checked against no other file',
+        argv: () => [
+          'flow.polish',
+          join(root, 'task.output.md'),
+          '--against',
+          text,
+        ],
+        names: '--against is not valid for pass "polish"',
+      },
+      {
+        refused: 'a phase that is not a pass',
+        argv: () => ['flow.text2gears', text, '--against', text],
+        names: '--against is only valid for a pass',
+      },
+      {
+        refused: 'a full invocation',
+        argv: () => ['flow', text, '--against', text],
+        names: '--against is only valid for a single pass invocation',
+      },
+    ])('refuses the option on $refused', async ({ argv, names }) => {
+      await writeFile(join(root, 'task.output.md'), 'output\n');
+      const result = await runSlc(
+        argv(),
+        deps(writing({ optimize: ALTERED, polish: 'output\n' })),
+      );
+      expect(result.ok).toBe(false);
+      expect(result.diagnostics.join('\n')).toContain(names);
+      expect(calls).toEqual([]);
     });
   });
 
@@ -347,6 +464,11 @@ describe('format checks follow the format (DR-075)', () => {
       expect(calls).toEqual(['gears2fsm', 'tidy']);
       expect(stated[0]).toContain(operation(source, canonical));
       expect(stated[0]).not.toContain(`'check' 'fsm' '${raw}'`);
+      // The Source of a `gears`-entry pipeline is no sibling of the FSM, so the
+      // resume line has to name it (incremental-compilation-34).
+      expect(result.diagnostics).toContain(
+        `resume from the last accepted target with: slc flow.tidy ${raw} -o ${canonical} --against ${source}`,
+      );
     });
 
     it('repairs a nonconformant standalone pass output against its GEARS sibling', async () => {
@@ -378,6 +500,41 @@ describe('format checks follow the format (DR-075)', () => {
       expect(await readFile(input, 'utf8')).toBe(fsm());
     });
 
+    it('fails a pass that edits the GEARS it is checked against', async () => {
+      const input = join(root, 'task.fsm.ts');
+      await writeFile(input, fsm());
+      const result = await runSlc(
+        ['flow.tidy', input],
+        deps(
+          writing({ tidy: DRIFTED }, () =>
+            writeFile(source, FSM_GEARS.replace('.\n', ' at once.\n')),
+          ),
+        ),
+      );
+      expect(result.ok).toBe(false);
+      expect(result.diagnostics.join('\n')).toContain(
+        `protected path "${source}" changed during the run`,
+      );
+    });
+
+    it('refuses a standalone pass whose GEARS sibling is malformed', async () => {
+      const input = join(root, 'task.fsm.ts');
+      await writeFile(input, fsm());
+      await writeFile(
+        source,
+        '### TASK-1\n\nWhen work starts, Captain shall act:\n\n> Do the work.\n\nResults:\n- `done`: The work completed.\n\nRepeat the workflow twice.\n',
+      );
+      const result = await runSlc(
+        ['flow.tidy', input],
+        deps(writing({ tidy: fsm() })),
+      );
+      expect(result.ok).toBe(false);
+      expect(result.diagnostics.join('\n')).toContain(
+        `invalid GEARS source: ${source}`,
+      );
+      expect(calls).toEqual([]);
+    });
+
     it('refuses a standalone pass whose GEARS sibling is absent', async () => {
       const input = join(root, 'task.fsm.ts');
       await writeFile(input, fsm());
@@ -388,7 +545,9 @@ describe('format checks follow the format (DR-075)', () => {
       );
       expect(result.ok).toBe(false);
       expect(result.cause?.category).toBe('unverified');
-      expect(result.diagnostics.join('\n')).toContain(source);
+      const report = result.diagnostics.join('\n');
+      expect(report).toContain(source);
+      expect(report).toContain('--against');
       expect(calls).toEqual([]);
     });
 

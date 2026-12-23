@@ -44,7 +44,7 @@ It shall declare:
 
 The linked format shall use a different format token from every accepted object format, even when formats share the same file extension.
 
-Object inputs are ordered and use the declared source format unless the link phase declares additional accepted object formats.
+Object inputs are ordered and use the declared source format unless the link phase declares additional accepted object formats, which only a direct `.link` invocation can hand it ([DR-075](075-format-checks-follow-the-format.md)).
 The link phase validates object count and compatibility.
 
 Link options are for values that vary per invocation without creating a new target, such as seeds, step limits, log paths, model names, or dry-run flags.

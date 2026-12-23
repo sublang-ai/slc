@@ -115,7 +115,26 @@ describe('parseInvocation single phase (pipeline-9)', () => {
       phase: 'text2gears',
       source: 'src.md',
       output: null,
+      against: null,
     });
+  });
+
+  it('carries --against on a single-phase run and refuses it elsewhere (pipeline-45)', () => {
+    expect(
+      parseInvocation(['flow.tidy', 'a.fsm.ts', '--against', 'a.gears.md']),
+    ).toMatchObject({ kind: 'phase', against: 'a.gears.md' });
+    for (const argv of [
+      ['flow', 'src.md', '--against', 'x'],
+      ['flow', 'src.md', '--link', 'r.ts', '--against', 'x'],
+      ['flow.link', 'a.fsm.ts', 'r.ts', '--against', 'x'],
+      ['playbook', 'src.md', '--complete', '--against', 'x'],
+    ])
+      expect(() => parseInvocation(argv)).toThrow(
+        expect.objectContaining({ code: 'unexpected-flag' }),
+      );
+    expect(() =>
+      parseInvocation(['flow.tidy', 'a', '--against', 'x', '--against', 'y']),
+    ).toThrow(expect.objectContaining({ code: 'duplicate-option' }));
   });
 
   it('rejects --link on a single-phase run', () => {

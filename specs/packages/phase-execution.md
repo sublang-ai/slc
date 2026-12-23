@@ -23,7 +23,7 @@ Essential project-specific references are `slc`, this project's compiler CLI, an
 
 #### phase-execution-1
 
-The slc command shall perform only generic pipeline mechanics, with no phase-specific transformation rules, no phase-specific prompt notes except the required entry-output contract [[self-hosting-18](self-hosting.md#self-hosting-18)], and no phase-specific semantic validators beyond that entry-options gate [[self-hosting-18](self-hosting.md#self-hosting-18)] and the existing artifact-verification gates [[phase-execution-51](#phase-execution-51)], [[phase-execution-53](#phase-execution-53)], [[phase-execution-55](#phase-execution-55)], [[phase-execution-59](#phase-execution-59)], [[phase-execution-60](#phase-execution-60)], [[phase-execution-64](#phase-execution-64)], [[phase-execution-66](#phase-execution-66)], [[phase-execution-73](#phase-execution-73)], [[phase-execution-74](#phase-execution-74)] ([DR-003](../decisions/003-slc-phase-execution.md), [DR-044](../decisions/044-artifact-owned-entry-options.md)).
+The slc command shall perform only generic pipeline mechanics, with no phase-specific transformation rules, no phase-specific prompt notes except the required entry-output contract [[self-hosting-18](self-hosting.md#self-hosting-18)], and no phase-specific semantic validators beyond that entry-options gate [[self-hosting-18](self-hosting.md#self-hosting-18)] and the existing artifact-verification gates [[phase-execution-51](#phase-execution-51)], [[phase-execution-53](#phase-execution-53)], [[phase-execution-55](#phase-execution-55)], [[phase-execution-59](#phase-execution-59)], [[phase-execution-60](#phase-execution-60)], [[phase-execution-64](#phase-execution-64)], [[phase-execution-66](#phase-execution-66)], [[phase-execution-73](#phase-execution-73)], [[phase-execution-74](#phase-execution-74)], [[phase-execution-77](#phase-execution-77)] ([DR-003](../decisions/003-slc-phase-execution.md), [DR-044](../decisions/044-artifact-owned-entry-options.md)).
 
 #### phase-execution-2
 
@@ -137,7 +137,13 @@ Where a compile phase transforms a `text` source into a `gears` target outside t
 
 #### phase-execution-73
 
-Where a full or full-link invocation schedules a format-preserving pass on `gears` [[pipeline-32](pipeline.md#pipeline-32)] after a text-to-GEARS phase gated for Source fidelity [[phase-execution-51](#phase-execution-51)], when the pass's interpreted [[phase-execution-11](#phase-execution-11)] or compiled [[phase-execution-25](#phase-execution-25)] performing agent returns a result, the slc command shall check the pass's current live target for Source fidelity [[verification-25](verification.md#verification-25)] against the Source that text-to-GEARS phase read, keeping that Source protected through the pass's run and checks like the pass's own source [[phase-execution-5](#phase-execution-5)], and dispose of the findings as that phase's are [[phase-execution-51](#phase-execution-51)]; a standalone pass [[pipeline-33](pipeline.md#pipeline-33)] is supplied no Source and carries no Source-fidelity check ([DR-075](../decisions/075-format-checks-follow-the-format.md)).
+Where a format-preserving pass on `gears` [[pipeline-32](pipeline.md#pipeline-32)] runs outside the reserved `slc` meta-pipeline [[self-hosting-2](self-hosting.md#self-hosting-2)], when its interpreted [[phase-execution-11](#phase-execution-11)] or compiled [[phase-execution-25](#phase-execution-25)] performing agent returns a result, the slc command shall check the pass's current live target for Source fidelity [[verification-25](verification.md#verification-25)] against the Source its invocation supplies, keeping that Source protected through the pass's run and checks like the pass's own source [[phase-execution-5](#phase-execution-5)] and disposing of the findings as a text-to-GEARS phase's are [[phase-execution-51](#phase-execution-51)] ([DR-075](../decisions/075-format-checks-follow-the-format.md)):
+
+| Invocation | Source supplied |
+| --- | --- |
+| Full or full-link, the pass scheduled after a text-to-GEARS phase gated for Source fidelity [[phase-execution-51](#phase-execution-51)] | The Source that phase read. |
+| The pass alone [[pipeline-33](pipeline.md#pipeline-33)], naming a file with `--against` [[pipeline-45](pipeline.md#pipeline-45)] | That file. |
+| Any other | None, and the pass carries no Source-fidelity check. |
 
 ### Link-fidelity gate
 
@@ -160,13 +166,17 @@ Where a compile phase transforms a `gears` source into an `fsm` target, when its
 
 #### phase-execution-74
 
-Where a format-preserving pass produces the declared `fsm` format in a pipeline whose compile chain transforms `gears` into `fsm`, when the pass is selected for execution, the slc command shall treat the pass as that format's producer [[phase-execution-55](#phase-execution-55)], taking as its GEARS source the one the producing step used in the same invocation or, when that source is unavailable, the compatible `<basename>.gears.<ext>` sibling [[pipeline-6](pipeline.md#pipeline-6)] ([DR-075](../decisions/075-format-checks-follow-the-format.md)):
+Where a format-preserving pass produces the declared `fsm` format in a pipeline whose compile chain transforms `gears` into `fsm`, when the pass is selected for execution, the slc command shall treat the pass as that format's producer [[phase-execution-55](#phase-execution-55)], taking as its GEARS source the file its invocation names with `--against` [[pipeline-45](pipeline.md#pipeline-45)], otherwise the one the producing step used in the same invocation, otherwise the compatible `<basename>.gears.<ext>` sibling [[pipeline-6](pipeline.md#pipeline-6)], and deciding before it selects an execution strategy or invokes an executor ([DR-075](../decisions/075-format-checks-follow-the-format.md)):
 
 | Case | Required behavior |
 | --- | --- |
-| That GEARS source is absent | Refuse before selecting an execution strategy or invoking an executor, reporting the missing path as unverified evidence [[verification-73](verification.md#verification-73)] with the failed phase and target [[phase-execution-9](#phase-execution-9)]. |
-| Performing context | State the compiler-owned check operation [[verification-75](verification.md#verification-75)] with that GEARS as its GEARS operand, never the pass's own FSM source. |
-| Successful work returned | Apply the producer's checks, dispositions and post-acceptance recheck to the pass's live target against that GEARS [[phase-execution-55](#phase-execution-55)], [[phase-execution-56](#phase-execution-56)], recording the controller completion contract for that target [[verification-88](verification.md#verification-88)] and keeping that GEARS protected through the pass's run and checks like the pass's own source [[phase-execution-5](#phase-execution-5)]. |
+| That GEARS source is not a file | Refuse, reporting the missing path as unverified evidence [[verification-73](verification.md#verification-73)] with the failed phase and target [[phase-execution-9](#phase-execution-9)]. |
+| That GEARS source fails the GEARS contract checks its consumer requires [[phase-execution-60](#phase-execution-60)] | Refuse, reporting the findings as an invalid GEARS source. |
+| Otherwise | State the compiler-owned check operation [[verification-75](verification.md#verification-75)] in the performing context with that GEARS as its GEARS operand, never the pass's own FSM source. |
+
+#### phase-execution-77
+
+Where a format-preserving pass on `fsm` has a GEARS source selected [[phase-execution-74](#phase-execution-74)], when its interpreted or compiled performing agent returns successful work, the slc command shall apply the producer's checks, dispositions and post-acceptance recheck to the pass's live target against that GEARS [[phase-execution-55](#phase-execution-55)], [[phase-execution-56](#phase-execution-56)] and keeping that GEARS protected through the pass's run and checks like the pass's own source [[phase-execution-5](#phase-execution-5)] ([DR-075](../decisions/075-format-checks-follow-the-format.md)).
 
 #### phase-execution-64
 
@@ -406,7 +416,7 @@ Where real TypeScript FSM fixtures enter producer or consumer execution, when th
 
 #### phase-execution-76
 
-Where a fixture pipeline schedules an `fsm` pass after `gears2fsm` over real XState fixtures, when the slc command runs it, the integration suite shall verify that the check operation stated to the pass's agent names the producing step's GEARS and not the pass's FSM source, that a surviving target no longer conformant to that GEARS fails the pass before any link call, that a standalone pass's nonconformant target reaches the same Coder as a numbered `FINDINGS:` correction naming its GEARS sibling's item and is accepted once repaired, that a standalone pass is refused before any executor when that sibling is absent, and that a pass in a pipeline producing `fsm` from another format runs without a stated check operation [[phase-execution-74](#phase-execution-74)].
+Where a fixture pipeline schedules an `fsm` pass after `gears2fsm` over real XState fixtures, when the slc command runs it, the integration suite shall verify that the check operation stated to the pass's agent names the producing step's GEARS and not the pass's FSM source, that a pass run alone is refused before any executor when its GEARS sibling is absent or malformed, and that a pass in a pipeline producing `fsm` from another format runs without a stated check operation [[phase-execution-74](#phase-execution-74)], and that a surviving target no longer conformant to that GEARS fails the pass before any link call, that a pass run alone has its nonconformant target returned to the same Coder as a numbered `FINDINGS:` correction naming its GEARS sibling's item and accepted once repaired, and that a pass editing that GEARS fails naming the changed path [[phase-execution-77](#phase-execution-77)].
 
 ### Continuation input boundary acceptance
 

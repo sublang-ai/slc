@@ -329,6 +329,8 @@ export function usageText(): string {
     '  -o <path>                 final output path override',
     '  --link <target>           link the full-pipeline output to <target>',
     '  --link-option name=value  pass an opaque option to the link phase',
+    '  --against <path>          the file a pass run alone is checked against: the',
+    '                            Source for a gears pass, the GEARS for an fsm pass',
     "  --normalize               rewrite raw input to the entry phase's source form first",
     "  -O, --optimize            run the pipeline's pass phases (the default)",
     '  --no-optimize             run the chain without pass phases',

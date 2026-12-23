@@ -127,6 +127,17 @@ On a full or full-link invocation without `--no-optimize`, the slc command shall
 
 When invoked as `slc <pipeline>.<pass> <source>`, the slc command shall run the named pass alone and write `<art-dir>/<basename>.<format>.opt<ext>` unless `-o <target>` overrides the output path, and shall not overwrite the pass's own source ([DR-003](../decisions/003-slc-phase-execution.md), [DR-013](../decisions/013-normalize-and-pass-phases.md)).
 
+#### pipeline-45
+
+When invoked as `slc <pipeline>.<pass> <source> --against <path>`, the slc command shall hand the pass that file as the one its output is checked against — the Source of a `gears` pass [[phase-execution-73](phase-execution.md#phase-execution-73)], the GEARS of an `fsm` pass [[phase-execution-74](phase-execution.md#phase-execution-74)] — and shall refuse the option in every other invocation ([DR-075](../decisions/075-format-checks-follow-the-format.md)):
+
+| Case | Required behavior |
+| --- | --- |
+| The path is not a file | Refuse before selecting an execution strategy or invoking an executor, reporting the path as unverified evidence [[verification-73](verification.md#verification-73)]. |
+| A pass whose output the slc command checks against no other file, a `gears` pass of the reserved `slc` meta-pipeline included | Refuse before invoking an executor. |
+| A phase that is not a pass | Refuse before invoking an executor. |
+| A full, full-link, direct-link or `--complete` invocation, or a repeated option | Refuse as a usage error. |
+
 #### pipeline-34
 
 When a full or full-link invocation carries `--normalize` or its entry source is a raw input [[pipeline-6](#pipeline-6)], the slc command shall schedule one generic normalization step ahead of the entry phase, driven by the pipeline-agnostic definition shipped with slc, writing `<art-dir>/<basename>.<entry-source-format><entry-source-ext>` as the entry phase's source and supplying the entry-phase definition as a protected read-only reference input [[phase-execution-33](phase-execution.md#phase-execution-33)] ([DR-013](../decisions/013-normalize-and-pass-phases.md), [DR-014](../decisions/014-cwd-output-invocation-defaults-entry-emission.md)).
@@ -189,6 +200,10 @@ When the slc command runs `slc <pipeline> <source> --link <target>` [[pipeline-1
 #### pipeline-44
 
 Where a fixture pipeline's `link.md` declares an object source that differs from its compile chain's exit target by format token, or by extension alone, when the slc command runs the full pipeline with `--link`, each case shall exit non-zero with a diagnostic naming both declarations, invoke no executor, and create no artifact directory, while a direct `.link` invocation handing the same link an object of the chain's exit format still reaches its executor [[pipeline-43](#pipeline-43)].
+
+#### pipeline-46
+
+Where a fixture pipeline schedules a `gears` pass after `text2gears` and an `fsm` pass after `gears2fsm`, when the slc command runs a pass alone with `--against`, the integration suite shall verify that the `gears` pass is checked for Source fidelity against the named Source, that the `fsm` pass is checked against the named GEARS in place of its sibling, and that the option is refused with no executor invoked where the path is not a file, on a pass of the reserved `slc` meta-pipeline, on a pass of a format the slc command checks against no other file, on a phase that is not a pass, and on a full invocation [[pipeline-45](#pipeline-45)].
 
 #### pipeline-27
 

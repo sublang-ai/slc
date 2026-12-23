@@ -292,11 +292,17 @@ a `gears` pass that follows a text-to-GEARS phase is checked against the
 Source that phase read. The output of an `fsm` pass is checked against the
 GEARS its FSM was produced from: the producing step's GEARS in the same
 run, or the `<basename>.gears.<ext>` sibling when the pass runs alone. If
-that GEARS is missing, the pass is refused before any agent runs. A full
-run with `--link` is refused before its first phase unless the compile
-chain's exit format and extension are the ones `link.md` declares as its
-object source
+that GEARS is missing or malformed, the pass is refused before any agent
+runs. A full run with `--link` is refused before its first phase unless the
+compile chain's exit format and extension are the ones `link.md` declares
+as its object source
 ([DR-075](specs/decisions/075-format-checks-follow-the-format.md)).
+
+A pass run alone takes the file to check against from `--against <path>`:
+the Source for a `gears` pass, the GEARS for an `fsm` pass. When a run stops
+at a pass, its resume line includes the option, so resuming keeps the same
+check. Without the option, a `gears` pass run alone is not checked against
+any Source.
 
 FSM coverage checks each declaration locally. A closed script result with no
 accepting transition, for example, fails with the state and result name.

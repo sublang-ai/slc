@@ -397,13 +397,35 @@ async function runSinglePhase(
     onFsmAdvisory,
   };
 
+  if (invocation.against !== null && !phase.pass) {
+    return failure(
+      `--against is only valid for a pass, and "${invocation.phase}" is a phase of pipeline "${invocation.pipeline}"`,
+    );
+  }
+
   if (phase.pass) {
     // A standalone pass run cannot overwrite its own source: it writes the
     // `.opt` sibling unless `-o` relocates it (DR-013).
     const target =
       (invocation.output === null ? null : resolve(cwd, invocation.output)) ??
       join(artDir, `${basename}.${phase.target.format}.opt${phase.target.ext}`);
-    const step = compileStep(pipeline, phase, source, target, checks);
+    // Run alone, a pass is handed the file its output is checked against: the
+    // Source for GEARS, the GEARS for an FSM (DR-075, pipeline-45).
+    const against =
+      invocation.against === null
+        ? undefined
+        : resolve(cwd, invocation.against);
+    const step = compileStep(pipeline, phase, source, target, {
+      ...checks,
+      ...(against === undefined
+        ? {}
+        : { fidelitySource: against, fsmSourceGears: against }),
+    });
+    if (against !== undefined && step.checkReference !== against) {
+      return failure(
+        `--against is not valid for pass "${invocation.phase}" of pipeline "${invocation.pipeline}": slc checks its output against no other file`,
+      );
+    }
     return executeSteps([step], pipeline, deps);
   }
 
@@ -481,7 +503,7 @@ async function runFullLink(
       `pipeline "${invocation.pipeline}" cannot link in a full run: its compile chain exits in ` +
         `format "${exit.format}" (${exit.ext}) but link.md declares its object source as ` +
         `format "${link.source.format}" (${link.source.ext}); declare the chain's exit as the ` +
-        `link's object source, or link the object with ${invocation.pipeline}.link`,
+        `link's object source`,
     );
   }
   const entry = pipeline.phases[0];
@@ -1214,10 +1236,14 @@ interface PhaseStep {
   fsmSourceContinuation?: MechanicalReview;
   /** GEARS contract selected for the supplied FSM's relay check. */
   fsmSourceGears?: string;
-  /** The GEARS an FSM pass's output is checked against; required before it runs. */
-  fsmPassGears?: string;
-  /** Inputs only this step's output checks read, protected like its source. */
-  checkReferences?: readonly string[];
+  /**
+   * The file a pass's output is checked against -- the Source for GEARS, the
+   * GEARS for an FSM (DR-075): required before the pass runs, protected like
+   * its source, and named by its resume line.
+   */
+  checkReference?: string;
+  /** Findings that make {@link checkReference} unusable as that reference. */
+  checkReferenceContract?: MechanicalReview;
   /** Present for a gated `playbook` link step (DR-030, phase-execution-53). */
   linkFidelity?: MechanicalReview;
 }
@@ -1447,7 +1473,7 @@ function compileStep(
   // the GEARS for an FSM (phase-execution-74) -- never its own source.
   const fidelitySource = gated
     ? source
-    : phase.pass && phase.target.format === 'gears'
+    : sourceFidelity && phase.pass && phase.target.format === 'gears'
       ? opts.fidelitySource
       : undefined;
   const fsmSourceGears =
@@ -1485,11 +1511,9 @@ function compileStep(
           );
         }
       : undefined;
-  const checkReferences = phase.pass
-    ? [fidelitySource, fsmPassGears].filter(
-        (path): path is string => path !== undefined,
-      )
-    : [];
+  const checkReference = phase.pass
+    ? (fidelitySource ?? fsmPassGears)
+    : undefined;
   const checks: NonNullable<PhaseStep['compileFidelity']>[] = [
     ...(fidelitySource !== undefined
       ? [() => sourceFidelityFindings(fidelitySource, target)]
@@ -1540,8 +1564,12 @@ function compileStep(
     ...(phase.source.format === 'fsm' && phase.source.ext === '.ts'
       ? { fsmSourceTypecheck: () => checkFsmTypeScript(source, signal) }
       : {}),
-    ...(fsmPassGears === undefined ? {} : { fsmPassGears }),
-    ...(checkReferences.length === 0 ? {} : { checkReferences }),
+    ...(checkReference === undefined ? {} : { checkReference }),
+    // The pass cannot repair the GEARS it is checked against, so a malformed
+    // one stops it as it stops that GEARS's consumer (phase-execution-60).
+    ...(fsmPassGears === undefined
+      ? {}
+      : { checkReferenceContract: () => gearsContractFindings(fsmPassGears) }),
     ...(fsmSourceGears !== undefined
       ? {
           fsmSourceGears,
@@ -2155,7 +2183,9 @@ async function executeSteps(
               ...(step.fsmSourceGears === undefined
                 ? []
                 : [step.fsmSourceGears]),
-              ...(step.checkReferences ?? []),
+              ...(step.checkReference === undefined
+                ? []
+                : [step.checkReference]),
             ]),
           ],
           'retained artifact revalidation',
@@ -2250,27 +2280,36 @@ async function executeSteps(
       }
     }
 
-    // An FSM pass's producer check is mandatory, so the GEARS it reads is
+    // A pass's check against its reference is mandatory, so that file is
     // required evidence before any strategy or agent runs (DR-075,
-    // phase-execution-74, verification-73).
-    if (
-      step.fsmPassGears !== undefined &&
-      !(await stat(step.fsmPassGears).then(
+    // phase-execution-74, pipeline-45, verification-73).
+    if (step.checkReference !== undefined) {
+      const reference = step.checkReference;
+      const present = await stat(reference).then(
         (info) => info.isFile(),
         () => false,
-      ))
-    ) {
-      fail();
-      diagnostics.push(
-        formatFailureReport({
-          phase: step.phase,
-          target,
-          reasons: [
-            `unverified: the FSM this pass writes is checked against its GEARS source, and ${step.fsmPassGears} is not a readable file`,
-          ],
-        }),
       );
-      return stopped(index, 'unverified');
+      const findings = present
+        ? ((await step.checkReferenceContract?.()) ?? [])
+        : [];
+      if (!present || findings.length > 0) {
+        fail();
+        diagnostics.push(
+          formatFailureReport({
+            phase: step.phase,
+            target,
+            reasons: present
+              ? [`invalid GEARS source: ${reference}`, ...findings]
+              : [
+                  `unverified: this pass's output is checked against ${reference}, which is not a file; a pass run alone names that file with --against`,
+                ],
+          }),
+        );
+        return stopped(
+          index,
+          present ? checkFailureCategory(findings) : 'unverified',
+        );
+      }
     }
 
     const checkInputs = phaseProtectedPaths(request, {
@@ -2280,7 +2319,7 @@ async function executeSteps(
         ...stepDeclared.paths,
         ...receipts,
         ...(step.fsmSourceGears === undefined ? [] : [step.fsmSourceGears]),
-        ...(step.checkReferences ?? []),
+        ...(step.checkReference === undefined ? [] : [step.checkReference]),
       ],
     });
     for (const [check, name] of [
@@ -2358,7 +2397,7 @@ async function executeSteps(
         ...immutableInputs,
         ...stepDeclared.paths,
         ...receipts,
-        ...(step.checkReferences ?? []),
+        ...(step.checkReference === undefined ? [] : [step.checkReference]),
       ],
       aliasInputs: [
         ...immutableInputs,
@@ -2570,6 +2609,12 @@ function resumeCommand(
           ...(passes.some((pass) => pass.name === next.phase)
             ? ['-o', stepTarget(next)]
             : []),
+          // The stopped run supplied the file the pass's output is checked
+          // against; a pass run alone must be handed it to keep that check
+          // (DR-075, pipeline-45).
+          ...(next.checkReference === undefined
+            ? []
+            : ['--against', next.checkReference]),
         ];
   return ['slc', ...operands.map(shellOperand)].join(' ');
 }
@@ -2603,7 +2648,7 @@ function externalInputPaths(steps: readonly PhaseStep[]): string[] {
   for (const step of steps) {
     for (const reference of [
       ...(step.fsmSourceGears === undefined ? [] : [step.fsmSourceGears]),
-      ...(step.checkReferences ?? []),
+      ...(step.checkReference === undefined ? [] : [step.checkReference]),
     ])
       if (!produced.has(reference)) external.add(reference);
     if (step.request.kind === 'compile') {

@@ -11,6 +11,13 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `slc <pipeline>.<pass> <source>` accepts `--against <path>` to name the
+  file the pass's output is checked against: the Source for a `gears` pass,
+  the GEARS for an `fsm` pass. The resume line of a run that stopped at a
+  pass includes it.
+
 ### Changed
 
 - Releases start from a dispatched workflow instead of a pushed tag. The tag
@@ -36,8 +43,8 @@ and this project adheres to
 - A full run with `--link` is refused before its first phase when the
   compile chain's exit format or extension differs from the object source
   `link.md` declares. Such a run used to pass the exit artifact to the link
-  step with no link checks and could end successfully. Linking the object
-  directly with `<pipeline>.link` is unchanged.
+  step with no link checks and could end successfully. Direct
+  `<pipeline>.link` invocations are unchanged.
 - The output of a `gears` pass that follows a text-to-GEARS phase in a full
   run is checked for Source fidelity against the Source that phase read. An
   altered authored fragment returns to the pass's Coder for repair, or fails
@@ -47,9 +54,14 @@ and this project adheres to
   stated to the agent names that GEARS. It used to name the pass's FSM
   source as the GEARS file, and the output had no conformance check. Where the
   pipeline produces FSM from GEARS, a pass run alone on an FSM now needs
-  its `<basename>.gears.<ext>` sibling and is refused without it. A phase
-  that produces `fsm` from a format other than `gears` is no longer told to
-  run `slc check fsm`.
+  that GEARS, from its `<basename>.gears.<ext>` sibling or `--against`, and
+  is refused when it is missing or malformed. In a pipeline whose entry
+  format is `gears`, the GEARS is the invocation Source and not a sibling,
+  so `--against` is required there. A phase that produces `fsm` from a
+  format other than `gears` is no longer told to run `slc check fsm`.
+- A `gears` pass that rewrites text the Source authored, into a script for
+  example, now fails at the pass in a full run. `--complete` already
+  rejected such a bundle.
 
 ## [0.25.0] - 2026-12-17
 
