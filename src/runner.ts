@@ -389,7 +389,6 @@ async function runSinglePhase(
     );
   }
   const artDir = artifactDir(cwd, basename, invocation.pipeline);
-  await mkdir(artDir, { recursive: true });
   const sourceFidelity = invocation.pipeline !== RESERVED_SLC_PIPELINE;
   const checks = {
     sourceFidelity,
@@ -426,9 +425,11 @@ async function runSinglePhase(
         `--against is not valid for pass "${invocation.phase}" of pipeline "${invocation.pipeline}": slc checks its output against no other file`,
       );
     }
+    await mkdir(artDir, { recursive: true });
     return executeSteps([step], pipeline, deps);
   }
 
+  await mkdir(artDir, { recursive: true });
   // Plan over the whole chain so the named phase keeps its pipeline role: a
   // non-terminal phase writes its canonical intermediate and ignores `-o`
   // (DR-001 -- artifact location depends on role, not invocation mode).
@@ -2301,7 +2302,7 @@ async function executeSteps(
             reasons: present
               ? [`invalid GEARS source: ${reference}`, ...findings]
               : [
-                  `unverified: this pass's output is checked against ${reference}, which is not a file; a pass run alone names that file with --against`,
+                  `unverified: this pass's output is checked against ${reference}, which is not a file; --against names that file for a pass run alone`,
                 ],
           }),
         );

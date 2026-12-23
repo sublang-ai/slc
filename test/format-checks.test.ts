@@ -10,6 +10,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 
@@ -20,6 +21,10 @@ import {
   type AdapterFactory,
 } from '../src/config.js';
 import type { PhaseExecutor } from '../src/execution.js';
+import {
+  createPipelineResolver,
+  withReservedPipelines,
+} from '../src/resolver.js';
 import { runSlc, type SlcDeps } from '../src/runner.js';
 
 import { GEARS as FSM_GEARS, fsm, repository } from './task-fsm-fixture.js';
@@ -377,9 +382,16 @@ describe('format checks follow the format (DR-075)', () => {
 
     it.each([
       {
-        refused: 'a path that is not a file',
+        refused: 'a missing file',
         argv: () => ['flow.optimize', gears, '--against', join(root, 'absent')],
         names: 'absent',
+        category: 'unverified',
+      },
+      {
+        refused: 'a directory',
+        argv: () => ['flow.optimize', gears, '--against', pipeline],
+        names: 'pipeline',
+        category: 'unverified',
       },
       {
         refused: 'a pass of the reserved slc meta-pipeline',
@@ -406,8 +418,36 @@ describe('format checks follow the format (DR-075)', () => {
         argv: () => ['flow', text, '--against', text],
         names: '--against is only valid for a single pass invocation',
       },
-    ])('refuses the option on $refused', async ({ argv, names }) => {
+      {
+        refused: 'a full-link invocation',
+        argv: () => ['flow', text, '--link', text, '--against', text],
+        names: '--against is only valid for a single pass invocation',
+      },
+      {
+        refused: 'a direct-link invocation',
+        argv: () => ['flow.link', gears, text, '--against', text],
+        names: '--against is only valid for a single pass invocation',
+      },
+      {
+        refused: 'a --complete invocation',
+        argv: () => ['playbook', text, '--complete', '--against', text],
+        names: '--against is only valid for a single pass invocation',
+      },
+      {
+        refused: 'a repeated option',
+        argv: () => [
+          'flow.optimize',
+          gears,
+          '--against',
+          text,
+          '--against',
+          text,
+        ],
+        names: 'repeated --against',
+      },
+    ])('refuses the option on $refused', async ({ argv, names, category }) => {
       await writeFile(join(root, 'task.output.md'), 'output\n');
+      const before = await readdir(root);
       const result = await runSlc(
         argv(),
         deps(writing({ optimize: ALTERED, polish: 'output\n' })),
@@ -415,7 +455,38 @@ describe('format checks follow the format (DR-075)', () => {
       expect(result.ok).toBe(false);
       expect(result.diagnostics.join('\n')).toContain(names);
       expect(calls).toEqual([]);
+      // A refusal decided from the invocation alone leaves nothing behind.
+      if (category === undefined) expect(await readdir(root)).toEqual(before);
+      else expect(result.cause?.category).toBe(category);
     });
+
+    it('snapshots the named file in a managed attempt and refuses a directory (standalone-compilation-13)', async () => {
+      const managed = (against: string) =>
+        runSlc(['playbook.optimize', gears, '--against', against], {
+          cwd: root,
+          resolver: withReservedPipelines(
+            createPipelineResolver([join(repository, 'pipelines')]),
+          ),
+          executor: writing({ optimize: ALTERED }),
+        });
+      const result = await managed(text);
+      expect(result.ok).toBe(false);
+      expect(calls).toEqual(['optimize']);
+      const attempts = join(root, 'task.playbook', '.slc', 'attempts');
+      const [attempt] = await readdir(attempts);
+      expect(
+        await readFile(
+          join(attempts, attempt, '0002-check-reference-authored.md'),
+          'utf8',
+        ),
+      ).toBe(SOURCE);
+      calls.length = 0;
+      const refused = await managed(pipeline);
+      expect(refused.ok).toBe(false);
+      expect(refused.cause?.category).toBe('unverified');
+      expect(refused.diagnostics.join('\n')).toContain(pipeline);
+      expect(calls).toEqual([]);
+    }, 60_000);
   });
 
   describe('an FSM pass is checked as its producer is (phase-execution-76)', () => {
@@ -499,6 +570,28 @@ describe('format checks follow the format (DR-075)', () => {
       expect(await readFile(output, 'utf8')).toBe(fsm());
       expect(await readFile(input, 'utf8')).toBe(fsm());
     });
+
+    it('resumes a stopped pass against the GEARS no sibling supplies (incremental-compilation-34)', async () => {
+      const failed = await runSlc(
+        ['flow', source],
+        deps(writing({ gears2fsm: fsm(), tidy: DRIFTED })),
+      );
+      const resume = `resume from the last accepted target with: slc flow.tidy ${raw} -o ${canonical} --against ${source}`;
+      expect(failed.diagnostics).toContain(resume);
+      expect(await exists(join(root, 'task.flow', 'task.gears.md'))).toBe(
+        false,
+      );
+      calls.length = 0;
+      const replayed = await runSlc(
+        resume.slice(resume.indexOf('slc ') + 4).split(' '),
+        deps(writing({ tidy: DRIFTED })),
+      );
+      expect(replayed.ok).toBe(false);
+      const report = replayed.diagnostics.join('\n');
+      expect(report).toContain('phase "tidy" failed');
+      expect(report).toContain('TASK-1');
+      expect(calls).toEqual(['tidy']);
+    }, 60_000);
 
     it('fails a pass that edits the GEARS it is checked against', async () => {
       const input = join(root, 'task.fsm.ts');

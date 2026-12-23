@@ -39,7 +39,8 @@ A format's contract holds for whichever step writes or hands over that format, s
 
 - A pass run alone is handed its reference input with `--against <path>` [[pipeline-45](../packages/pipeline.md#pipeline-45)]: the Source for a `gears` pass, and for an `fsm` pass the GEARS, which then takes precedence over the sibling.
   The option is refused wherever the host checks the output against no other file.
-- The resume line of a run that stopped at a pass names that pass's reference input with `--against`, so resuming keeps the check the run applied and publishes no recovery state ([DR-021](021-incremental-compilation.md)).
+- The resume line of a run that stopped at a pass checked against a reference input names that input with `--against`, so the resumed pass is checked against the same file and the run publishes no recovery state ([DR-021](021-incremental-compilation.md)).
+  A pass run alone has no link target, so a check that needs the target is not made on resume; a full-link run that executes the pass makes it.
 - A `gears` pass run alone without the option carries no Source-fidelity check, since no Source can be found from a GEARS file.
 - An `fsm` pass whose GEARS is not a file is refused before any agent runs, because its required check has no evidence.
   One whose GEARS fails the GEARS contract is refused as that GEARS's consumer is ([DR-035](035-gears-contract-at-producer.md)), because the pass cannot repair it.
@@ -60,7 +61,7 @@ A format's contract holds for whichever step writes or hands over that format, s
   `--rebuild` rechecks it, and retained-bundle completion checks the canonical artifacts.
 - An authored fragment is the Source's to word ([DR-029](029-source-fidelity-gate.md)), so a `gears` pass that rewrites one, into a script for example, now fails at the pass.
   Retained-bundle completion already rejected that canonical GEARS.
-- Where a pipeline's entry format is `gears`, the GEARS of its FSM is the invocation Source and not a sibling of the FSM, so an `fsm` pass run alone there needs `--against`.
+- Where a pipeline's entry format is `gears`, the GEARS of its FSM is the invocation Source, so an `fsm` pass run alone there needs `--against` unless that Source is the FSM's `<basename>.gears.<ext>` sibling.
 - A `gears` pass run alone without `--against` remains unchecked against any Source.
 - The reserved `slc` meta-pipeline keeps its exemption from Source fidelity.
 - Runs that previously succeeded can now be refused, which increments MINOR while SLC is at major version zero [[release-1](../packages/release.md#release-1)].

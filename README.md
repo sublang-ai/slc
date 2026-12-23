@@ -300,9 +300,11 @@ as its object source
 
 A pass run alone takes the file to check against from `--against <path>`:
 the Source for a `gears` pass, the GEARS for an `fsm` pass. When a run stops
-at a pass, its resume line includes the option, so resuming keeps the same
-check. Without the option, a `gears` pass run alone is not checked against
-any Source.
+at a pass checked this way, its resume line includes the option, so the
+resumed pass is checked against the same file. A pass run alone has no
+link target, so a check that needs the target is not made on resume; a full
+run with `--link` that executes the pass makes it. Without the option, a
+`gears` pass run alone is not checked against any Source.
 
 FSM coverage checks each declaration locally. A closed script result with no
 accepting transition, for example, fails with the state and result name.

@@ -93,7 +93,7 @@ meta.md       The spec of specs
 | [DR-072](decisions/072-cligent-host-dependencies.md) | 072-cligent-host-dependencies.md | Cligent 0.41 adoption, Claude Code, Codex and OpenCode selection, and SLC installation of both default SDKs with Cligent-owned compatibility |
 | [DR-073](decisions/073-release-what-was-checked.md) | 073-release-what-was-checked.md | Minimal merge checks, full checks containing them, and a dispatched release that runs the full checks on its commit, tags only after they pass and publishes the checked package |
 | [DR-074](decisions/074-subagent-models-only-by-choice.md) | 074-subagent-models-only-by-choice.md | `modelDefaults` fills only the primary model; a subagent model is sent only where the user chose one, `false` is explicit Off, and no existing configuration file is rewritten |
-| [DR-075](decisions/075-format-checks-follow-the-format.md) | 075-format-checks-follow-the-format.md | A full-pipeline link only from the chain exit `link.md` declares as its object source, and each pass output checked as its format's producer is, against the same Source or GEARS |
+| [DR-075](decisions/075-format-checks-follow-the-format.md) | 075-format-checks-follow-the-format.md | A full-pipeline link only from the chain exit `link.md` declares as its object source, each pass output checked as its format's producer is, against the same Source or GEARS, and that file named with `--against` by a pass run alone and by the resume line of a run stopped at such a pass |
 
 ## Packages
 

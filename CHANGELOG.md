@@ -15,8 +15,8 @@ and this project adheres to
 
 - `slc <pipeline>.<pass> <source>` accepts `--against <path>` to name the
   file the pass's output is checked against: the Source for a `gears` pass,
-  the GEARS for an `fsm` pass. The resume line of a run that stopped at a
-  pass includes it.
+  the GEARS for an `fsm` pass. The resume line of a run that stopped at
+  such a pass includes it.
 
 ### Changed
 
@@ -56,9 +56,10 @@ and this project adheres to
   pipeline produces FSM from GEARS, a pass run alone on an FSM now needs
   that GEARS, from its `<basename>.gears.<ext>` sibling or `--against`, and
   is refused when it is missing or malformed. In a pipeline whose entry
-  format is `gears`, the GEARS is the invocation Source and not a sibling,
-  so `--against` is required there. A phase that produces `fsm` from a
-  format other than `gears` is no longer told to run `slc check fsm`.
+  format is `gears`, the GEARS is the invocation Source, so `--against` is
+  needed unless that Source is the FSM's `<basename>.gears.<ext>` sibling.
+  A phase that produces `fsm` from a format other than `gears` is no longer
+  told to run `slc check fsm`.
 - A `gears` pass that rewrites text the Source authored, into a script for
   example, now fails at the pass in a full run. `--complete` already
   rejected such a bundle.

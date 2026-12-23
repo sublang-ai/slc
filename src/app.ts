@@ -311,7 +311,7 @@ function flag(value: boolean | undefined): string | undefined {
 export function usageText(): string {
   return [
     'Usage:',
-    '  slc <pipeline>[.<phase>] <source> [-o <target>]',
+    '  slc <pipeline>[.<phase>] <source> [-o <target>] [--against <path>]',
     '  slc <pipeline> <source> [--normalize] [--no-optimize] [--link <target>] [--link-option name=value]...',
     '  slc <pipeline>.link <object>... <target> [-o <linked>] [--link-option name=value]...',
     '  slc playbook <entry-form-source> --complete [--link <retained-target>]',
