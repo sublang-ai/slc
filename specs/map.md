@@ -82,8 +82,8 @@ meta.md       The spec of specs
 | [DR-060](decisions/060-merge-on-green.md) | 060-merge-on-green.md | Auto-merge on green with `quality` and the separate artifact policy required and no up-to-date requirement, CI on pushes to `main` and once per pull-request head, the pre-push check and the shared artifact policy for introduced PR commits and text, allowing attribution footers in descriptions alone, retention of open pull requests' base branches, deterministic suites and no macOS matrix |
 | [DR-061](decisions/061-consumer-supplied-playbook.md) | 061-consumer-supplied-playbook.md | Required consumer Playbook peer with exact development provenance and installed-package acceptance |
 | [DR-062](decisions/062-independent-ultracode-configuration.md) | 062-independent-ultracode-configuration.md | Independent Coder/Reviewer Ultracode YAML and environment switches checked through Cligent's capability |
-| [DR-063](decisions/063-adapter-model-defaults-and-subagent-selection.md) | 063-adapter-model-defaults-and-subagent-selection.md | Opt-in adapter model pairs and independent Coder/Reviewer native subagent selection |
-| [DR-064](decisions/064-runtime-owned-model-defaults.md) | 064-runtime-owned-model-defaults.md | Required Cligent supplies primary and child defaults, with child requests limited to performing calls |
+| [DR-063](decisions/063-adapter-model-defaults-and-subagent-selection.md) | 063-adapter-model-defaults-and-subagent-selection.md | Opt-in adapter primary-model defaults and independent Coder/Reviewer native subagent selection |
+| [DR-064](decisions/064-runtime-owned-model-defaults.md) | 064-runtime-owned-model-defaults.md | Required Cligent supplies the primary-model default, with chosen subagent models sent only on performing calls |
 | [DR-065](decisions/065-compiled-gears-as-a-spec-package.md) | 065-compiled-gears-as-a-spec-package.md | Compiled GEARS as a spec package: item kind from `Captain shall` alone, action items mapped one-to-one to leaves, declarative items mapped to none, citations matched ignoring ASCII letter case |
 | [DR-066](decisions/066-string-list-child-input-relay.md) | 066-string-list-child-input-relay.md | A string-list relay may render its elements in order separated by a comma and a space |
 | [DR-067](decisions/067-empty-labelled-relay-omission.md) | 067-empty-labelled-relay-omission.md | An invocation consistently keeps or omits complete empty labelled relay lines and preserves populated lines |
@@ -92,6 +92,7 @@ meta.md       The spec of specs
 | [DR-071](decisions/071-fsm-coverage-scope.md) | 071-fsm-coverage-scope.md | FSM coverage refuses demonstrated local contract defects and reports unproved obligations without triggering repair |
 | [DR-072](decisions/072-cligent-host-dependencies.md) | 072-cligent-host-dependencies.md | Cligent 0.41 adoption, Claude Code, Codex and OpenCode selection, and SLC installation of both default SDKs with Cligent-owned compatibility |
 | [DR-073](decisions/073-release-what-was-checked.md) | 073-release-what-was-checked.md | Minimal merge checks, full checks containing them, and a dispatched release that runs the full checks on its commit, tags only after they pass and publishes the checked package |
+| [DR-074](decisions/074-subagent-models-only-by-choice.md) | 074-subagent-models-only-by-choice.md | `modelDefaults` fills only the primary model; a subagent model is sent only where the user chose one, `false` is explicit Off, and no existing configuration file is rewritten |
 
 ## Packages
 

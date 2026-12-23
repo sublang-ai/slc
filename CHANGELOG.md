@@ -16,6 +16,20 @@ and this project adheres to
 - Releases start from a dispatched workflow instead of a pushed tag. The tag
   is created only after the full checks pass, and npm receives the package
   they checked.
+- `modelDefaults: true` now fills only the primary model. SLC sends a
+  subagent model only where `subagentModel`, `reviewerSubagentModel` or their
+  `SLC_*` variables choose one. A config that relied on `modelDefaults: true`
+  for a subagent model, the first-run config included, sends none after
+  upgrade: the Coder and Reviewer receive no delegation directive, and their
+  subagents follow the agent CLI's own defaults. On Claude Code those
+  subagents run at the main agent's effort again unless their own definition
+  sets one, because Cligent's subagent
+  definitions are sent only with a subagent model. To get the earlier behavior
+  back, set `subagentModel` for the Coder and `reviewerSubagentModel` for the
+  Reviewer to the earlier default: `claude-opus-5-5` on Claude Code or
+  `gpt-6.1-sol` on Codex. Set `inherit` instead to delegate on the agent's own
+  model. Existing config files are not rewritten, and a subagent model already
+  written in one stays in force. `false` still means explicit Off.
 
 ## [0.25.0] - 2026-12-17
 

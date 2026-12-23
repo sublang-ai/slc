@@ -126,16 +126,17 @@ When a role requests Ultracode, the executable shall convey the literal boolean 
 
 ### cli-49
 
-Where YAML `modelDefaults: true` is set, the executable shall fill each omitted primary and enabled child model for the Coder and configured Reviewer from Cligent’s `defaultAgentModels(adapter, env, homeDir)`, passing the role’s effective adapter, the run’s environment and its user home (the first nonempty `HOME`, `USERPROFILE`, or OS home), and leaving unreturned fields unset; this is an environment and user-level lookup, not resolution of effective project, working-directory or managed provider settings ([DR-063](../decisions/063-adapter-model-defaults-and-subagent-selection.md), [DR-064](../decisions/064-runtime-owned-model-defaults.md)).
+Where YAML `modelDefaults: true` is set, the executable shall fill each omitted primary model for the Coder and configured Reviewer from Cligent’s `defaultAgentModels(adapter, env, homeDir)`, passing the role’s effective adapter, the run’s environment and its user home (the first nonempty `HOME`, `USERPROFILE`, or OS home), leaving the model unset where Cligent returns none, and taking no subagent model from the result even where it holds one; this is an environment and user-level lookup, not resolution of effective project, working-directory or managed provider settings ([DR-063](../decisions/063-adapter-model-defaults-and-subagent-selection.md), [DR-064](../decisions/064-runtime-owned-model-defaults.md), [DR-074](../decisions/074-subagent-models-only-by-choice.md)).
 
 ### cli-50
 
-When resolving Coder or Reviewer subagent configuration, the executable shall use the nonblank `SLC_SUBAGENT_MODEL` or `SLC_REVIEWER_SUBAGENT_MODEL` over the corresponding YAML `subagentModel` or `reviewerSubagentModel` with the applicable result:
+When resolving Coder or Reviewer subagent configuration, the executable shall use the nonblank `SLC_SUBAGENT_MODEL` or `SLC_REVIEWER_SUBAGENT_MODEL` over the corresponding YAML `subagentModel` or `reviewerSubagentModel` and send a subagent model only where that selection names one, with the applicable result ([DR-063](../decisions/063-adapter-model-defaults-and-subagent-selection.md), [DR-074](../decisions/074-subagent-models-only-by-choice.md)):
 
 | Selection | Result |
 | --- | --- |
-| `false` | Suppress any default child pin. |
-| `inherit` or named model | Pass it to performing calls on a supported adapter, and refuse it before execution with a diagnostic naming the field and adapter on an unsupported adapter. Tool-free controls omit child tuning [[phase-execution-31](phase-execution.md#phase-execution-31)]. |
+| Neither the variable nor the YAML field set | Send no subagent model on any adapter. |
+| `false` | Send no subagent model on any adapter, including where the variable holds `false` over a YAML model. |
+| `inherit` or named model | Pass it unchanged to performing calls on a supported adapter, and refuse it before execution with a diagnostic naming the field and adapter on an unsupported adapter. Tool-free controls omit child tuning [[phase-execution-31](phase-execution.md#phase-execution-31)]. |
 | Reviewer child setting without a Reviewer agent | Refuse before execution. |
 
 ### cli-52
@@ -257,7 +258,7 @@ When both roles use YAML and environment Ultracode settings, the integration che
 
 ### cli-51
 
-When a fresh starter and a hand-authored config drive the configured executors, the integration suite shall verify primary and child defaults for both roles against the required Cligent release, literal pins at the adapter, the run environment and home reaching the policy, explicit per-field overrides including a named primary with default child, provider selection with missing or disabled opt-in, and refusal of unsupported child pins naming the setting and adapter [[cli-49](#cli-49)], [[cli-50](#cli-50)].
+When a fresh starter and a hand-authored config drive the configured executors, the integration suite shall verify the primary default for both roles against the required Cligent release, literal pins at the adapter, the run environment and home reaching the policy, an explicit primary model over its default, and provider selection with missing or disabled opt-in [[cli-49](#cli-49)]; no subagent model at the adapter on each registered adapter for a role that selected none, with `modelDefaults: true` set and Cligent’s result holding one [[cli-49](#cli-49)], [[cli-50](#cli-50)]; and a named model and `inherit` reaching performing calls unchanged beside a default primary, `false` sending none from YAML and from a variable set over a YAML model, and refusal of unsupported child pins naming the setting and adapter [[cli-50](#cli-50)].
 
 ### cli-53
 

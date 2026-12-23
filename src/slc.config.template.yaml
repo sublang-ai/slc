@@ -3,13 +3,14 @@
 # SLC_REVIEWER_* variables, plus SLC_STALL_TIMEOUT, override these per key
 # (DR-006, DR-022).
 agent: claude-code
-# Use the model pair supplied by the installed Cligent for this adapter and
+# Use the primary model supplied by the installed Cligent for this adapter and
 # provider as detected from environment and user-level settings only.
 # Project/cwd and managed routing are not resolved here; set false in the
-# project config for those routes, or explicitly select both models.
-# Set false to leave omitted models to the agent CLI. Explicit models win.
+# project config for those routes, or explicitly select the model.
+# Set false to leave an omitted model to the agent CLI. An explicit model wins.
 modelDefaults: true
 # model: claude-fable-5-2
+# No subagent model is sent unless you set one.
 # subagentModel: claude-opus-5-5 # or inherit
 # effort: high
 # Fast mode is a literal request (true or false) where the agent CLI supports
