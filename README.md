@@ -228,14 +228,15 @@ and the full rules are in the
 
 The first run seeds `~/.config/slc/config.yaml` with
 `agent: claude-code` and `modelDefaults: true`, so a fresh machine needs no setup.
-Cligent supplies the primary and child models: Claude Fable 5.2 with
-Opus 5.5 subagents or Codex GPT-6 Astra with GPT-6.1 Sol subagents for its
-direct-provider defaults. SLC passes the run environment and user home to
-Cligent and uses only the defaults it returns. This lookup does not resolve
+Cligent supplies the primary model: Claude Fable 5.2 or Codex GPT-6 Astra
+for its direct-provider defaults. SLC passes the run environment and user
+home to Cligent and uses only the primary model it returns. SLC sends a
+subagent model only where you choose one; with none chosen, the agent CLI
+delegates by its own defaults. This lookup does not resolve
 per-project, working-directory or managed provider settings that the SDK may
 apply during the run. For projects using those routes, set `modelDefaults: false`
-in the working-directory `slc.config.yaml` to leave omitted models to the SDK,
-or explicitly select both models. Explicit model fields win. A
+in the working-directory `slc.config.yaml` to leave the omitted model to the SDK,
+or explicitly select the model. Explicit model fields win. A
 `slc.config.yaml` in the working directory wins over the user config,
 and `SLC_AGENT`, `SLC_MODEL`, and the other `SLC_*` variables override
 either, per key.
@@ -243,9 +244,9 @@ either, per key.
 ```yaml
 # slc.config.yaml
 agent: claude-code # claude-code | codex | opencode
-modelDefaults: true # optional adapter-aware model pairs
+modelDefaults: true # optional adapter-aware primary model default
 model: claude-fable-5-2 # optional explicit override
-subagentModel: claude-opus-5-5 # optional; false disables pin, inherit follows parent
+subagentModel: claude-opus-5-5 # optional; omit or false sends none, inherit uses the agent's own model
 effort: high # optional adapter-scoped reasoning effort
 fastMode: true # optional adapter-scoped fast mode; false is a literal request
 reviewerAgent: codex # optional; enables reviewed compilation
@@ -272,8 +273,10 @@ Unsupported adapters ignore false and reject true. Reviewer settings require
 `reviewerAgent`; account and workflow availability remain native policy.
 
 `SLC_SUBAGENT_MODEL` and `SLC_REVIEWER_SUBAGENT_MODEL` override their YAML
-fields per key; `false` suppresses a child pin, while `inherit` requests native
-parent-model inheritance. Explicit requests require installed Cligent support.
+fields per key. A named model or `inherit`, which requests the agent's own
+model, also makes Cligent tell the agent when to delegate; either one requires
+installed Cligent support. `false` is explicit Off: it sends none and, set in
+the variable, clears a YAML value.
 
 Mechanical checks run by default at GEARS-producing phases, the GEARS-to-FSM
 boundary, and Playbook linking. A failing check returns its findings to the
