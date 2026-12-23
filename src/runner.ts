@@ -355,6 +355,27 @@ function incrementalRun(
   };
 }
 
+/**
+ * Whether two paths name one existing file, directly or through a symbolic
+ * or hard link. A path that is not a readable file names none here, so its
+ * own refusal reports it. File IDs are compared as bigints: a 64-bit NTFS ID
+ * does not fit a number, and two neighbouring files would compare equal.
+ */
+async function sameFile(left: string, right: string): Promise<boolean> {
+  const [a, b] = await Promise.all(
+    [left, right].map((path) =>
+      stat(path, { bigint: true }).catch(() => undefined),
+    ),
+  );
+  return (
+    a !== undefined &&
+    b !== undefined &&
+    a.isFile() &&
+    a.dev === b.dev &&
+    a.ino === b.ino
+  );
+}
+
 async function runSinglePhase(
   invocation: Extract<Invocation, { kind: 'phase' }>,
   deps: SlcDeps,
@@ -423,6 +444,18 @@ async function runSinglePhase(
     if (upstream !== undefined && step.checkReference !== upstream) {
       return failure(
         `--upstream is not valid for pass "${invocation.phase}" of pipeline "${invocation.pipeline}": slc checks its output against no other file`,
+      );
+    }
+    // The pass's own source is never the file its format was produced from:
+    // checked against it, a defect the source already carries passes, or the
+    // output fails on findings no agent can repair (DR-075, pipeline-45).
+    if (upstream !== undefined && (await sameFile(upstream, source))) {
+      return failure(
+        `--upstream names the pass's own source "${source}"; name ${
+          phase.target.format === 'gears'
+            ? 'the Source its GEARS was written from, not the output of an earlier pass'
+            : 'the GEARS its FSM was produced from'
+        }`,
       );
     }
     await mkdir(artDir, { recursive: true });
@@ -2120,6 +2153,16 @@ async function executeSteps(
     const target = targets[index];
 
     const stepDeclared = declaredByStep[index];
+    // A pass whose run or retained output fails names the file its output is
+    // checked against, so a wrong one shows beside the findings it caused
+    // (phase-execution-78).
+    const withReference = (reasons: string[]): string[] =>
+      step.checkReference === undefined
+        ? reasons
+        : [
+            ...reasons,
+            `this pass's output is checked against ${step.checkReference}`,
+          ];
     const identity =
       state === undefined
         ? null
@@ -2197,10 +2240,10 @@ async function executeSteps(
             formatFailureReport({
               phase: step.phase,
               target,
-              reasons: [
+              reasons: withReference([
                 'retained artifact revalidation failed; review findings or run --rebuild to regenerate',
                 ...refusal.reasons,
-              ],
+              ]),
             }),
           );
           return stopped(index, refusal.category);
@@ -2429,7 +2472,12 @@ async function executeSteps(
           },
         };
       }
-      diagnostics.push(formatFailureReport(result.report));
+      diagnostics.push(
+        formatFailureReport({
+          ...result.report,
+          reasons: withReference(result.report.reasons),
+        }),
+      );
       return stopped(index, result.category);
     }
     diagnostics.push(...result.diagnostics);
@@ -2448,7 +2496,7 @@ async function executeSteps(
           formatFailureReport({
             phase: step.phase,
             target,
-            reasons: refusal.reasons,
+            reasons: withReference(refusal.reasons),
           }),
         );
         return stopped(index, refusal.category);

@@ -5,7 +5,7 @@
 
 ## Status
 
-Accepted (2026-12-23).
+Accepted (2026-12-23); revised (2026-12-23).
 Amends [DR-002](002-slc-link-phases.md), [DR-013](013-normalize-and-pass-phases.md), [DR-029](029-source-fidelity-gate.md), [DR-033](033-early-conformance-and-mechanical-repair.md).
 
 ## Context
@@ -37,8 +37,10 @@ A format's contract holds for whichever step writes or hands over that format, s
   | `gears`, after a text-to-GEARS phase gated by [DR-029](029-source-fidelity-gate.md) | Source fidelity, beside the GEARS contract checks [DR-035](035-gears-contract-at-producer.md) already runs on a pass [[phase-execution-73](../packages/phase-execution.md#phase-execution-73)] | The Source that text-to-GEARS phase read in the same invocation |
   | `fsm`, in a pipeline whose chain produces `fsm` from `gears` | The FSM producer checks [[phase-execution-74](../packages/phase-execution.md#phase-execution-74)] | The GEARS the producing step read in the same invocation, otherwise the compatible `<basename>.gears.<ext>` sibling |
 
-- A pass run alone is handed its reference input, the file its format was produced from however many passes ran in between, with `--upstream <path>` [[pipeline-45](../packages/pipeline.md#pipeline-45)]: the Source for a `gears` pass, and for an `fsm` pass the GEARS, which then takes precedence over the sibling.
+- A pass run alone is handed its reference input, the file its format was produced from however many passes ran in between and never an earlier pass's output in the same format, with `--upstream <path>` [[pipeline-45](../packages/pipeline.md#pipeline-45)]: the Source for a `gears` pass, and for an `fsm` pass the GEARS, which then takes precedence over the sibling.
   The option is refused wherever the host checks the output against no other file.
+  It is also refused where it names the pass's own source: checked against that file, a defect the source already carries passes, or the output fails on findings no agent can repair.
+- Where the run of a pass checked against a reference input, or the recheck of its retained output, fails, the failure report names that input [[phase-execution-78](../packages/phase-execution.md#phase-execution-78)], so a wrong one is visible beside the findings it caused.
 - The resume line of a run that stopped at a pass checked against a reference input names that input with `--upstream`, so the resumed pass is checked against the same file and the run publishes no recovery state ([DR-021](021-incremental-compilation.md)).
   A pass run alone has no link target, so a check that needs the target is not made on resume; a full-link run that executes the pass makes it.
 - A `gears` pass run alone without the option carries no Source-fidelity check, since no Source can be found from a GEARS file.
@@ -63,5 +65,6 @@ A format's contract holds for whichever step writes or hands over that format, s
   Retained-bundle completion already rejected that canonical GEARS.
 - Where a pipeline's entry format is `gears`, the GEARS of its FSM is the invocation Source, so an `fsm` pass run alone there needs `--upstream` unless that Source is the FSM's `<basename>.gears.<ext>` sibling.
 - A `gears` pass run alone without `--upstream` remains unchecked against any Source.
+- A wrong file named with `--upstream` that is not the pass's own source, such as a copy of it or an earlier pass's output, is not refused, and a `gears` pass can then succeed against it.
 - The reserved `slc` meta-pipeline keeps its exemption from Source fidelity.
 - Runs that previously succeeded can now be refused, which increments MINOR while SLC is at major version zero [[release-1](../packages/release.md#release-1)].
