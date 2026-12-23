@@ -12,6 +12,7 @@ Under [DR-028](../decisions/028-contract-based-adoption-without-recompilation.md
 Direct Captain control-call isolation is extended by [DR-012](../decisions/012-playbook-routing-control-separation.md).
 Every agent call turns its runtime's own skill discovery off where the adapter can, under [DR-059](../decisions/059-compiler-calls-turn-native-skills-off.md).
 A text-to-GEARS phase additionally refuses a Source whose role names break the rule of [DR-056](../decisions/056-source-role-names.md) before any agent runs, passes the deterministic Source-fidelity gate of [DR-029](../decisions/029-source-fidelity-gate.md) before any Reviewer judges its output, and a `playbook` link phase the link-fidelity gate of [DR-030](../decisions/030-link-fidelity-gate.md).
+A format-preserving pass is checked as the phase producing its format is, under [DR-075](../decisions/075-format-checks-follow-the-format.md).
 Generic pipeline mechanics are specified in the `pipeline` package.
 Verification uses integration and system acceptance over the execution boundary, interpreted and compiled execution, and pin-driven selection, exercising the `slc` command with faked agent transports and fixture compiled artifacts.
 Essential project-specific references are `slc`, this project's compiler CLI, and Cligent (`@sublang/cligent` [[1]]), the SDK through which `slc` reaches coding agents.
@@ -22,7 +23,7 @@ Essential project-specific references are `slc`, this project's compiler CLI, an
 
 #### phase-execution-1
 
-The slc command shall perform only generic pipeline mechanics, with no phase-specific transformation rules, no phase-specific prompt notes except the required entry-output contract [[self-hosting-18](self-hosting.md#self-hosting-18)], and no phase-specific semantic validators beyond that entry-options gate [[self-hosting-18](self-hosting.md#self-hosting-18)] and the existing artifact-verification gates [[phase-execution-51](#phase-execution-51)], [[phase-execution-53](#phase-execution-53)], [[phase-execution-55](#phase-execution-55)], [[phase-execution-59](#phase-execution-59)], [[phase-execution-60](#phase-execution-60)], [[phase-execution-64](#phase-execution-64)], [[phase-execution-66](#phase-execution-66)] ([DR-003](../decisions/003-slc-phase-execution.md), [DR-044](../decisions/044-artifact-owned-entry-options.md)).
+The slc command shall perform only generic pipeline mechanics, with no phase-specific transformation rules, no phase-specific prompt notes except the required entry-output contract [[self-hosting-18](self-hosting.md#self-hosting-18)], and no phase-specific semantic validators beyond that entry-options gate [[self-hosting-18](self-hosting.md#self-hosting-18)] and the existing artifact-verification gates [[phase-execution-51](#phase-execution-51)], [[phase-execution-53](#phase-execution-53)], [[phase-execution-55](#phase-execution-55)], [[phase-execution-59](#phase-execution-59)], [[phase-execution-60](#phase-execution-60)], [[phase-execution-64](#phase-execution-64)], [[phase-execution-66](#phase-execution-66)], [[phase-execution-73](#phase-execution-73)], [[phase-execution-74](#phase-execution-74)] ([DR-003](../decisions/003-slc-phase-execution.md), [DR-044](../decisions/044-artifact-owned-entry-options.md)).
 
 #### phase-execution-2
 
@@ -134,6 +135,10 @@ Where a compile phase transforms a `text` source into a `gears` target outside t
 | No finding | Accept without another agent call when no independent Reviewer is configured, otherwise proceed to its Reviewer call [[phase-execution-56](#phase-execution-56)]. |
 | Findings on a phase result the run would otherwise accept | Fail the phase closed with the findings as its diagnostic [[phase-execution-9](#phase-execution-9)]. |
 
+#### phase-execution-73
+
+Where a full or full-link invocation schedules a format-preserving pass on `gears` [[pipeline-32](pipeline.md#pipeline-32)] after a text-to-GEARS phase gated for Source fidelity [[phase-execution-51](#phase-execution-51)], when the pass's interpreted [[phase-execution-11](#phase-execution-11)] or compiled [[phase-execution-25](#phase-execution-25)] performing agent returns a result, the slc command shall check the pass's current live target for Source fidelity [[verification-25](verification.md#verification-25)] against the Source that text-to-GEARS phase read, keeping that Source protected through the pass's run and checks like the pass's own source [[phase-execution-5](#phase-execution-5)], and dispose of the findings as that phase's are [[phase-execution-51](#phase-execution-51)]; a standalone pass [[pipeline-33](pipeline.md#pipeline-33)] is supplied no Source and carries no Source-fidelity check ([DR-075](../decisions/075-format-checks-follow-the-format.md)).
+
 ### Link-fidelity gate
 
 #### phase-execution-53
@@ -153,6 +158,16 @@ Where a link phase links exactly one `fsm` object into Playbook's `playbook` lin
 
 Where a compile phase transforms a `gears` source into an `fsm` target, when its interpreted or compiled performing agent returns successful work, the slc command shall first require a TypeScript target to pass strict artifact checking [[verification-33](verification.md#verification-33)], then check the live FSM's conformance to that GEARS source [[verification-1](verification.md#verification-1)] and canonical continuation inputs [[verification-35](verification.md#verification-35)] using reconciled artifact-schema evidence [[verification-21](verification.md#verification-21)] from the FSM and the actual full-link target when available, without prior linked artifacts or compiler phase pins, then check transition coverage [[verification-6](verification.md#verification-6)] and declared child relays [[verification-39](verification.md#verification-39)] within the applicable coverage scope, handle type, schema, conformance, continuation-input, demonstrated transition and relay defects, child-call busy-tag [[verification-45](verification.md#verification-45)], and module-import findings under the mechanical-check disposition in [[phase-execution-56](#phase-execution-56)], and recheck after generic phase acceptance [[phase-execution-4](#phase-execution-4)], [[phase-execution-5](#phase-execution-5)] before any downstream phase while rechecking protected inputs after every recheck outcome and prioritizing detected mutations [[phase-execution-6](#phase-execution-6)]; an absent target remains the generic target check's responsibility ([DR-033](../decisions/033-early-conformance-and-mechanical-repair.md), [DR-039](../decisions/039-strict-fsm-boundary.md), [DR-040](../decisions/040-early-continuation-input-contract.md)).
 
+#### phase-execution-74
+
+Where a format-preserving pass produces the declared `fsm` format in a pipeline whose compile chain transforms `gears` into `fsm`, when the pass is selected for execution, the slc command shall treat the pass as that format's producer [[phase-execution-55](#phase-execution-55)], taking as its GEARS source the one the producing step used in the same invocation or, when that source is unavailable, the compatible `<basename>.gears.<ext>` sibling [[pipeline-6](pipeline.md#pipeline-6)] ([DR-075](../decisions/075-format-checks-follow-the-format.md)):
+
+| Case | Required behavior |
+| --- | --- |
+| That GEARS source is absent | Refuse before selecting an execution strategy or invoking an executor, reporting the missing path as unverified evidence [[verification-73](verification.md#verification-73)] with the failed phase and target [[phase-execution-9](#phase-execution-9)]. |
+| Performing context | State the compiler-owned check operation [[verification-75](verification.md#verification-75)] with that GEARS as its GEARS operand, never the pass's own FSM source. |
+| Successful work returned | Apply the producer's checks, dispositions and post-acceptance recheck to the pass's live target against that GEARS [[phase-execution-55](#phase-execution-55)], [[phase-execution-56](#phase-execution-56)], recording the controller completion contract for that target [[verification-88](verification.md#verification-88)] and keeping that GEARS protected through the pass's run and checks like the pass's own source [[phase-execution-5](#phase-execution-5)]. |
+
 #### phase-execution-64
 
 Where a compile phase consumes an `fsm` TypeScript source or a Playbook link consumes one TypeScript FSM object, when execution would begin, the slc command shall require that protected input to pass strict artifact checking [[verification-33](verification.md#verification-33)] before selecting or constructing an executor, reporting any findings as an invalid FSM source and starting no consumer agent ([DR-039](../decisions/039-strict-fsm-boundary.md)).
@@ -169,7 +184,7 @@ Where a configured performing call has no explicit `allowedTools` property and r
 
 #### phase-execution-59
 
-Where a compile phase produces the declared `gears` format, including normalization to a GEARS entry format, a format-preserving pass, or the reserved meta-pipeline, when its performing agent returns successful work without a clarification request [[clarification-6](clarification.md#clarification-6)], the slc command shall check the live target's existing GEARS result-contract findings [[verification-29](verification.md#verification-29)], actor-contract findings [[verification-47](verification.md#verification-47)] and package-contract findings [[verification-68](verification.md#verification-68)] together with any applicable Source-fidelity check [[phase-execution-51](#phase-execution-51)], apply the mechanical-check disposition in [[phase-execution-56](#phase-execution-56)], and recheck before accepting the target after generic protection checks [[phase-execution-4](#phase-execution-4)], [[phase-execution-5](#phase-execution-5)], leaving an absent target to those generic checks and preserving source obligations under the authoritative phase definition [[phase-execution-14](#phase-execution-14)] ([DR-035](../decisions/035-gears-contract-at-producer.md)).
+Where a compile phase produces the declared `gears` format, including normalization to a GEARS entry format, a format-preserving pass, or the reserved meta-pipeline, when its performing agent returns successful work without a clarification request [[clarification-6](clarification.md#clarification-6)], the slc command shall check the live target's existing GEARS result-contract findings [[verification-29](verification.md#verification-29)], actor-contract findings [[verification-47](verification.md#verification-47)] and package-contract findings [[verification-68](verification.md#verification-68)] together with any applicable Source-fidelity check [[phase-execution-51](#phase-execution-51)], [[phase-execution-73](#phase-execution-73)], apply the mechanical-check disposition in [[phase-execution-56](#phase-execution-56)], and recheck before accepting the target after generic protection checks [[phase-execution-4](#phase-execution-4)], [[phase-execution-5](#phase-execution-5)], leaving an absent target to those generic checks and preserving source obligations under the authoritative phase definition [[phase-execution-14](#phase-execution-14)] ([DR-035](../decisions/035-gears-contract-at-producer.md)).
 
 #### phase-execution-60
 
@@ -322,6 +337,10 @@ Where a normalization fixture supplies the entry-phase definition as a read-only
 
 Where a fixture `text2gears` phase compiles a Source authoring one fragment and its executor writes a live target, when the phase runs, a target that drops the fragment shall reach the Coder of a reviewed interpreted loop and of a reviewed compiled performing Captain call alike as a numbered `FINDINGS:` correction without any Reviewer call, a conservant correction shall then reach the Reviewer and succeed on `NO_FINDINGS`, findings still present when the third permitted call comes due shall fail closed carrying them, a run without a configured correction transport whose target has findings shall fail that phase with the findings as its diagnostic, and neither a conservant target — one compiled from a Chinese Source that marks its relays `` （`>`） `` among them — nor the same phase run under the reserved `slc` meta-pipeline shall report a finding [[phase-execution-51](#phase-execution-51)].
 
+#### phase-execution-75
+
+Where a fixture pipeline schedules a `gears` pass after `text2gears` over a Source authoring one fragment, when the slc command runs it, a pass target that alters the fragment shall reach the pass's Coder in a configured loop as a numbered `FINDINGS:` correction whose conservant repair lets the consuming phase run, shall fail the pass with the finding and start no consuming phase where the alteration survives — against the invocation Source and, after normalization of a raw input, against the normalized Source —, shall fail the pass naming the changed path where the pass edits that Source instead, and shall report no Source-fidelity finding under the reserved `slc` meta-pipeline or in a standalone pass run [[phase-execution-73](#phase-execution-73)].
+
 #### phase-execution-54
 
 Where a fixture `playbook` link phase links one FSM object and its executor writes a live linked module, when the link runs, a module whose composer resolves its player-facing identity from a canonical local role other than its state's shall reach the Coder of a reviewed loop as a numbered `FINDINGS:` correction without any Reviewer call, a conformant correction shall then reach the Reviewer and succeed on `NO_FINDINGS`, an unreviewed run whose module has findings shall fail that link with the findings as its diagnostic, and a conformant module shall report no finding [[phase-execution-53](#phase-execution-53)].
@@ -382,6 +401,12 @@ Where a fixture definition outside the compilation workspace cites a sibling fil
 #### phase-execution-65
 
 Where real TypeScript FSM fixtures enter producer or consumer execution, when the integration suite runs the compiler, the suite shall verify rejection of a loadable but type-invalid FSM before downstream work [[phase-execution-55](#phase-execution-55)], zero consumer executor selections for an invalid supplied FSM [[phase-execution-64](#phase-execution-64)], bounded same-Coder repair followed by acceptance and stopping on cancellation [[phase-execution-56](#phase-execution-56)], and rejection of protected-input edits during repair [[phase-execution-5](#phase-execution-5)].
+
+### FSM pass boundary acceptance
+
+#### phase-execution-76
+
+Where a fixture pipeline schedules an `fsm` pass after `gears2fsm` over real XState fixtures, when the slc command runs it, the integration suite shall verify that the check operation stated to the pass's agent names the producing step's GEARS and not the pass's FSM source, that a surviving target no longer conformant to that GEARS fails the pass before any link call, that a standalone pass's nonconformant target reaches the same Coder as a numbered `FINDINGS:` correction naming its GEARS sibling's item and is accepted once repaired, that a standalone pass is refused before any executor when that sibling is absent, and that a pass in a pipeline producing `fsm` from another format runs without a stated check operation [[phase-execution-74](#phase-execution-74)].
 
 ### Continuation input boundary acceptance
 

@@ -335,6 +335,8 @@ describe('FSM child suspension boundary', () => {
   });
 
   it('rejects a malformed producer before linking and preserves the source', async () => {
+    // A full-link run needs the chain to exit in the link's object source.
+    await rm(join(pipeline, 'fsm2output.md'));
     const calls: string[] = [];
     const result = await runSlc(
       ['flow', source, '--link', join(root, 'task.playbook.ts')],

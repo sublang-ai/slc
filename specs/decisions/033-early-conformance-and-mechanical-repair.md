@@ -7,7 +7,7 @@
 
 Accepted.
 Amends [DR-004](004-slc-interpreted-phase-execution.md), [DR-029](029-source-fidelity-gate.md), [DR-030](030-link-fidelity-gate.md).
-Amended by [DR-039](039-strict-fsm-boundary.md), [DR-040](040-early-continuation-input-contract.md), [DR-071](071-fsm-coverage-scope.md).
+Amended by [DR-039](039-strict-fsm-boundary.md), [DR-040](040-early-continuation-input-contract.md), [DR-071](071-fsm-coverage-scope.md), [DR-075](075-format-checks-follow-the-format.md).
 
 ## Context
 

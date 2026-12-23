@@ -31,6 +31,26 @@ and this project adheres to
   model. Existing config files are not rewritten, and a subagent model already
   written in one stays in force. `false` still means explicit Off.
 
+### Fixed
+
+- A full run with `--link` is refused before its first phase when the
+  compile chain's exit format or extension differs from the object source
+  `link.md` declares. Such a run used to pass the exit artifact to the link
+  step with no link checks and could end successfully. Linking the object
+  directly with `<pipeline>.link` is unchanged.
+- The output of a `gears` pass that follows a text-to-GEARS phase in a full
+  run is checked for Source fidelity against the Source that phase read. An
+  altered authored fragment returns to the pass's Coder for repair, or fails
+  the pass, instead of reaching the next phase.
+- The output of an `fsm` pass is checked against the GEARS its FSM was
+  produced from, as the producing phase's output is, and the check operation
+  stated to the agent names that GEARS. It used to name the pass's FSM
+  source as the GEARS file, and the output had no conformance check. Where the
+  pipeline produces FSM from GEARS, a pass run alone on an FSM now needs
+  its `<basename>.gears.<ext>` sibling and is refused without it. A phase
+  that produces `fsm` from a format other than `gears` is no longer told to
+  run `slc check fsm`.
+
 ## [0.25.0] - 2026-12-17
 
 ### Added

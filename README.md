@@ -287,6 +287,17 @@ fail the phase, and source questions still stop for clarification
 ([DR-033](specs/decisions/033-early-conformance-and-mechanical-repair.md),
 [DR-035](specs/decisions/035-gears-contract-at-producer.md)).
 
+A pass is checked as a producer of its format. In a full run, the output of
+a `gears` pass that follows a text-to-GEARS phase is checked against the
+Source that phase read. The output of an `fsm` pass is checked against the
+GEARS its FSM was produced from: the producing step's GEARS in the same
+run, or the `<basename>.gears.<ext>` sibling when the pass runs alone. If
+that GEARS is missing, the pass is refused before any agent runs. A full
+run with `--link` is refused before its first phase unless the compile
+chain's exit format and extension are the ones `link.md` declares as its
+object source
+([DR-075](specs/decisions/075-format-checks-follow-the-format.md)).
+
 FSM coverage checks each declaration locally. A closed script result with no
 accepting transition, for example, fails with the state and result name.
 If a guard depends on an earlier actor or a child relay depends on context,

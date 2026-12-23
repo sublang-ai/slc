@@ -6,7 +6,7 @@
 ## Status
 
 Accepted.
-Amended by [DR-014](014-cwd-output-invocation-defaults-entry-emission.md).
+Amended by [DR-014](014-cwd-output-invocation-defaults-entry-emission.md), [DR-075](075-format-checks-follow-the-format.md).
 
 ## Context
 
