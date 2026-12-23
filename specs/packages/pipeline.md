@@ -6,6 +6,7 @@
 ## Intent
 
 This package specifies the generic pipeline mechanics of the `slc` command: pipeline and phase resolution, format and filename validation, chain inference, source-name validation, artifact-path computation, CLI parsing, link-phase handling, and host settlement of declared link-object import extensions, per [DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md), [DR-002](../decisions/002-slc-link-phases.md), and [DR-023](../decisions/023-host-settled-link-object-imports.md).
+A full-pipeline link accepts only the chain exit that `link.md` declares as its object source, under [DR-075](../decisions/075-format-checks-follow-the-format.md).
 These are the generic half of the execution boundary in [DR-003](../decisions/003-slc-phase-execution.md); phase transformation behavior is specified in the `phase-execution` package apart from [DR-023](../decisions/023-host-settled-link-object-imports.md)'s narrow post-link completion exception.
 Verification exercises the `slc` command end to end over sample pipelines.
 Essential project-specific reference: `slc`, this project's compiler CLI.
@@ -104,6 +105,10 @@ When given `--link-option <name>=<value>` pairs on either invocation form, the s
 
 When a link phase runs in a full-pipeline invocation, the slc command shall treat the compile-chain exit artifact as the object artifact, write the linked artifact to `<art-dir>/<basename>.<target-format>.<ext>` unless `-o <linked-target>` overrides it, and let `-o <linked-target>` control only the linked artifact ([DR-002](../decisions/002-slc-link-phases.md)).
 
+#### pipeline-43
+
+When a full-pipeline invocation will run the link phase [[pipeline-13](#pipeline-13)], the slc command shall refuse it, before creating the artifact directory or selecting any executor, unless the compile chain's exit phase [[pipeline-4](#pipeline-4)] declares as its target the format token and extension that `link.md` declares as its object source [[pipeline-11](#pipeline-11)], with a diagnostic naming both declarations ([DR-075](../decisions/075-format-checks-follow-the-format.md)).
+
 #### pipeline-18
 
 When invoked as `slc <pipeline>.link` with exactly one object, the slc command shall derive the basename from that object and place the linked artifact under the invocation working directory in `<basename>.<pipeline>/<basename>.<target-format>.<ext>`, reusing the working directory when its leaf is already `<basename>.<pipeline>` [[pipeline-7](#pipeline-7)], unless `-o <linked-target>` overrides the linked-artifact path; with more than one object, the slc command shall require `-o <linked-target>`, refuse the invocation when it is absent, and write the linked artifact to that path ([DR-002](../decisions/002-slc-link-phases.md), [DR-014](../decisions/014-cwd-output-invocation-defaults-entry-emission.md)).
@@ -121,6 +126,18 @@ On a full or full-link invocation without `--no-optimize`, the slc command shall
 #### pipeline-33
 
 When invoked as `slc <pipeline>.<pass> <source>`, the slc command shall run the named pass alone and write `<art-dir>/<basename>.<format>.opt<ext>` unless `-o <target>` overrides the output path, and shall not overwrite the pass's own source ([DR-003](../decisions/003-slc-phase-execution.md), [DR-013](../decisions/013-normalize-and-pass-phases.md)).
+
+#### pipeline-45
+
+When an invocation carries `--upstream <path>`, the slc command shall accept the option only on a pass run alone [[pipeline-33](#pipeline-33)] whose output it checks against another file, handing the pass the named file as the one its format was produced from, and shall otherwise refuse the invocation without invoking an executor ([DR-075](../decisions/075-format-checks-follow-the-format.md)):
+
+| Case | Required behavior |
+| --- | --- |
+| A `gears` pass outside the reserved `slc` meta-pipeline | Hand it the file as its Source [[phase-execution-73](phase-execution.md#phase-execution-73)]. |
+| An `fsm` pass in a pipeline whose compile chain transforms `gears` into `fsm` | Hand it the file as its GEARS source [[phase-execution-74](phase-execution.md#phase-execution-74)]. |
+| Either of those passes, the path not a file | Refuse before selecting an execution strategy, reporting the path as unverified evidence [[verification-73](verification.md#verification-73)]. |
+| Any other pass, or a phase that is not a pass | Refuse. |
+| A full, full-link, direct-link or `--complete` invocation, or a repeated option | Refuse as a usage error. |
 
 #### pipeline-34
 
@@ -180,6 +197,14 @@ Where direct-link fixture invocations assign positional roles without inference 
 #### pipeline-26
 
 When the slc command runs `slc <pipeline> <source> --link <target>` [[pipeline-13](#pipeline-13)], the slc command shall keep the reserved `link.md` out of compile-chain inference until the chain finishes [[pipeline-10](#pipeline-10)], write the compile-chain exit artifact as an intermediate object, and write the linked artifact as the output [[pipeline-15](#pipeline-15)].
+
+#### pipeline-44
+
+Where a fixture pipeline's `link.md` declares an object source that differs from its compile chain's exit target by format token, or by extension alone, when the slc command runs the full pipeline with `--link`, each case shall exit non-zero with a diagnostic naming both declarations, invoke no executor, and create no artifact directory, while a direct `.link` invocation handing the same link an object of the chain's exit format still reaches its executor [[pipeline-43](#pipeline-43)].
+
+#### pipeline-46
+
+Where a fixture pipeline schedules a `gears` pass after `text2gears` and an `fsm` pass after `gears2fsm`, when the slc command runs an invocation carrying `--upstream`, the integration suite shall verify that the `gears` pass run alone is checked for Source fidelity against the named Source, that the `fsm` pass run alone is checked against the named GEARS in place of its sibling, and that the invocation is refused with no executor invoked where the path is a missing file or a directory, reported as unverified evidence, on a `gears` pass of the reserved `slc` meta-pipeline, on a pass of a format the slc command checks against no other file, on a phase that is not a pass, on a full, full-link, direct-link or `--complete` invocation, and where the option is repeated [[pipeline-45](#pipeline-45)].
 
 #### pipeline-27
 

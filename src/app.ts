@@ -311,7 +311,7 @@ function flag(value: boolean | undefined): string | undefined {
 export function usageText(): string {
   return [
     'Usage:',
-    '  slc <pipeline>[.<phase>] <source> [-o <target>]',
+    '  slc <pipeline>[.<phase>] <source> [-o <target>] [--upstream <path>]',
     '  slc <pipeline> <source> [--normalize] [--no-optimize] [--link <target>] [--link-option name=value]...',
     '  slc <pipeline>.link <object>... <target> [-o <linked>] [--link-option name=value]...',
     '  slc playbook <entry-form-source> --complete [--link <retained-target>]',
@@ -329,6 +329,10 @@ export function usageText(): string {
     '  -o <path>                 final output path override',
     '  --link <target>           link the full-pipeline output to <target>',
     '  --link-option name=value  pass an opaque option to the link phase',
+    '  --upstream <path>         the upstream file to check a pass run alone against,',
+    '                            the one its format was produced from: the Source for',
+    '                            a gears pass, the GEARS for an fsm pass, and never',
+    '                            the output of an earlier pass in the same format',
     "  --normalize               rewrite raw input to the entry phase's source form first",
     "  -O, --optimize            run the pipeline's pass phases (the default)",
     '  --no-optimize             run the chain without pass phases',

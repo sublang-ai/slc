@@ -11,6 +11,7 @@ import {
   realpath,
   rename,
   rm,
+  stat,
   symlink,
   writeFile,
 } from 'node:fs/promises';
@@ -242,6 +243,19 @@ export async function managedCompilation(
           invocation.kind === 'link' ? invocation.objects : [invocation.source];
         for (const path of sources) {
           const item = await capture(resolve(cwd, path), 'input');
+          if (item) inputs.push(item);
+        }
+        // The file a pass run alone is checked against decides its outcome
+        // as its source does (pipeline-45, standalone-compilation-8).
+        // Only a file is snapshotted: the run itself refuses anything else.
+        if (invocation.kind === 'phase' && invocation.upstream !== null) {
+          const upstream = resolve(cwd, invocation.upstream);
+          const item = (await stat(upstream).then(
+            (info) => info.isFile(),
+            () => false,
+          ))
+            ? await capture(upstream, 'upstream')
+            : undefined;
           if (item) inputs.push(item);
         }
         for (const path of semanticInputs) {

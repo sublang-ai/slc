@@ -6,7 +6,7 @@
 ## Status
 
 Accepted.
-Amended by [DR-033](033-early-conformance-and-mechanical-repair.md), [DR-052](052-prefixed-prompt-acceptance.md), [DR-055](055-mixed-source-prompt-fidelity.md), [DR-057](057-language-neutral-relay-marker.md).
+Amended by [DR-033](033-early-conformance-and-mechanical-repair.md), [DR-052](052-prefixed-prompt-acceptance.md), [DR-055](055-mixed-source-prompt-fidelity.md), [DR-057](057-language-neutral-relay-marker.md), [DR-075](075-format-checks-follow-the-format.md).
 
 ## Context
 
