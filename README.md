@@ -298,13 +298,16 @@ compile chain's exit format and extension are the ones `link.md` declares
 as its object source
 ([DR-075](specs/decisions/075-format-checks-follow-the-format.md)).
 
-A pass run alone takes the file to check against from `--against <path>`:
-the Source for a `gears` pass, the GEARS for an `fsm` pass. When a run stops
-at a pass checked this way, its resume line includes the option, so the
-resumed pass is checked against the same file. A pass run alone has no
-link target, so a check that needs the target is not made on resume; a full
-run with `--link` that executes the pass makes it. Without the option, a
-`gears` pass run alone is not checked against any Source.
+A pass run alone takes the file to check its output against from
+`--upstream <path>`. That is the file the pass's format was produced from,
+however many passes ran in between: the Source for a `gears` pass, the GEARS
+for an `fsm` pass, and never the output of an earlier pass in the same
+format. When a run stops at a pass checked this way, its resume line
+includes the option, so the resumed pass is checked against the same file.
+A pass run alone has no link target, so a check that needs the target is not
+made on resume; a full run with `--link` that executes the pass makes it.
+Without the option, a `gears` pass run alone is not checked against any
+Source.
 
 FSM coverage checks each declaration locally. A closed script result with no
 accepting transition, for example, fails with the state and result name.

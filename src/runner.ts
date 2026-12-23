@@ -396,9 +396,9 @@ async function runSinglePhase(
     onFsmAdvisory,
   };
 
-  if (invocation.against !== null && !phase.pass) {
+  if (invocation.upstream !== null && !phase.pass) {
     return failure(
-      `--against is only valid for a pass, and "${invocation.phase}" is a phase of pipeline "${invocation.pipeline}"`,
+      `--upstream is only valid for a pass, and "${invocation.phase}" is a phase of pipeline "${invocation.pipeline}"`,
     );
   }
 
@@ -410,19 +410,19 @@ async function runSinglePhase(
       join(artDir, `${basename}.${phase.target.format}.opt${phase.target.ext}`);
     // Run alone, a pass is handed the file its output is checked against: the
     // Source for GEARS, the GEARS for an FSM (DR-075, pipeline-45).
-    const against =
-      invocation.against === null
+    const upstream =
+      invocation.upstream === null
         ? undefined
-        : resolve(cwd, invocation.against);
+        : resolve(cwd, invocation.upstream);
     const step = compileStep(pipeline, phase, source, target, {
       ...checks,
-      ...(against === undefined
+      ...(upstream === undefined
         ? {}
-        : { fidelitySource: against, fsmSourceGears: against }),
+        : { fidelitySource: upstream, fsmSourceGears: upstream }),
     });
-    if (against !== undefined && step.checkReference !== against) {
+    if (upstream !== undefined && step.checkReference !== upstream) {
       return failure(
-        `--against is not valid for pass "${invocation.phase}" of pipeline "${invocation.pipeline}": slc checks its output against no other file`,
+        `--upstream is not valid for pass "${invocation.phase}" of pipeline "${invocation.pipeline}": slc checks its output against no other file`,
       );
     }
     await mkdir(artDir, { recursive: true });
@@ -2302,7 +2302,7 @@ async function executeSteps(
             reasons: present
               ? [`invalid GEARS source: ${reference}`, ...findings]
               : [
-                  `unverified: this pass's output is checked against ${reference}, which is not a file; --against names that file for a pass run alone`,
+                  `unverified: this pass's output is checked against ${reference}, which is not a file; --upstream names that file for a pass run alone`,
                 ],
           }),
         );
@@ -2615,7 +2615,7 @@ function resumeCommand(
           // (DR-075, pipeline-45).
           ...(next.checkReference === undefined
             ? []
-            : ['--against', next.checkReference]),
+            : ['--upstream', next.checkReference]),
         ];
   return ['slc', ...operands.map(shellOperand)].join(' ');
 }

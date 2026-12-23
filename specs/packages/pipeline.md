@@ -129,7 +129,7 @@ When invoked as `slc <pipeline>.<pass> <source>`, the slc command shall run the 
 
 #### pipeline-45
 
-When an invocation carries `--against <path>`, the slc command shall accept the option only on a pass run alone [[pipeline-33](#pipeline-33)] whose output it checks against another file, handing the pass that file as the one to check against, and shall otherwise refuse the invocation without invoking an executor ([DR-075](../decisions/075-format-checks-follow-the-format.md)):
+When an invocation carries `--upstream <path>`, the slc command shall accept the option only on a pass run alone [[pipeline-33](#pipeline-33)] whose output it checks against another file, handing the pass the named file as the one its format was produced from, and shall otherwise refuse the invocation without invoking an executor ([DR-075](../decisions/075-format-checks-follow-the-format.md)):
 
 | Case | Required behavior |
 | --- | --- |
@@ -204,7 +204,7 @@ Where a fixture pipeline's `link.md` declares an object source that differs from
 
 #### pipeline-46
 
-Where a fixture pipeline schedules a `gears` pass after `text2gears` and an `fsm` pass after `gears2fsm`, when the slc command runs an invocation carrying `--against`, the integration suite shall verify that the `gears` pass run alone is checked for Source fidelity against the named Source, that the `fsm` pass run alone is checked against the named GEARS in place of its sibling, and that the invocation is refused with no executor invoked where the path is a missing file or a directory, reported as unverified evidence, on a `gears` pass of the reserved `slc` meta-pipeline, on a pass of a format the slc command checks against no other file, on a phase that is not a pass, on a full, full-link, direct-link or `--complete` invocation, and where the option is repeated [[pipeline-45](#pipeline-45)].
+Where a fixture pipeline schedules a `gears` pass after `text2gears` and an `fsm` pass after `gears2fsm`, when the slc command runs an invocation carrying `--upstream`, the integration suite shall verify that the `gears` pass run alone is checked for Source fidelity against the named Source, that the `fsm` pass run alone is checked against the named GEARS in place of its sibling, and that the invocation is refused with no executor invoked where the path is a missing file or a directory, reported as unverified evidence, on a `gears` pass of the reserved `slc` meta-pipeline, on a pass of a format the slc command checks against no other file, on a phase that is not a pass, on a full, full-link, direct-link or `--complete` invocation, and where the option is repeated [[pipeline-45](#pipeline-45)].
 
 #### pipeline-27
 

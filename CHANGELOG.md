@@ -13,10 +13,11 @@ and this project adheres to
 
 ### Added
 
-- `slc <pipeline>.<pass> <source>` accepts `--against <path>` to name the
-  file the pass's output is checked against: the Source for a `gears` pass,
-  the GEARS for an `fsm` pass. The resume line of a run that stopped at
-  such a pass includes it.
+- `slc <pipeline>.<pass> <source>` accepts `--upstream <path>` to name the
+  upstream file the pass's output is checked against. That is the file the
+  pass's format was produced from, however many passes ran in between: the
+  Source for a `gears` pass, the GEARS for an `fsm` pass. The resume line of
+  a run that stopped at such a pass includes it.
 
 ### Changed
 
@@ -54,9 +55,9 @@ and this project adheres to
   stated to the agent names that GEARS. It used to name the pass's FSM
   source as the GEARS file, and the output had no conformance check. Where the
   pipeline produces FSM from GEARS, a pass run alone on an FSM now needs
-  that GEARS, from its `<basename>.gears.<ext>` sibling or `--against`, and
+  that GEARS, from its `<basename>.gears.<ext>` sibling or `--upstream`, and
   is refused when it is missing or malformed. In a pipeline whose entry
-  format is `gears`, the GEARS is the invocation Source, so `--against` is
+  format is `gears`, the GEARS is the invocation Source, so `--upstream` is
   needed unless that Source is the FSM's `<basename>.gears.<ext>` sibling.
   A phase that produces `fsm` from a format other than `gears` is no longer
   told to run `slc check fsm`.

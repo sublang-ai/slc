@@ -115,25 +115,25 @@ describe('parseInvocation single phase (pipeline-9)', () => {
       phase: 'text2gears',
       source: 'src.md',
       output: null,
-      against: null,
+      upstream: null,
     });
   });
 
-  it('carries --against on a single-phase run and refuses it elsewhere (pipeline-45)', () => {
+  it('carries --upstream on a single-phase run and refuses it elsewhere (pipeline-45)', () => {
     expect(
-      parseInvocation(['flow.tidy', 'a.fsm.ts', '--against', 'a.gears.md']),
-    ).toMatchObject({ kind: 'phase', against: 'a.gears.md' });
+      parseInvocation(['flow.tidy', 'a.fsm.ts', '--upstream', 'a.gears.md']),
+    ).toMatchObject({ kind: 'phase', upstream: 'a.gears.md' });
     for (const argv of [
-      ['flow', 'src.md', '--against', 'x'],
-      ['flow', 'src.md', '--link', 'r.ts', '--against', 'x'],
-      ['flow.link', 'a.fsm.ts', 'r.ts', '--against', 'x'],
-      ['playbook', 'src.md', '--complete', '--against', 'x'],
+      ['flow', 'src.md', '--upstream', 'x'],
+      ['flow', 'src.md', '--link', 'r.ts', '--upstream', 'x'],
+      ['flow.link', 'a.fsm.ts', 'r.ts', '--upstream', 'x'],
+      ['playbook', 'src.md', '--complete', '--upstream', 'x'],
     ])
       expect(() => parseInvocation(argv)).toThrow(
         expect.objectContaining({ code: 'unexpected-flag' }),
       );
     expect(() =>
-      parseInvocation(['flow.tidy', 'a', '--against', 'x', '--against', 'y']),
+      parseInvocation(['flow.tidy', 'a', '--upstream', 'x', '--upstream', 'y']),
     ).toThrow(expect.objectContaining({ code: 'duplicate-option' }));
   });
 

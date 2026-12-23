@@ -70,7 +70,7 @@ When environment preparation or validation fails, SLC shall report the workflow 
 
 Where preflight permits safe writes to the artifact directory, when a managed compilation is attempted, SLC shall retain an invocation record under `<art-dir>/.slc/attempts/<unique-id>/` sufficient to trace its execution without provider credentials:
 
-- original argv and effective non-secret configuration, compiler/target identities and resolved Agent SDK/native-runtime versions where exposed by Cligent, source and semantic-input snapshots or retained content-addressed copies, with a snapshot of the file a pass run alone names with `--against` [[pipeline-45](pipeline.md#pipeline-45)];
+- original argv and effective non-secret configuration, compiler/target identities and resolved Agent SDK/native-runtime versions where exposed by Cligent, source and semantic-input snapshots or retained content-addressed copies, with a snapshot of the file a pass run alone names with `--upstream` [[pipeline-45](pipeline.md#pipeline-45)];
 - ordered phase and check records with input/output paths and digests, executed commands or public API operation names and non-secret parameters, start/end timestamps, elapsed monotonic duration, exit status or structured outcome, and captured stdout/stderr;
 - separate reused, executed, repaired-internally, blocked, failed, and canceled outcomes, including each Coder correction and the findings that caused it;
 - checker version and outcome, including any informational FSM coverage obligations [[verification-73](verification.md#verification-73)], and the final manifest or failure diagnostics;
@@ -96,7 +96,7 @@ Where an invocation record exists [[standalone-compilation-8](#standalone-compil
 
 ### standalone-compilation-13
 
-Where a pass of the `playbook` pipeline is run alone naming a file with `--against`, when the managed compilation is attempted, the integration suite shall verify that the attempt record holds a snapshot of that file's bytes [[standalone-compilation-8](#standalone-compilation-8)].
+Where a pass of the `playbook` pipeline is run alone naming a file with `--upstream`, when the managed compilation is attempted, the integration suite shall verify that the attempt record holds a snapshot of that file's bytes [[standalone-compilation-8](#standalone-compilation-8)].
 
 ### standalone-compilation-12
 

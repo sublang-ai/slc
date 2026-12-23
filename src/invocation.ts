@@ -43,8 +43,12 @@ export type Invocation =
       phase: string;
       source: string;
       output: string | null;
-      /** The file a pass's output is checked against (DR-075, pipeline-45). */
-      against: string | null;
+      /**
+       * The upstream file a pass's output is checked against: the one its
+       * format was produced from, however many passes ran in between
+       * (DR-075, pipeline-45).
+       */
+      upstream: string | null;
     }
   | {
       kind: 'full-link';
@@ -94,7 +98,7 @@ export class CliError extends Error {
 /**
  * Parses argv (without the node/script prefix) into a routed {@link Invocation}.
  *
- * Options (`-o`, `--link`, `--link-option`, `--against`, `--rebuild`) may be interspersed with positionals;
+ * Options (`-o`, `--link`, `--link-option`, `--upstream`, `--rebuild`) may be interspersed with positionals;
  * positional roles are assigned by position alone (pipeline-12).
  *
  * @throws {CliError} when the grammar is violated.
@@ -103,7 +107,7 @@ export function parseInvocation(argv: readonly string[]): Invocation {
   const positionals: string[] = [];
   let output: string | null = null;
   let link: string | null = null;
-  let against: string | null = null;
+  let upstream: string | null = null;
   let optimize = false;
   let noOptimize = false;
   let normalize = false;
@@ -121,10 +125,10 @@ export function parseInvocation(argv: readonly string[]): Invocation {
       if (link !== null)
         throw new CliError('duplicate-option', 'repeated --link');
       link = takeValue(argv, ++i, '--link');
-    } else if (arg === '--against') {
-      if (against !== null)
-        throw new CliError('duplicate-option', 'repeated --against');
-      against = takeValue(argv, ++i, '--against');
+    } else if (arg === '--upstream') {
+      if (upstream !== null)
+        throw new CliError('duplicate-option', 'repeated --upstream');
+      upstream = takeValue(argv, ++i, '--upstream');
     } else if (arg === '--link-option') {
       options.push(parseLinkOption(takeValue(argv, ++i, '--link-option')));
     } else if (arg === '-O' || arg === '--optimize') {
@@ -160,10 +164,10 @@ export function parseInvocation(argv: readonly string[]): Invocation {
   }
   const rest = positionals.slice(1);
 
-  if (against !== null && (phase === null || phase === 'link')) {
+  if (upstream !== null && (phase === null || phase === 'link')) {
     throw new CliError(
       'unexpected-flag',
-      '--against is only valid for a single pass invocation',
+      '--upstream is only valid for a single pass invocation',
     );
   }
 
@@ -246,7 +250,7 @@ export function parseInvocation(argv: readonly string[]): Invocation {
       phase,
       source: rest[0],
       output,
-      against,
+      upstream,
     };
   }
 

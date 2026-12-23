@@ -39,7 +39,7 @@ While an eligible run has removed its active marker before executor work [[incre
 | Reported line | Content |
 | --- | --- |
 | One per accepted phase, in schedule order | That phase and its live target. |
-| One resume line | The single-phase invocation [[pipeline-9](pipeline.md#pipeline-9)] continuing from the last accepted target, naming with `--against` [[pipeline-45](pipeline.md#pipeline-45)] the file the run checked a stopped pass's output against, or the direct-link invocation [[pipeline-12](pipeline.md#pipeline-12)] taking that target as its object where the run stopped at the link phase. |
+| One resume line | The single-phase invocation [[pipeline-9](pipeline.md#pipeline-9)] continuing from the last accepted target, naming with `--upstream` [[pipeline-45](pipeline.md#pipeline-45)] the file the run checked a stopped pass's output against, or the direct-link invocation [[pipeline-12](pipeline.md#pipeline-12)] taking that target as its object where the run stopped at the link phase. |
 
 ### Rebuilds and exclusions
 
@@ -172,4 +172,4 @@ While a fixture pipeline has an active build whose phase definition uses a `slc.
 
 #### incremental-compilation-34
 
-Where a fixture full run accepts its first phase and then fails, when the run reports, its diagnostics shall name that accepted phase with its live target and the exact single-phase invocation resuming from that target — the direct-link invocation naming the link target where the failing step is the link phase, and the pass invocation naming with `--against` the Source or GEARS the run checked a failing pass against, whose replay refuses the same output of a run without a link target — whereas a run failing in its first phase shall add no such diagnostic [[incremental-compilation-6](#incremental-compilation-6)].
+Where a fixture full run accepts its first phase and then fails, when the run reports, its diagnostics shall name that accepted phase with its live target and the exact single-phase invocation resuming from that target — the direct-link invocation naming the link target where the failing step is the link phase, and the pass invocation naming with `--upstream` the Source or GEARS the run checked a failing pass against, whose replay refuses the same output of a run without a link target — whereas a run failing in its first phase shall add no such diagnostic [[incremental-compilation-6](#incremental-compilation-6)].

@@ -142,7 +142,7 @@ Where a format-preserving pass on `gears` [[pipeline-32](pipeline.md#pipeline-32
 | Invocation | Source supplied |
 | --- | --- |
 | Full or full-link, the pass scheduled after a text-to-GEARS phase gated for Source fidelity [[phase-execution-51](#phase-execution-51)] | The Source that phase read. |
-| The pass alone [[pipeline-33](pipeline.md#pipeline-33)], naming a file with `--against` [[pipeline-45](pipeline.md#pipeline-45)] | That file. |
+| The pass alone [[pipeline-33](pipeline.md#pipeline-33)], naming a file with `--upstream` [[pipeline-45](pipeline.md#pipeline-45)] | That file. |
 | Any other | None, and the pass carries no Source-fidelity check. |
 
 ### Link-fidelity gate
@@ -166,7 +166,7 @@ Where a compile phase transforms a `gears` source into an `fsm` target, when its
 
 #### phase-execution-74
 
-Where a format-preserving pass produces the declared `fsm` format in a pipeline whose compile chain transforms `gears` into `fsm`, when the pass is selected for execution, the slc command shall treat the pass as that format's producer [[phase-execution-55](#phase-execution-55)], taking as its GEARS source the file its invocation names with `--against` [[pipeline-45](pipeline.md#pipeline-45)], otherwise the one the producing step used in the same invocation, otherwise the compatible `<basename>.gears.<ext>` sibling [[pipeline-6](pipeline.md#pipeline-6)], and deciding before it selects an execution strategy or invokes an executor ([DR-075](../decisions/075-format-checks-follow-the-format.md)):
+Where a format-preserving pass produces the declared `fsm` format in a pipeline whose compile chain transforms `gears` into `fsm`, when the pass is selected for execution, the slc command shall treat the pass as that format's producer [[phase-execution-55](#phase-execution-55)], taking as its GEARS source the file its invocation names with `--upstream` [[pipeline-45](pipeline.md#pipeline-45)], otherwise the one the producing step used in the same invocation, otherwise the compatible `<basename>.gears.<ext>` sibling [[pipeline-6](pipeline.md#pipeline-6)], and deciding before it selects an execution strategy or invokes an executor ([DR-075](../decisions/075-format-checks-follow-the-format.md)):
 
 | Case | Required behavior |
 | --- | --- |
@@ -349,7 +349,7 @@ Where a fixture `text2gears` phase compiles a Source authoring one fragment and 
 
 #### phase-execution-75
 
-Where a fixture pipeline schedules a `gears` pass after `text2gears` over a Source authoring one fragment, when the slc command runs it, a pass target that alters the fragment shall reach the pass's Coder in a configured loop as a numbered `FINDINGS:` correction whose conservant repair lets the consuming phase run, shall fail the pass with the finding and start no consuming phase where the alteration survives — against the invocation Source and, after normalization of a raw input, against the normalized Source —, shall fail the pass naming the changed path where the pass edits that Source instead, shall fail a pass run alone on the same alteration where its invocation names that Source with `--against`, and shall report no Source-fidelity finding under the reserved `slc` meta-pipeline or in a pass run alone naming no Source [[phase-execution-73](#phase-execution-73)].
+Where a fixture pipeline schedules a `gears` pass after `text2gears` over a Source authoring one fragment, when the slc command runs it, a pass target that alters the fragment shall reach the pass's Coder in a configured loop as a numbered `FINDINGS:` correction whose conservant repair lets the consuming phase run, shall fail the pass with the finding and start no consuming phase where the alteration survives — against the invocation Source and, after normalization of a raw input, against the normalized Source —, shall fail the pass naming the changed path where the pass edits that Source instead, shall fail a pass run alone on the same alteration where its invocation names that Source with `--upstream`, and shall report no Source-fidelity finding under the reserved `slc` meta-pipeline or in a pass run alone naming no Source [[phase-execution-73](#phase-execution-73)].
 
 #### phase-execution-54
 
@@ -416,7 +416,7 @@ Where real TypeScript FSM fixtures enter producer or consumer execution, when th
 
 #### phase-execution-76
 
-Where a fixture pipeline schedules an `fsm` pass after `gears2fsm` over real XState fixtures, when the slc command runs it, the integration suite shall verify that the check operation stated to the pass's agent names the producing step's GEARS and not the pass's FSM source, that a pass run alone is refused before any executor when its GEARS sibling is absent or malformed, that one whose FSM has no GEARS sibling is checked against the GEARS its invocation names with `--against`, and that a pass in a pipeline producing `fsm` from another format runs without a stated check operation [[phase-execution-74](#phase-execution-74)], and that a surviving target no longer conformant to that GEARS fails the pass before any link call, that a pass run alone has its nonconformant target returned to the same Coder as a numbered `FINDINGS:` correction naming its GEARS sibling's item and accepted once repaired, and that a pass editing that GEARS fails naming the changed path [[phase-execution-77](#phase-execution-77)].
+Where a fixture pipeline schedules an `fsm` pass after `gears2fsm` over real XState fixtures, when the slc command runs it, the integration suite shall verify that the check operation stated to the pass's agent names the producing step's GEARS and not the pass's FSM source, that a pass run alone is refused before any executor when its GEARS sibling is absent or malformed, that one whose FSM has no GEARS sibling is checked against the GEARS its invocation names with `--upstream`, and that a pass in a pipeline producing `fsm` from another format runs without a stated check operation [[phase-execution-74](#phase-execution-74)], and that a surviving target no longer conformant to that GEARS fails the pass before any link call, that a pass run alone has its nonconformant target returned to the same Coder as a numbered `FINDINGS:` correction naming its GEARS sibling's item and accepted once repaired, and that a pass editing that GEARS fails naming the changed path [[phase-execution-77](#phase-execution-77)].
 
 ### Continuation input boundary acceptance
 

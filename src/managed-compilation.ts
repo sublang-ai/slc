@@ -248,13 +248,13 @@ export async function managedCompilation(
         // The file a pass run alone is checked against decides its outcome
         // as its source does (pipeline-45, standalone-compilation-8).
         // Only a file is snapshotted: the run itself refuses anything else.
-        if (invocation.kind === 'phase' && invocation.against !== null) {
-          const against = resolve(cwd, invocation.against);
-          const item = (await stat(against).then(
+        if (invocation.kind === 'phase' && invocation.upstream !== null) {
+          const upstream = resolve(cwd, invocation.upstream);
+          const item = (await stat(upstream).then(
             (info) => info.isFile(),
             () => false,
           ))
-            ? await capture(against, 'check-reference')
+            ? await capture(upstream, 'upstream')
             : undefined;
           if (item) inputs.push(item);
         }
