@@ -1,100 +1,168 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { AgentOptions } from '@sublang/cligent';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadConfigFile } from '../src/config-file.js';
+import { loadConfigFile, type FileConfig } from '../src/config-file.js';
 import { resolveRunConfig } from '../src/app.js';
 import {
   createConfiguredAgentClient,
+  SUPPORTED_AGENTS,
   type AdapterFactory,
+  type AgentSelection,
 } from '../src/config.js';
+
+/** Fields a case adds to what the installed Cligent returns as defaults. */
+const cligent = vi.hoisted(() => ({ extraDefaults: {} as object }));
+vi.mock('@sublang/cligent', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@sublang/cligent')>();
+  return {
+    ...actual,
+    defaultAgentModels: (
+      ...args: Parameters<typeof actual.defaultAgentModels>
+    ) => ({ ...actual.defaultAgentModels(...args), ...cligent.extraDefaults }),
+  };
+});
 
 let home: string;
 beforeEach(async () => {
+  cligent.extraDefaults = {};
   home = await mkdtemp(join(tmpdir(), 'slc-model-defaults-'));
 });
 afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
-it('resolves opt-in defaults and delivers both pins to runtime calls (cli-51)', async () => {
-  for (const [agent, parent, child] of [
-    ['claude-code', 'claude-fable-5-2', 'claude-opus-5-5'],
-    ['codex', 'gpt-6-astra', 'gpt-6.1-sol'],
+/** Runs one performing call for a role and returns the options its adapter got. */
+async function deliver(role: AgentSelection): Promise<AgentOptions> {
+  const seen: AgentOptions[] = [];
+  const factory: AdapterFactory = (agent) => ({
+    agent,
+    async isAvailable() {
+      return true;
+    },
+    async *run(_prompt, options) {
+      seen.push(options as AgentOptions);
+      yield {
+        type: 'done',
+        agent,
+        timestamp: 1,
+        sessionId: 'models',
+        payload: {
+          status: 'success',
+          usage: { inputTokens: 0, outputTokens: 0, toolUses: 0 },
+          durationMs: 1,
+        },
+      } as never;
+    },
+  });
+  await createConfiguredAgentClient(role, { adapterFactory: factory }).run({
+    prompt: 'check',
+    model: role.model,
+    signal: new AbortController().signal,
+  });
+  expect(seen).toHaveLength(1);
+  return seen[0]!;
+}
+
+it('resolves the opt-in primary default and delivers it (cli-51)', async () => {
+  for (const [agent, parent] of [
+    ['claude-code', 'claude-fable-5-2'],
+    ['codex', 'gpt-6-astra'],
   ] as const) {
     const selection = resolveRunConfig(
       { HOME: home },
-      { agent, modelDefaults: true },
+      { agent, reviewerAgent: agent, modelDefaults: true },
     ).selection;
-    expect(selection.model).toBe(parent);
-    expect(selection.subagentModel).toBe(child);
-    let delivered: Record<string, unknown> | undefined;
-    const factory: AdapterFactory = () => ({
-      agent,
-      async isAvailable() {
-        return true;
-      },
-      async *run(_prompt, options) {
-        delivered = options as unknown as Record<string, unknown>;
-        yield {
-          type: 'done',
-          agent,
-          timestamp: 1,
-          sessionId: 'models',
-          payload: {
-            status: 'success',
-            usage: { inputTokens: 0, outputTokens: 0, toolUses: 0 },
-            durationMs: 1,
-          },
-        } as never;
-      },
-    });
-    const client = createConfiguredAgentClient(selection, {
-      adapterFactory: factory,
-    });
-    await client.run({
-      prompt: 'check',
-      model: selection.model,
-      signal: new AbortController().signal,
-    });
-    expect(delivered?.model).toBe(parent);
-    expect(delivered?.subagentModel).toBe(child);
+    for (const role of [selection, selection.reviewer!]) {
+      expect(role.model).toBe(parent);
+      expect((await deliver(role)).model).toBe(parent);
+    }
     expect(
       resolveRunConfig({}, { agent, modelDefaults: false }).selection.model,
     ).toBeUndefined();
     expect(resolveRunConfig({}, { agent }).selection.model).toBeUndefined();
-    expect(
-      resolveRunConfig(
-        { HOME: home, SLC_SUBAGENT_MODEL: 'false' },
-        { agent, modelDefaults: true },
-      ).selection.subagentModel,
-    ).toBeUndefined();
-    expect(
-      resolveRunConfig(
-        { HOME: home, SLC_MODEL: 'custom' },
-        { agent, modelDefaults: true },
-      ).selection.model,
-    ).toBe('custom');
-    const mixed = resolveRunConfig(
-      { HOME: home, SLC_MODEL: 'custom' },
-      { agent, modelDefaults: true },
-    ).selection;
-    expect(mixed.model).toBe('custom');
-    expect(mixed.subagentModel).toBe(child);
-    const mixedReviewer = resolveRunConfig(
-      { HOME: home },
-      {
-        agent,
-        reviewerAgent: agent,
-        modelDefaults: true,
-        reviewerModel: 'review-custom',
-      },
-    ).selection.reviewer!;
-    expect(mixedReviewer.model).toBe('review-custom');
-    expect(mixedReviewer.subagentModel).toBe(child);
   }
+});
+
+it.each(SUPPORTED_AGENTS)(
+  'sends %s no subagent model its user did not choose (cli-51)',
+  async (agent) => {
+    // Cligent 0.41 returns a child for Claude and Codex; force one for every
+    // adapter so the check also holds on a release that returns none.
+    cligent.extraDefaults = { subagentModel: 'cligent-child' };
+    for (const [env, file] of [
+      [{}, { modelDefaults: true }],
+      [{}, { modelDefaults: false }],
+      [{}, {}],
+      // Naming only the primary model chooses no subagent model.
+      [{ SLC_MODEL: 'custom', SLC_REVIEWER_MODEL: 'custom' }, {}],
+      [{}, { modelDefaults: true, model: 'custom', reviewerModel: 'custom' }],
+      [
+        { SLC_SUBAGENT_MODEL: '   ', SLC_REVIEWER_SUBAGENT_MODEL: '   ' },
+        { modelDefaults: true },
+      ],
+      [
+        {},
+        {
+          modelDefaults: true,
+          subagentModel: false,
+          reviewerSubagentModel: false,
+        },
+      ],
+      [
+        { SLC_SUBAGENT_MODEL: 'false', SLC_REVIEWER_SUBAGENT_MODEL: 'false' },
+        {
+          modelDefaults: true,
+          subagentModel: 'named-child',
+          reviewerSubagentModel: 'named-child',
+        },
+      ],
+    ] as [Record<string, string>, FileConfig][]) {
+      const selection = resolveRunConfig(
+        { HOME: home, ...env },
+        { agent, reviewerAgent: agent, ...file },
+      ).selection;
+      for (const role of [selection, selection.reviewer!]) {
+        expect(role).not.toHaveProperty('subagentModel');
+        expect((await deliver(role)).subagentModel).toBeUndefined();
+        if (env.SLC_MODEL ?? file.model) expect(role.model).toBe('custom');
+      }
+    }
+  },
+);
+
+it('delivers a chosen subagent model beside the default primary (cli-51)', async () => {
+  for (const [agent, parent] of [
+    ['claude-code', 'claude-fable-5-2'],
+    ['codex', 'gpt-6-astra'],
+  ] as const) {
+    for (const child of ['named-child', 'inherit']) {
+      for (const [env, file] of [
+        [{}, { subagentModel: child, reviewerSubagentModel: child }],
+        [
+          { SLC_SUBAGENT_MODEL: child, SLC_REVIEWER_SUBAGENT_MODEL: child },
+          { subagentModel: 'yaml-child', reviewerSubagentModel: false },
+        ],
+      ] as [Record<string, string>, FileConfig][]) {
+        const selection = resolveRunConfig(
+          { HOME: home, ...env },
+          { agent, reviewerAgent: agent, modelDefaults: true, ...file },
+        ).selection;
+        for (const role of [selection, selection.reviewer!]) {
+          expect(await deliver(role)).toMatchObject({
+            model: parent,
+            subagentModel: child,
+          });
+        }
+      }
+    }
+  }
+});
+
+it('refuses a Reviewer subagent setting without a Reviewer agent', () => {
   expect(() =>
     resolveRunConfig(
       { SLC_REVIEWER_SUBAGENT_MODEL: 'false' },
@@ -154,7 +222,7 @@ it('keeps explicit child inheritance and provider settings', () => {
     { agent: 'codex', reviewerAgent: 'claude-code', modelDefaults: true },
   ).selection;
   expect(reviewed.reviewer?.model).toBe('claude-fable-5-2');
-  expect(reviewed.reviewer?.subagentModel).toBe('claude-opus-5-5');
+  expect(reviewed.reviewer?.subagentModel).toBeUndefined();
   expect(
     resolveRunConfig(
       { HOME: home },
@@ -184,6 +252,9 @@ it('seeds adapter-aware defaults while preserving authored legacy omission', asy
   await mkdir(cwd);
   const fresh = await loadConfigFile({ cwd, configHome });
   expect(fresh.config.modelDefaults).toBe(true);
+  expect(
+    resolveRunConfig({ HOME: home }, fresh.config).selection,
+  ).not.toHaveProperty('subagentModel');
   expect(resolveRunConfig({ HOME: home }, fresh.config).selection.model).toBe(
     'claude-fable-5-2',
   );

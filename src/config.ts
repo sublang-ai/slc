@@ -88,6 +88,7 @@ export interface AgentSelection {
   agent: SupportedAgent;
   /** Optional model; omitted so the agent CLI uses its own default. */
   model?: string;
+  /** The user's chosen subagent model or `inherit`; omitted sends none (cli-50). */
   subagentModel?: string;
   /** Optional adapter-scoped reasoning effort; omitted for the default. */
   effort?: string;
@@ -294,17 +295,18 @@ function resolveOneSelection(
       );
     }
   }
-  const pair = names.useDefaults
+  // Only the primary model has a default: Cligent 0.41 also returns a subagent
+  // model here, which the user never chose (cli-49, DR-074).
+  const defaultModel = names.useDefaults
     ? defaultAgentModels(agent, env, env.HOME || env.USERPROFILE || homedir())
+        .model
     : undefined;
-  const selectedSubagent =
-    subagentModel === 'false'
-      ? undefined
-      : subagentModel || pair?.subagentModel;
   return {
     agent,
-    model: model || pair?.model,
-    ...(selectedSubagent ? { subagentModel: selectedSubagent } : {}),
+    model: model || defaultModel,
+    ...(subagentModel !== '' && subagentModel !== 'false'
+      ? { subagentModel }
+      : {}),
     effort: effort === '' ? undefined : effort,
     fastMode: fastMode === '' ? undefined : fastMode === 'true',
     ultracode: ultracode === '' ? undefined : ultracode === 'true',
