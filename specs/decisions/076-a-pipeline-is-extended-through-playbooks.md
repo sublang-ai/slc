@@ -5,7 +5,7 @@
 
 ## Status
 
-Accepted (2026-12-24).
+Accepted (2026-12-24); revised (2026-12-24).
 
 ## Context
 
@@ -50,6 +50,12 @@ Such a name is a legal entry source today [[pipeline-6](../packages/pipeline.md#
 
 - A wrapping playbook is the way where the extension needs players, questions to Boss, recovery or calls to other playbooks.
   It is not required of a step that a script can do.
+- **A script judges an extension by what it produced.**
+  A successful `playbook run` establishes that its turn settled and its reply was presented [[4]].
+  SLC asks Playbook for no exit status or structured output that says whether the work succeeded.
+  The caller checks the product it requires.
+  Where the extension must tell its caller more, its author defines how the caller receives it.
+  A caller that needs a playbook's typed result or its handling of questions calls it from a wrapping playbook.
 - **A phase other projects may call is a playbook.**
   Its author writes it as a playbook Source, compiles it with `slc playbook` and publishes it under `playbooks/<id>` in a spec package with a registry module a host can find [[1]].
   A phase only its own pipeline uses stays a definition in that pipeline's directory.
@@ -92,15 +98,16 @@ Such a name is a legal entry source today [[pipeline-6](../packages/pipeline.md#
 - A copy named `playbook` also takes the place of the reserved definitions SLC compiles its own phases from, and two search roots that each hold one are refused.
 - A copy of the installed definitions runs interpreted until its author adds pins: they ship without any.
 - The author of a copy brings it in step with each release of the original.
-- Two uses of the playbook route wait on Playbook, each decided there:
-
-  | Use | Needs |
-  | --- | --- |
-  | A player of the extension leaves files uncommitted, or works where there is no Git | A playbook that makes no repository claims |
-  | A script or a job runs the extension with `playbook run` and branches on its result | An exit status that says whether the work succeeded |
+- One use of the playbook route waits on Playbook and is decided there: a player of the extension that leaves changes Git sees uncommitted, or works where there is no Git, needs a playbook that makes no repository claims.
+- A successful `playbook run` does not establish that the extension completed or that its product meets the caller's requirements.
+  A caller checks that the product belongs to this run where a stale one could survive a failed attempt.
+  Where the extension has effects outside its files, its author owns how they are identified and checked before work is repeated.
+- An extension whose result is its run and not a file, such as a review or an inspection, is called from a wrapping playbook or reports through a channel its author defines.
+  A general way to run a named playbook from a program and receive its typed result is not decided here.
 
 ## References
 
 [1]: https://github.com/sublang-ai/spex/blob/ae07cf12a648638324ec6c952efcda355931e2b3/specs/packages/environments.md#environments-1 "Spex release layout and entry kinds"
 [2]: https://github.com/sublang-ai/playbook/blob/196f5ffff10f8399777cf115128df8debf9dd4a0/specs/decisions/016-script-actors-and-optimize-pass.md "Playbook: script actors and the optimize pass"
 [3]: https://github.com/sublang-ai/playbook/blob/196f5ffff10f8399777cf115128df8debf9dd4a0/specs/decisions/106-a-script-step-records-its-output.md "Playbook: a script step records its output"
+[4]: https://github.com/sublang-ai/playbook/blob/196f5ffff10f8399777cf115128df8debf9dd4a0/specs/packages/playbook-cli.md#playbook-cli-18 "Playbook: the non-interactive run"
