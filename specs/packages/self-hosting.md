@@ -87,7 +87,7 @@ Where a full link will produce a non-aliased canonical schema-3 entry [[self-hos
 | Link | Enforcement |
 | --- | --- |
 | Newly executed | Require the exported validator through the execution sequence below. |
-| Retained and reused, whether or not its prior build still validates | Apply the checks of steps 3 and 4 to a validator it exports, failing the run on a finding before any post-link verification file or entry is written and without executing the link phase, and, where it exports none, preserve the entry fallback [[self-hosting-17](#self-hosting-17)] over a factory that accepts it [[self-hosting-25](#self-hosting-25)]. |
+| Retained and reused, whether or not its prior build still validates | Apply the checks of steps 3 and 4 to a validator it exports, failing the run on a finding before any post-link verification suite, verification support file or registry entry is written and without executing the link phase, and, where it exports none, preserve the entry fallback [[self-hosting-17](#self-hosting-17)] over a factory that accepts it [[self-hosting-25](#self-hosting-25)]. |
 
 1. Derive eligibility from the already produced GEARS role declaration and the planned entry output.
 2. Supply the public synchronous pure `validateOptions` contract to interpreted and compiled performing calls through their output-contract context.
@@ -97,7 +97,7 @@ Where a full link will produce a non-aliased canonical schema-3 entry [[self-hos
 
 #### self-hosting-23
 
-Where a linked artifact will be imported by a schema-3 entry [[self-hosting-15](#self-hosting-15)], when the slc command decides whether to accept that artifact, the command shall require its default factory to carry as its own property the exact immutable compatibility record of artifact schema 3 and runtime ABI 1 [[verification-21](verification.md#verification-21)], even where that schema decision classifies a factory without the record as historical, and shall dispose of a factory without it before writing any post-link verification file or entry ([DR-024](../decisions/024-playbook-10-schema-3-adoption.md)):
+Where a linked artifact will be imported by a schema-3 entry [[self-hosting-15](#self-hosting-15)], when the slc command decides whether to accept that artifact, the command shall require its default factory to carry as its own property the exact immutable compatibility record of artifact schema 3 and runtime ABI 1 [[verification-21](verification.md#verification-21)], even where that schema decision classifies a factory without the record as historical, and shall dispose of a factory without it before writing any post-link verification suite, verification support file or registry entry ([DR-024](../decisions/024-playbook-10-schema-3-adoption.md)):
 
 | Linked artifact | Disposition |
 | --- | --- |
@@ -211,13 +211,13 @@ Where a source has no role declaration or an explicitly empty `Roles:` one, or i
 
 | Case | Required outcome |
 | --- | --- |
-| The link newly executed for a source without `Players` yields a factory that lost its compatibility record, or a schema-1 factory over flat options | Fail the link phase with the compatibility diagnostic and write no entry or verification file [[self-hosting-23](#self-hosting-23)]. |
+| The link newly executed for a source without `Players` yields a factory that lost its compatibility record, or a schema-1 factory over flat options | Fail the link phase with the compatibility diagnostic and write no post-link verification suite, verification support file or registry entry [[self-hosting-23](#self-hosting-23)]. |
 | The retained link of a source without `Players` lost its compatibility record after acceptance | Refuse the link with the compatibility diagnostic and execute no phase [[self-hosting-23](#self-hosting-23)]. |
-| A compiled `Players` source loses its declaration while its FSM and link stay byte-identical, over either incompatible factory | Refuse the reused link with the compatibility diagnostic, execute no link phase, and leave the entry and every verification file as they were [[self-hosting-23](#self-hosting-23)]. |
+| A compiled `Players` source loses its declaration while its FSM and link stay byte-identical, over either incompatible factory | Refuse the reused link with the compatibility diagnostic, execute no link phase, and leave every post-link verification suite, verification support file and registry entry as it was [[self-hosting-23](#self-hosting-23)]. |
 | The same declaration change over a compatible factory whose `validateOptions` export is not callable | Refuse the reused link with the validator diagnostic, with the same things left alone [[self-hosting-18](#self-hosting-18)]. |
 | The same declaration change over a compatible factory without a validator export that accepts the entry's option fallback | Execute no link phase and emit the schema-3 entry [[self-hosting-15](#self-hosting-15)] with that fallback [[self-hosting-18](#self-hosting-18)]. |
-| The retained link of a source without `Players` no longer exports its validator, over a factory whose options type requires a member the entry's option fallback does not supply | Fail with the type diagnostic, execute no phase, and leave the entry and every verification file as they were [[self-hosting-25](#self-hosting-25)]. |
-| The link newly executed for a `Players` source yields a schema-1 factory of such an options type | Fail the link phase after one execution with the type diagnostic, without reporting it finished, and write no entry or verification file [[self-hosting-25](#self-hosting-25)]. |
+| The retained link of a source without `Players` no longer exports its validator, over a factory whose options type requires a member the entry's option fallback does not supply | Fail with the type diagnostic, execute no phase, and leave every post-link verification suite, verification support file and registry entry as it was [[self-hosting-25](#self-hosting-25)]. |
+| The link newly executed for a `Players` source yields a schema-1 factory of such an options type | Fail the link phase after one execution with the type diagnostic, without reporting it finished, and write no post-link verification suite, verification support file or registry entry [[self-hosting-25](#self-hosting-25)]. |
 | A `Players` source over the schema-1 factory | Emit the unchanged schema-1 entry [[self-hosting-15](#self-hosting-15)]. |
 
 ### Adoption acceptance

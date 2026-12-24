@@ -508,6 +508,30 @@ export default createXStatePlaybookRuntime(relayMachine, {
     60_000,
   );
 
+  it('refuses declared players that collide by case as an artifact failure (completion-7, compiler-10)', async () => {
+    const inputsKept = await rolelessFixture(
+      'Players:\n\n- Writer\n- writer\n\n' as typeof HISTORICAL_DECLARATION,
+      schema1Linked,
+    );
+    const result = await invoke();
+    expect(result.ok, result.stderr).toBe(false);
+    expect(result.stderr).toContain(
+      'entry emission failed: declared players "Writer" and "writer" collide',
+    );
+    const attempts = join(bundle, '.slc', 'attempts');
+    const [attempt] = await readdir(attempts);
+    const record = await readFile(
+      join(attempts, attempt, 'result.json'),
+      'utf8',
+    );
+    expect(JSON.parse(record).cause).toEqual({
+      category: 'artifact',
+      source: 'compiler-diagnostic',
+    });
+    await noDerivedFiles();
+    await inputsKept();
+  });
+
   it('keeps the historical entry of a Players bundle over a schema-1 factory (completion-6)', async () => {
     const inputsKept = await rolelessFixture(
       HISTORICAL_DECLARATION,

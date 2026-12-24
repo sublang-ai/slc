@@ -927,12 +927,15 @@ async function runCompletion(
         }
       } catch (error) {
         const message = messageOf(error);
-        category = checkExceptionCategory(message, deps.signal);
-        findings = [
-          message.startsWith('environment:')
-            ? message
-            : `completion checks could not finish: ${message}`,
-        ];
+        if (error instanceof EntryEmissionError) findings = [message];
+        else {
+          category = checkExceptionCategory(message, deps.signal);
+          findings = [
+            message.startsWith('environment:')
+              ? message
+              : `completion checks could not finish: ${message}`,
+          ];
+        }
       }
       const refusal = await auditPhaseCheck(
         unchanged,

@@ -74,9 +74,9 @@ and this project adheres to
   validator, and `--complete` checks that validator when the retained module
   exports one. A `Players:` source is unchanged.
 - A linked module whose factory lacks the exact schema-3 compatibility record
-  is refused before the schema-3 entry that would import it and the
-  verification files are written, in a full run, including one that reuses the
-  module, and under `--complete`. Such a run could end successfully with an
+  is refused before the schema-3 entry that would import it, the generated
+  verification suites and their support files are written, in a full run,
+  including one that reuses the module, and under `--complete`. Such a run could end successfully with an
   entry the installed Playbook refuses. A run that emits no such entry, because
   the Source declares `Players:`, `-o` moves the module, or the entry would
   overwrite the Source, is unchanged.
