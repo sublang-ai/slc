@@ -35,7 +35,7 @@ import {
   type StepToRecord,
 } from './build-history.js';
 import { controllerCompletionDeclaration } from './controller-completion-contract.js';
-import { emitEntryModule } from './entry-module.js';
+import { EntryEmissionError, emitEntryModule } from './entry-module.js';
 import {
   controllerContractEvidencePath,
   resolveArtifactControllerContract,
@@ -587,23 +587,62 @@ async function runFullLink(
   const entryAliasesSource =
     entryCandidate !== null && (await pathsAlias(entryCandidate, source));
   const entryPath = entryAliasesSource ? null : entryCandidate;
-  const steps = [
-    ...compileSteps,
-    linkStep({
-      pipeline,
-      link,
-      definitionPath: pipeline.linkFile as string,
-      objects: [plan[plan.length - 1].path],
-      linkTarget: resolve(cwd, invocation.linkTarget),
-      options: invocation.options,
-      linked,
+  // Entry-module emission (DR-014, self-hosting-15): only the playbook
+  // pipeline, only with the linked artifact at its canonical path. The link is
+  // accepted only with an entry its factory can take, so the content is
+  // prepared and checked here and written after the run's other checks.
+  const preparedEntry = new Map<string, string>();
+  const prepareEntry = async (): Promise<readonly string[]> => {
+    if (entryPath === null || gearsPlan === undefined) return [];
+    try {
+      await emitEntryModule({
+        cwd,
+        basename,
+        pipeline: invocation.pipeline,
+        gearsPath: gearsPlan.path,
+        textPath: normalize
+          ? join(
+              artDir,
+              `${basename}.${entry.source.format}${entry.source.ext}`,
+            )
+          : source,
+        artifactDir: artDir,
+        write: async (path, content) => {
+          preparedEntry.set(path, content);
+        },
+      });
+    } catch (error) {
+      if (error instanceof EntryEmissionError) return [error.message];
+      throw error;
+    }
+    return checkPreparedEntry({
+      entryPath,
+      content: preparedEntry.get(entryPath) as string,
+      linkedPath: linked,
+      fsmPath: plan[plan.length - 1].path,
       signal: deps.signal,
-      onFsmAdvisory,
-      fsmSourceGears,
-      ...(entryPath !== null && gearsPlan !== undefined
-        ? { entryGearsPath: gearsPlan.path }
-        : {}),
-    }),
+    });
+  };
+  const steps: PhaseStep[] = [
+    ...compileSteps,
+    {
+      ...linkStep({
+        pipeline,
+        link,
+        definitionPath: pipeline.linkFile as string,
+        objects: [plan[plan.length - 1].path],
+        linkTarget: resolve(cwd, invocation.linkTarget),
+        options: invocation.options,
+        linked,
+        signal: deps.signal,
+        onFsmAdvisory,
+        fsmSourceGears,
+        ...(entryPath !== null && gearsPlan !== undefined
+          ? { entryGearsPath: gearsPlan.path }
+          : {}),
+      }),
+      ...(entryPath === null ? {} : { preparedEntry: prepareEntry }),
+    },
   ];
 
   const verification = {
@@ -622,51 +661,6 @@ async function runFullLink(
       ...(entryPath === null ? [] : [{ path: entryPath }]),
     ],
     complete: async (result, guardTarget) => {
-      // Entry-module emission (DR-014, self-hosting-15): only the playbook
-      // pipeline, only with the linked artifact at its canonical path.
-      const preparedEntry = new Map<string, string>();
-      if (result.ok && entryPath !== null && gearsPlan !== undefined) {
-        await emitEntryModule({
-          cwd,
-          basename,
-          pipeline: invocation.pipeline,
-          gearsPath: gearsPlan.path,
-          textPath: normalize
-            ? join(
-                artDir,
-                `${basename}.${entry.source.format}${entry.source.ext}`,
-              )
-            : source,
-          artifactDir: artDir,
-          write: async (path, content) => {
-            preparedEntry.set(path, content);
-          },
-        });
-        // Refuse an entry its factory cannot take while every derived file is
-        // still the previous one (self-hosting-25).
-        const findings = await checkPreparedEntry({
-          entryPath,
-          content: preparedEntry.get(entryPath) as string,
-          linkedPath: linked,
-          fsmPath: plan[plan.length - 1].path,
-          signal: deps.signal,
-        });
-        if (findings.length > 0) {
-          const refusal = failure(
-            formatFailureReport({
-              phase: 'link',
-              target: linked,
-              reasons: findings,
-            }),
-            checkFailureCategory(findings),
-          );
-          return {
-            ...refusal,
-            outputs: result.outputs,
-            diagnostics: [...result.diagnostics, ...refusal.diagnostics],
-          };
-        }
-      }
       const verified = await emitVerification(
         result,
         verification,
@@ -1312,6 +1306,11 @@ interface PhaseStep {
    * not include the role declaration that selects it (self-hosting-23).
    */
   retainedEntry?: MechanicalReview;
+  /**
+   * The registry entry this run would write, against the accepted link. It is
+   * no part of the Coder's repair loop (self-hosting-25).
+   */
+  preparedEntry?: MechanicalReview;
 }
 
 /** A canonical full/full-link invocation eligible for history. */
@@ -2283,8 +2282,9 @@ async function executeSteps(
               step.fsmSourceContinuation,
               step.compileFidelity?.bind(undefined, false),
               step.linkFidelity?.bind(undefined, false),
+              step.preparedEntry,
             ]
-          : [step.retainedEntry]
+          : [step.retainedEntry, step.preparedEntry]
       ).filter((check): check is MechanicalReview => check !== undefined);
       if (checks.length > 0) {
         const refusal = await verifyPhaseCheck(
@@ -2635,12 +2635,17 @@ async function executeSteps(
     // put the module in its final loadable form: a reviewed loop already
     // relayed its findings to the Coder for repair, so a finding surviving to
     // here is an unreviewed — or unrepaired — link-fidelity break and fails the
-    // phase closed (phase-execution-53).
-    if (step.linkFidelity !== undefined) {
+    // phase closed (phase-execution-53). The entry prepared from that result is
+    // checked last, still before the link is reported finished (self-hosting-25).
+    for (const [check, description] of [
+      [step.linkFidelity, 'link fidelity check'],
+      [step.preparedEntry, 'entry type check'],
+    ] as const) {
+      if (check === undefined) continue;
       const refusal = await verifyPhaseCheck(
-        step.linkFidelity,
+        check,
         checkInputs,
-        'link fidelity check',
+        description,
         deps.signal,
       );
       if (refusal) {

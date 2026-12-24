@@ -86,9 +86,9 @@ and this project adheres to
   the options that fallback supplies.
 - An entry that does not type-check against its linked factory, for example
   because the factory needs an option the entry's fallback does not supply, is
-  refused before the entry and the verification files are written, in a full
-  run and under `--complete`. Such a run already failed, but only after it had
-  replaced them.
+  refused before the entry, the generated verification suites and their support
+  files are written, in a full run and under `--complete`. Such a failure could
+  leave replacements of them behind.
 
 ## [0.25.0] - 2026-12-17
 

@@ -49,6 +49,9 @@ export interface EmitEntryModuleOptions {
   write?: ArtifactWriter;
 }
 
+/** The GEARS declares roles no entry can bind: an artifact defect, not a crash. */
+export class EntryEmissionError extends Error {}
+
 /** Emits the entry module and returns its path. */
 export async function emitEntryModule(
   opts: EmitEntryModuleOptions,
@@ -71,7 +74,7 @@ export async function emitEntryModule(
     const roleId = roleContract.roleIds[index];
     const existing = byRoleId.get(roleId);
     if (existing !== undefined && existing !== name) {
-      throw new Error(
+      throw new EntryEmissionError(
         `entry emission failed: declared players "${existing}" and "${name}" collide case-insensitively`,
       );
     }
