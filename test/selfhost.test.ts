@@ -11,6 +11,7 @@ import {
   readdir,
   readlink,
   rm,
+  stat,
   symlink,
   writeFile,
 } from 'node:fs/promises';
@@ -57,6 +58,7 @@ import {
 import { runSlc, type SlcDeps, type SlcResult } from '../src/runner.js';
 import {
   HISTORICAL_DECLARATION,
+  openLinked,
   rolelessFsm,
   rolelessGears,
   rolelessLinked,
@@ -2151,6 +2153,85 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
     expect(entry.requiredRoleIds).toEqual(['Writer']);
     expect(entry).not.toHaveProperty('artifactSchema');
   });
+
+  it.each([
+    [
+      'refuses to reuse a factory that lost its compat',
+      withoutCompat(openLinked),
+      'entry compatibility contract:',
+    ],
+    [
+      'refuses to reuse a schema-1 factory of a narrower signature',
+      schema1Linked,
+      'entry compatibility contract:',
+    ],
+    [
+      'refuses to reuse a compatible factory with a non-callable validator',
+      withUncallableValidator(openLinked),
+      'validateOptions export must be a function',
+    ],
+    [
+      'reuses a compatible factory without a public validator',
+      withPrivateValidator(openLinked),
+      undefined,
+    ],
+  ] as const)(
+    '%s once the source stops declaring Players (self-hosting-24)',
+    async (_case, playbook, finding) => {
+      const source = join(work, 'flow.md');
+      const dir = join(work, 'flow.playbook');
+      const prompts: string[] = [];
+      const run = async (declaration: '' | typeof HISTORICAL_DECLARATION) => {
+        await writeFile(source, rolelessSource(declaration));
+        return runSlc(['playbook', source], {
+          ...deps(),
+          executor: createInterpretedExecutor({
+            agent: writingAgent({
+              prompts,
+              gears: rolelessGears(declaration),
+              fsm: rolelessFsm,
+              playbook,
+            }),
+          }),
+        });
+      };
+      const first = await run(HISTORICAL_DECLARATION);
+      expect(first.ok, first.diagnostics.join('\n')).toBe(true);
+      const entry = join(work, 'flow.mjs');
+      await expect(validateArtifactManifest(entry)).resolves.toBeDefined();
+      const suites = (await readdir(dir)).filter((file) =>
+        file.endsWith('.test.ts'),
+      );
+      expect(suites.length).toBeGreaterThan(0);
+      // A failed run restores the accepted entry, so only its bytes can stay.
+      const state = async () => [
+        await readFile(entry, 'utf8'),
+        ...(await Promise.all(
+          suites.map(async (file) => (await stat(join(dir, file))).mtimeMs),
+        )),
+      ];
+      const before = await state();
+      prompts.length = 0;
+
+      const second = await run('');
+      if (finding === undefined) {
+        expect(second.ok, second.diagnostics.join('\n')).toBe(true);
+        expect((await import(entry)).default.artifactSchema).toBe(3);
+        await expect(validateArtifactManifest(entry)).resolves.toBeDefined();
+      } else {
+        expect(second.ok).toBe(false);
+        expect(second.diagnostics.join('\n')).toContain(finding);
+        expect(await state()).toEqual(before);
+      }
+      // The declaration change reaches the FSM producer but not the linker.
+      const written = prompts.map(
+        (prompt) => /artifact to write: (.+)/.exec(prompt)?.[1],
+      );
+      expect(written).toContain(join(dir, 'flow.fsm.ts'));
+      expect(written).not.toContain(join(dir, 'flow.playbook.ts'));
+    },
+    120_000,
+  );
 
   it.each([
     ['explicit', 'Roles:\n\n'],

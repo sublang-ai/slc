@@ -25,7 +25,7 @@ const observe = (operation: string, status: string, detail?: unknown) =>
 
 async function check(job: string, args: unknown[]): Promise<readonly string[]> {
   const target =
-    args[job === 'fsm' || job === 'linked' || job === 'lifecycle' ? 1 : 0];
+    args[['fsm', 'linked', 'entry', 'lifecycle'].includes(job) ? 1 : 0];
   if (typeof target === 'string' && job !== 'types') {
     try {
       const selected = pathToFileURL(
@@ -94,6 +94,22 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
       onAdvisory,
     );
   }
+  const entryFindings = async (
+    linkedPath: string,
+    fsmPath: string,
+    entry: EntryRequirements,
+  ) => [
+    ...(entry.schema3Factory
+      ? await checkEntryFactory({ linkedPath, fsmPath })
+      : []),
+    ...(await checkEntryOptions({
+      linkedPath,
+      fsmPath,
+      validator: entry.validator,
+    })),
+  ];
+  if (job === 'entry')
+    return entryFindings(...(args as [string, string, EntryRequirements]));
   if (job === 'linked') {
     const [linkedPath, fsmPath, entry] = args as [
       string,
@@ -109,16 +125,7 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
     return [
       ...(await checkFsmTypeScript(linkedPath, undefined, [fsmPath])),
       ...(await checkLinkedModuleContract({ linkedPath, fsmPath })),
-      ...(entry?.schema3Factory
-        ? await checkEntryFactory({ linkedPath, fsmPath })
-        : []),
-      ...(entry
-        ? await checkEntryOptions({
-            linkedPath,
-            fsmPath,
-            validator: entry.validator,
-          })
-        : []),
+      ...(entry ? await entryFindings(linkedPath, fsmPath, entry) : []),
     ];
   }
   if (job === 'types') return checkFsmTypeScript(args[0] as string);

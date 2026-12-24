@@ -128,7 +128,8 @@ export const withPrivateValidator = (linked: string) =>
 export const withUncallableValidator = (linked: string) =>
   `${linked
     .replace('export function validateOptions', 'function snapshotOptions')
-    .replace('snapshotOptions: validateOptions', 'snapshotOptions')}
+    .replace('snapshotOptions: validateOptions', 'snapshotOptions')
+    .replace('unknown = validateOptions', 'unknown = snapshotOptions')}
 export const validateOptions = 1;
 `;
 
@@ -149,6 +150,34 @@ export default function createPlaybookRuntime(options: { cwd?: string } = {}) {
     dispose: async () => {},
   };
 }
+`;
+
+/**
+ * A compatible module either generation's entry can import and type, because
+ * its factory takes any options; `withoutCompat` keeps that type.
+ */
+export const openLinked = `import { flowMachine } from './flow.fsm.ts';
+
+export function validateOptions(options: unknown): { cwd?: string } {
+  if (options === undefined) return {};
+  if (options === null || typeof options !== 'object' || Array.isArray(options) ||
+      Object.entries(options).some(([key, value]) => key !== 'cwd' || typeof value !== 'string'))
+    throw new TypeError('flow declares only cwd');
+  return { ...options };
+}
+const snapshot: (value: unknown) => unknown = validateOptions;
+export default Object.freeze(Object.assign(
+  (options: any = {}) => {
+    snapshot(options.configuredOptions);
+    void flowMachine;
+    return {
+      init: async () => {},
+      handleBossInput: async () => ({ outcome: 'quiescent' }),
+      dispose: async () => {},
+    };
+  },
+  { compat: Object.freeze({ artifactSchema: 3, runtimeAbi: 1 }) },
+));
 `;
 
 /**

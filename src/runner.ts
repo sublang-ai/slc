@@ -1269,6 +1269,11 @@ interface PhaseStep {
   checkReferenceContract?: MechanicalReview;
   /** Present for a gated `playbook` link step (DR-030, phase-execution-53). */
   linkFidelity?: (fresh?: boolean) => Promise<readonly string[]>;
+  /**
+   * A retained link against the entry this run plans. The link's own inputs do
+   * not include the role declaration that selects it (self-hosting-23).
+   */
+  retainedEntry?: MechanicalReview;
 }
 
 /** A canonical full/full-link invocation eligible for history. */
@@ -1975,6 +1980,20 @@ function linkStep(opts: {
     pinKey: 'link',
     targetExt: link.target.ext,
     ...(gated === undefined ? {} : { linkFidelity: gated }),
+    ...(gated === undefined || opts.entryGearsPath === undefined
+      ? {}
+      : {
+          retainedEntry: async () => {
+            const entry = await requirements(false);
+            return entry === undefined
+              ? []
+              : isolatedCheck(
+                  'entry',
+                  [opts.linked, fsmObjects[0], entry],
+                  opts.signal,
+                );
+          },
+        }),
     ...(gated !== undefined &&
     link.source.format === 'fsm' &&
     link.source.ext === '.ts'
@@ -2216,15 +2235,20 @@ async function executeSteps(
         );
         return stopped(index);
       }
-      if (deps.revalidateReuse) {
-        const checks = [
-          step.sourceRoles,
-          step.gearsSourceContract,
-          step.fsmSourceTypecheck,
-          step.fsmSourceContinuation,
-          step.compileFidelity?.bind(undefined, false),
-          step.linkFidelity?.bind(undefined, false),
-        ].filter((check): check is MechanicalReview => check !== undefined);
+      // Full revalidation already checks the link against the planned entry.
+      const checks = (
+        deps.revalidateReuse
+          ? [
+              step.sourceRoles,
+              step.gearsSourceContract,
+              step.fsmSourceTypecheck,
+              step.fsmSourceContinuation,
+              step.compileFidelity?.bind(undefined, false),
+              step.linkFidelity?.bind(undefined, false),
+            ]
+          : [step.retainedEntry]
+      ).filter((check): check is MechanicalReview => check !== undefined);
+      if (checks.length > 0) {
         const refusal = await verifyPhaseCheck(
           async () => {
             for (const check of checks) {

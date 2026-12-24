@@ -82,17 +82,28 @@ When emitting an entry's option boundary, the emitter shall apply this capabilit
 
 #### self-hosting-18
 
-Where a newly executed full link will produce a non-aliased canonical schema-3 entry [[self-hosting-15](#self-hosting-15)], the compiler shall enforce its public validator requirement through this execution sequence, without imposing the requirement on reused or standalone historical artifacts:
+Where a full link will produce a non-aliased canonical schema-3 entry [[self-hosting-15](#self-hosting-15)], when the compiler executes that link or reuses a retained one [[incremental-compilation-2](incremental-compilation.md#incremental-compilation-2)], [[incremental-compilation-4](incremental-compilation.md#incremental-compilation-4)], the compiler shall enforce the public validator contract through the applicable case, without imposing it on standalone historical artifacts:
+
+| Link | Enforcement |
+| --- | --- |
+| Newly executed | Require the exported validator through the execution sequence below. |
+| Retained and reused, whether or not its prior build still validates | Apply the checks of steps 3 and 4 to a validator it exports, failing the run on a finding before any verification file or entry is written and without executing the link phase, and preserve the entry fallback where it exports none [[self-hosting-17](#self-hosting-17)]. |
 
 1. Derive eligibility from the already produced GEARS role declaration and the planned entry output.
 2. Supply the public synchronous pure `validateOptions` contract to interpreted and compiled performing calls through their output-contract context.
 3. Include missing or non-callable exports, invalid accepted probe results, and strict validator-to-factory type incompatibility using the real linked and declared FSM filenames as ESM roots while preserving their relative imports in the existing bounded same-Coder mechanical findings [[phase-execution-56](phase-execution.md#phase-execution-56)].
 4. Probe only absent or empty option slices and universally invalid non-object inputs, allow validation rejection where real required options are unknown, and require accepted results to be plain JSON records without calling the runtime constructor or inventing a valid required catalog.
-5. Recheck custom executor output before link acceptance, preserve ordinary input protection, and on revalidating a retained link for exact incremental reuse apply steps 3 and 4 only to a validator it exports, preserving the entry fallback where it exports none [[self-hosting-17](#self-hosting-17)].
+5. Recheck custom executor output before link acceptance and preserve ordinary input protection.
 
 #### self-hosting-23
 
-Where a linked artifact will be imported by a schema-3 entry [[self-hosting-15](#self-hosting-15)], when the slc command checks that artifact after executing the link, on revalidating a retained link, or on completing a retained bundle [[completion-3](completion.md#completion-3)], the command shall refuse it with a diagnostic before writing any verification file or entry unless its default factory carries as its own property the exact immutable compatibility record of artifact schema 3 and runtime ABI 1 [[verification-21](verification.md#verification-21)], even where that schema decision classifies a factory without the record as historical ([DR-024](../decisions/024-playbook-10-schema-3-adoption.md)).
+Where a linked artifact will be imported by a schema-3 entry [[self-hosting-15](#self-hosting-15)], when the slc command decides whether to accept that artifact, the command shall require its default factory to carry as its own property the exact immutable compatibility record of artifact schema 3 and runtime ABI 1 [[verification-21](verification.md#verification-21)], even where that schema decision classifies a factory without the record as historical, and shall dispose of a factory without it before writing any verification file or entry ([DR-024](../decisions/024-playbook-10-schema-3-adoption.md)):
+
+| Linked artifact | Disposition |
+| --- | --- |
+| Newly executed link | Treat the refusal as a mechanical finding beside the link-fidelity findings, corrected or failing the phase as they are [[phase-execution-53](phase-execution.md#phase-execution-53)]. |
+| Retained link selected for reuse [[incremental-compilation-2](incremental-compilation.md#incremental-compilation-2)], [[incremental-compilation-4](incremental-compilation.md#incremental-compilation-4)], whether or not its prior build still validates | Fail the run with the diagnostic without executing the link phase. |
+| Retained bundle being completed | Refuse completion with the diagnostic [[completion-3](completion.md#completion-3)]. |
 
 ### Immutable definition adoption
 
@@ -185,7 +196,16 @@ Where a generated schema-3 entry requires a structured option, when the installe
 
 #### self-hosting-24
 
-Where a linked factory has lost its own compatibility record or is a schema-1 factory over flat options, when a full compile executes or revalidates that link, the integration suite shall verify refusal with the compatibility diagnostic for a source with no role declaration or an explicitly empty `Roles:` one, no entry or verification file written by a refused first compile, and an unchanged schema-1 entry for a historical `Players` source over the schema-1 factory [[self-hosting-15](#self-hosting-15)] [[self-hosting-23](#self-hosting-23)].
+Where a source has no role declaration or an explicitly empty `Roles:` one, or is a historical `Players` source, when a full compile links it or reuses its retained link, the integration suite shall verify the required outcome for each case:
+
+| Case | Required outcome |
+| --- | --- |
+| The link newly executed for a source without `Players` yields a factory that lost its compatibility record, or a schema-1 factory over flat options | Fail the link phase with the compatibility diagnostic and write no entry or verification file [[self-hosting-23](#self-hosting-23)]. |
+| The retained link of a source without `Players` lost its compatibility record after acceptance | Refuse the link with the compatibility diagnostic and execute no phase [[self-hosting-23](#self-hosting-23)]. |
+| A compiled `Players` source loses its declaration while its FSM and link stay byte-identical, over either incompatible factory | Refuse the reused link with the compatibility diagnostic, execute no link phase, and leave the entry and every verification file as they were [[self-hosting-23](#self-hosting-23)]. |
+| The same declaration change over a compatible factory whose `validateOptions` export is not callable | Refuse the reused link with the validator diagnostic, with the same things left alone [[self-hosting-18](#self-hosting-18)]. |
+| The same declaration change over a compatible factory without a validator export | Execute no link phase and emit the schema-3 entry [[self-hosting-15](#self-hosting-15)] with its option fallback [[self-hosting-18](#self-hosting-18)]. |
+| A `Players` source over the schema-1 factory | Emit the unchanged schema-1 entry [[self-hosting-15](#self-hosting-15)]. |
 
 ### Adoption acceptance
 

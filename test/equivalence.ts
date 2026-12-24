@@ -393,17 +393,24 @@ export async function loadInterposedSchema3Registry(
   const interposed = interposeSchema3LinkedModule(playbook);
   const root = await mkdtemp(join(tmpdir(), 'slc-equivalence-registry-'));
   const globalKey = `__slc_equivalence_factory_${randomUUID().replaceAll('-', '_')}`;
+  // An entry imports the validator its linked module exports; a module without
+  // one forwards none, so an entry that names it still fails to load.
+  const linked = playbook as Record<string, unknown>;
+  const forwardsValidator = Object.hasOwn(linked, 'validateOptions');
   const extension = extname(entryPath) === '.ts' ? '.ts' : '.mjs';
   const registryPath = join(root, `registry${extension}`);
   const factoryPath = join(root, 'linked-factory.mjs');
   Object.defineProperty(globalThis, globalKey, {
-    value: interposed.factory,
+    value: {
+      factory: interposed.factory,
+      validateOptions: linked.validateOptions,
+    },
     configurable: true,
   });
   try {
     await writeFile(
       factoryPath,
-      `const factory = globalThis[${JSON.stringify(globalKey)}];\nif (typeof factory !== 'function') throw new Error('comparison factory unavailable');\nexport default factory;\n`,
+      `const linked = globalThis[${JSON.stringify(globalKey)}];\nif (typeof linked?.factory !== 'function') throw new Error('comparison factory unavailable');\nexport default linked.factory;\n${forwardsValidator ? 'export const validateOptions = linked.validateOptions;\n' : ''}`,
     );
     const rewritten = source.replace(
       imports[0][0],
@@ -1679,7 +1686,7 @@ export function playerLineSets(gears: string): Map<string, Set<string>> {
   const sets = new Map<string, Set<string>>();
   const roleContract = inspectGearsRoleContract(gears);
   for (const item of parseGearsItems(gears)) {
-    if (isDeclarativeItem(item)) continue;
+    if (isDeclarativeItem(item) || item.actor === 'script') continue;
     // A nested call is an authored playbook dependency, not a Captain player
     // prompt. Key it by target so changing `code-review` to `security-review`
     // cannot compare equal merely because both behaviors say Captain calls it.
@@ -1690,12 +1697,9 @@ export function playerLineSets(gears: string): Map<string, Set<string>> {
           ? `playbook-context:${item.playbookIdContext}:${item.textContext ?? ''}`
           : item.actor === 'captain'
             ? 'Captain'
-            : item.actor === 'script'
-              ? // A script item names no role, so no declaration form may key it.
-                'script:'
-              : roleContract.generation === 'schema-3'
-                ? `role:${canonicalRoleId(item.player)}`
-                : item.player;
+            : roleContract.generation === 'schema-3'
+              ? `role:${canonicalRoleId(item.player)}`
+              : item.player;
     let lines = sets.get(participant);
     if (lines === undefined) {
       lines = new Set();
@@ -1706,6 +1710,16 @@ export function playerLineSets(gears: string): Map<string, Set<string>> {
     }
   }
   return sets;
+}
+
+/**
+ * The complete script commands of a `gears` artifact in item order. A shell
+ * reads every byte, so blank lines, escapes, and order are all content.
+ */
+export function scriptCommands(gears: string): string[] {
+  return parseGearsItems(gears)
+    .filter((item) => item.actor === 'script')
+    .map((item) => item.prompt);
 }
 
 /** The blockquoted lines of a free-form workflow source. */
@@ -1734,6 +1748,11 @@ export function checkSourceFaithfulness(
   const compiled = new Set<string>();
   for (const lines of playerLineSets(gears).values()) {
     for (const line of lines) compiled.add(line);
+  }
+  for (const command of scriptCommands(gears)) {
+    for (const line of command.split('\n')) {
+      if (line.trim() !== '') compiled.add(normalizePromptLine(line));
+    }
   }
   for (const line of compiled) {
     if (!source.has(line)) {
@@ -2030,6 +2049,14 @@ export async function checkReferenceEquivalence(opts: {
         findings.push(`${player}: produced gears adds the line "${line}"`);
       }
     }
+  }
+
+  const producedScripts = canonicalJson(scriptCommands(opts.produced.gears));
+  const referenceScripts = canonicalJson(scriptCommands(opts.reference.gears));
+  if (producedScripts !== referenceScripts) {
+    findings.push(
+      `script commands differ: produced ${producedScripts} vs reference ${referenceScripts}`,
+    );
   }
 
   const producedController = isControllerMachine(producedConfig);
