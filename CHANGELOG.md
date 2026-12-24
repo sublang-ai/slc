@@ -17,7 +17,9 @@ and this project adheres to
   upstream file the pass's output is checked against. That is the file the
   pass's format was produced from, however many passes ran in between: the
   Source for a `gears` pass, the GEARS for an `fsm` pass. The resume line of
-  a run that stopped at such a pass includes it.
+  a run that stopped at such a pass includes it. The option is refused when
+  it names the pass's own source, and where the run of a pass checked
+  against another file fails, the failure report names that file.
 
 ### Changed
 

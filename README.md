@@ -307,7 +307,9 @@ includes the option, so the resumed pass is checked against the same file.
 A pass run alone has no link target, so a check that needs the target is not
 made on resume; a full run with `--link` that executes the pass makes it.
 Without the option, a `gears` pass run alone is not checked against any
-Source.
+Source. The option is refused when it names the pass's own source. Where
+the run of a pass checked against another file fails, the report names that
+file.
 
 FSM coverage checks each declaration locally. A closed script result with no
 accepting transition, for example, fails with the state and result name.

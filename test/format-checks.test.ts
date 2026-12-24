@@ -3,6 +3,7 @@
 
 import {
   access,
+  link,
   mkdir,
   mkdtemp,
   readFile,
@@ -257,6 +258,11 @@ describe('format checks follow the format (DR-075)', () => {
       const report = result.diagnostics.join('\n');
       expect(report).toContain('phase "optimize" failed');
       expect(report).toContain(FINDING);
+      // The report names the file the finding was made against
+      // (phase-execution-78).
+      expect(report).toContain(
+        `this pass's output is checked against ${source}`,
+      );
       expect(calls).toEqual(['text2gears', 'optimize']);
     });
 
@@ -282,8 +288,58 @@ describe('format checks follow the format (DR-075)', () => {
       await writeFile(raw, 'Do the work, then repeat the workflow.\n');
       const result = await runSlc(['flow', raw], deps(writing(artifacts)));
       expect(result.ok).toBe(false);
-      expect(result.diagnostics.join('\n')).toContain(FINDING);
+      const report = result.diagnostics.join('\n');
+      expect(report).toContain(FINDING);
+      expect(report).toContain(
+        `this pass's output is checked against ${join(root, 'task.flow', 'task.text.md')}`,
+      );
       expect(calls).toEqual(['normalize', 'text2gears', 'optimize']);
+    });
+
+    it('names the Source where a configured Coder leaves the alteration', async () => {
+      const result = await runSlc(
+        ['flow', source],
+        deps(
+          scripted(root, async (call) => {
+            calls.push(call.phase);
+            await writeFile(
+              call.target,
+              artifacts[call.phase as keyof typeof artifacts],
+            );
+          }),
+        ),
+      );
+      expect(result.ok).toBe(false);
+      const report = result.diagnostics.join('\n');
+      expect(report).toContain('phase "optimize" failed');
+      expect(report).toContain(FINDING);
+      expect(report).toContain(
+        `this pass's output is checked against ${source}`,
+      );
+      expect(calls).not.toContain('gears2output');
+    });
+
+    it('names the Source where a retained pass output fails its recheck', async () => {
+      // Authoring the quoted line as a fragment changes the Source but not
+      // the GEARS written from it, so the pass output is reused.
+      await writeFile(source, 'Repeat the workflow.\n');
+      const first = await runSlc(['flow', source], deps(writing(artifacts)));
+      expect(first, first.diagnostics.join('\n')).toMatchObject({ ok: true });
+      calls.length = 0;
+      await writeFile(source, SOURCE);
+      const result = await runSlc(['flow', source], {
+        ...deps(writing(artifacts)),
+        revalidateReuse: true,
+      });
+      expect(result.ok).toBe(false);
+      const report = result.diagnostics.join('\n');
+      expect(report).toContain('phase "optimize" failed');
+      expect(report).toContain('retained artifact revalidation failed');
+      expect(report).toContain(FINDING);
+      expect(report).toContain(
+        `this pass's output is checked against ${source}`,
+      );
+      expect(calls).toEqual(['text2gears']);
     });
 
     it('refuses a pass that edits the Source it is checked against', async () => {
@@ -349,9 +405,11 @@ describe('format checks follow the format (DR-075)', () => {
         deps(writing({ optimize: ALTERED })),
       );
       expect(result.ok).toBe(false);
-      expect(result.diagnostics.join('\n')).toContain(
+      const report = result.diagnostics.join('\n');
+      expect(report).toContain(
         'source instruction fragment at line 3 was dropped or changed',
       );
+      expect(report).toContain(`this pass's output is checked against ${text}`);
       expect(calls).toEqual(['optimize']);
     });
 
@@ -376,7 +434,11 @@ describe('format checks follow the format (DR-075)', () => {
         },
       });
       expect(result.ok).toBe(false);
-      expect(result.diagnostics.join('\n')).toContain('TASK-1');
+      const report = result.diagnostics.join('\n');
+      expect(report).toContain('TASK-1');
+      expect(report).toContain(
+        `this pass's output is checked against ${named}`,
+      );
       expect(stated[0]).toContain(`'check' 'fsm' '${named}'`);
     });
 
@@ -397,6 +459,59 @@ describe('format checks follow the format (DR-075)', () => {
         argv: () => ['flow.optimize', gears, '--upstream', pipeline],
         names: 'pipeline',
         category: 'unverified',
+      },
+      {
+        refused: "a gears pass's own source",
+        argv: () => ['flow.optimize', gears, '--upstream', gears],
+        names: `--upstream names the pass's own source`,
+        expects: 'the Source',
+      },
+      {
+        refused: "a link to a gears pass's own source",
+        argv: async () => {
+          await symlink(gears, join(root, 'alias.md'));
+          return ['flow.optimize', gears, '--upstream', join(root, 'alias.md')];
+        },
+        names: `--upstream names the pass's own source`,
+        expects: 'the Source',
+      },
+      {
+        refused: "a hard link to a gears pass's own source",
+        argv: async () => {
+          await link(gears, join(root, 'twin.md'));
+          return ['flow.optimize', gears, '--upstream', join(root, 'twin.md')];
+        },
+        names: `--upstream names the pass's own source`,
+        expects: 'the Source',
+      },
+      {
+        refused: "a link to an fsm pass's own source",
+        argv: async () => {
+          await writeFile(join(root, 'task.fsm.ts'), fsm());
+          await symlink(join(root, 'task.fsm.ts'), join(root, 'alias.ts'));
+          return [
+            'flow.tidy',
+            join(root, 'task.fsm.ts'),
+            '--upstream',
+            join(root, 'alias.ts'),
+          ];
+        },
+        names: `--upstream names the pass's own source`,
+        expects: 'the GEARS',
+      },
+      {
+        refused: "an fsm pass's own source",
+        argv: async () => {
+          await writeFile(join(root, 'task.fsm.ts'), fsm());
+          return [
+            'flow.tidy',
+            join(root, 'task.fsm.ts'),
+            '--upstream',
+            join(root, 'task.fsm.ts'),
+          ];
+        },
+        names: `--upstream names the pass's own source`,
+        expects: 'the GEARS',
       },
       {
         refused: 'a pass of the reserved slc meta-pipeline',
@@ -450,15 +565,24 @@ describe('format checks follow the format (DR-075)', () => {
         ],
         names: 'repeated --upstream',
       },
-    ])('refuses the option on $refused', async ({ argv, names, category }) => {
+    ])('refuses the option on $refused', async (refusal) => {
+      const { names, category, expects } = refusal as {
+        names: string;
+        category?: string;
+        expects?: string;
+      };
       await writeFile(join(root, 'task.output.md'), 'output\n');
+      const argv = await refusal.argv();
       const before = await readdir(root);
       const result = await runSlc(
-        argv(),
+        argv,
         deps(writing({ optimize: ALTERED, polish: 'output\n' })),
       );
       expect(result.ok).toBe(false);
       expect(result.diagnostics.join('\n')).toContain(names);
+      // The refusal says which file the option expects instead.
+      if (expects !== undefined)
+        expect(result.diagnostics.join('\n')).toContain(expects);
       expect(calls).toEqual([]);
       // A refusal decided from the invocation alone leaves nothing behind.
       if (category === undefined) expect(await readdir(root)).toEqual(before);
@@ -537,6 +661,9 @@ describe('format checks follow the format (DR-075)', () => {
       const report = result.diagnostics.join('\n');
       expect(report).toContain('phase "tidy" failed');
       expect(report).toContain('TASK-1');
+      expect(report).toContain(
+        `this pass's output is checked against ${source}`,
+      );
       expect(calls).toEqual(['gears2fsm', 'tidy']);
       expect(stated[0]).toContain(operation(source, canonical));
       expect(stated[0]).not.toContain(`'check' 'fsm' '${raw}'`);
