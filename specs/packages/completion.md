@@ -41,7 +41,7 @@ Where current-bundle checks and preparation of every promised file succeed and e
 
 ### completion-6
 
-Where real English and Chinese retained bundles, a historical validator-free bundle, and absent or existing history are supplied, when the public executable completes them without credentials, it shall emit loadable entries with source-language metadata and the normal verification files [[completion-1](#completion-1)], [[completion-3](#completion-3)], [[completion-5](#completion-5)], run those verification files and the actual factory contract checks successfully [[completion-3](#completion-3)], construct no agent or seeded configuration [[completion-2](#completion-2)], and preserve the selected input and history bytes [[completion-4](#completion-4)], [[completion-5](#completion-5)].
+Where real English and Chinese retained bundles, a historical validator-free bundle, bundles whose Source and GEARS declare no roles or an explicitly empty `Roles:`, and absent or existing history are supplied, when the public executable completes them without credentials, it shall emit loadable entries with source-language metadata, identical for the two roleless declarations and run by the installed Playbook host, and the normal verification files [[completion-1](#completion-1)], [[completion-3](#completion-3)], [[completion-5](#completion-5)], run those verification files and the actual factory contract checks successfully [[completion-3](#completion-3)], construct no agent or seeded configuration [[completion-2](#completion-2)], and preserve the selected input and history bytes [[completion-4](#completion-4)], [[completion-5](#completion-5)].
 
 ### completion-7
 

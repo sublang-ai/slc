@@ -852,7 +852,7 @@ async function runCompletion(
             ];
           else if (
             inspectGearsRoleContract(await readFile(gears.path, 'utf8'))
-              .generation === 'schema-3' &&
+              .generation !== 'schema-1' &&
             (await linkedOptionsValidator({
               linkedPath: linked,
               fsmPath: fsm.path,
@@ -1924,7 +1924,7 @@ function linkStep(opts: {
   const entryRequired = async (): Promise<boolean> =>
     opts.entryGearsPath !== undefined &&
     inspectGearsRoleContract(await readFile(opts.entryGearsPath, 'utf8'))
-      .generation === 'schema-3';
+      .generation !== 'schema-1';
   const gated =
     link.target.format === PLAYBOOK_LINKED_FORMAT && fsmObjects.length === 1
       ? async () =>

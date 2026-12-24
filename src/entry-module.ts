@@ -6,7 +6,7 @@
  * self-hosting-15).
  *
  * After a successful full-link of the `playbook` pipeline, {@link
- * emitEntryModule} writes `<cwd>/<basename>.ts`: an erasable-TypeScript module
+ * emitEntryModule} writes `<cwd>/<basename>.mjs`: a JavaScript module
  * default-exporting a Playbook registry entry derived entirely from the
  * compiled bundle — `id`/`command` from the basename, `requiredRoleIds` from
  * the gears `Roles:`/`Players:` declaration, `intent` from the normalized
@@ -15,7 +15,8 @@
  * wiring the linked default factory. A current `Roles:` source declares the
  * canonical lowercase local role ids its compiled machine's delegated states
  * name, so the host binds exactly those ids and the session's `callPlayer`
- * port needs no translation (DR-024); a historical `Players:` source keeps
+ * port needs no translation (DR-024), and a source declaring no roles emits
+ * the same entry with no role ids; a historical `Players:` source keeps
  * its verbatim declared names behind the DR-017 role-binding boundary, which
  * maps the linked runtime's lowercased player ids back to them. Its
  * generation's host consumes the module unchanged (self-hosting-14). See
@@ -58,10 +59,10 @@ export async function emitEntryModule(
   // source order, and the canonical lowercase local role ids the compiled
   // machine's delegated states carry. A `Roles:` source compiles to a schema-3
   // artifact whose linked factory takes configured options plus live host
-  // capabilities; a `Players:` source keeps the schema-1 entry contract
-  // (DR-024).
+  // capabilities, as does a source declaring no roles at all; only a
+  // `Players:` source keeps the schema-1 entry contract (DR-024).
   const roleContract = inspectGearsRoleContract(gears);
-  const schema3 = roleContract.generation === 'schema-3';
+  const schema3 = roleContract.generation !== 'schema-1';
   // Two declared names differing only by case derive one canonical role id, so
   // neither the schema-3 host binding nor the schema-1 role-binding boundary
   // could tell them apart (DR-017, DR-024).

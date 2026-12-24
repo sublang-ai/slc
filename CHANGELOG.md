@@ -66,6 +66,11 @@ and this project adheres to
 - A `gears` pass that rewrites text the Source authored, into a script for
   example, now fails at the pass in a full run. `--complete` already
   rejected such a bundle.
+- A Source that declares no roles compiles, and completes with `--complete`,
+  to an entry a current Playbook host runs: the schema-3 entry an empty
+  `Roles:` already gave. It used to get the historical schema-1 entry, which
+  the installed Playbook refuses. The link phase now requires the public
+  options validator for such a Source too. A `Players:` source is unchanged.
 
 ## [0.25.0] - 2026-12-17
 

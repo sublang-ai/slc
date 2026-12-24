@@ -29,6 +29,14 @@ import { verifierSupportFiles } from '../src/verify-support.js';
 import { hashBytes } from '../src/hash.js';
 import { readCaptainFixtures } from './captain-controller-fixture.js';
 import { relayFsm, relayGears } from './fixtures/local-relay-artifact.js';
+import {
+  type RolelessDeclaration,
+  rolelessFsm,
+  rolelessGears,
+  rolelessLinked,
+  rolelessSource,
+  runRolelessEntry,
+} from './fixtures/roleless-script-artifact.js';
 
 const exec = promisify(execFile);
 const repository = fileURLToPath(new URL('..', import.meta.url));
@@ -120,6 +128,103 @@ describe('public retained-bundle completion (completion-6/7)', () => {
     expect(files).not.toContain('.slc-verify');
     expect(files.some((file) => file.endsWith('.test.ts'))).toBe(false);
     await expect(access(join(cwd, `${name}.mjs`))).rejects.toThrow();
+  }
+
+  /** Records a usable complete build; the result checks its bytes are kept. */
+  async function recordHistory() {
+    const source = join(bundle, `${name}.text.md`);
+    const steps = [];
+    for (const [kind, phase, suffix] of [
+      ['compile', 'text2gears', 'gears.md'],
+      ['compile', 'gears2fsm', 'fsm.ts'],
+      ['link', 'link', 'playbook.ts'],
+    ] as const) {
+      const target = join(bundle, `${name}.${suffix}`);
+      const bytes = await readFile(target);
+      steps.push({
+        kind,
+        name: phase,
+        target,
+        inputs: [hashBytes(bytes)],
+        output: hashBytes(bytes),
+        bytes,
+      });
+    }
+    await recordBuild({
+      artDir: bundle,
+      pipeline: 'playbook',
+      sourcePath: source,
+      sourceBytes: await readFile(source),
+      steps,
+    });
+    expect(await loadBuildHistory(bundle)).not.toBeNull();
+    const manifest = join(bundle, '.slc', 'builds', '1', 'manifest.json');
+    const before = await readFile(manifest);
+    return async () => {
+      expect(await readFile(manifest)).toEqual(before);
+      expect(await readFile(join(bundle, '.slc', 'latest'), 'utf8')).toBe(
+        '1\n',
+      );
+      expect(await readdir(join(bundle, '.slc', 'builds'))).toEqual(['1']);
+    };
+  }
+
+  /** Runs every emitted verification file in `dir`; all four must pass. */
+  async function runEmittedSuites(dir: string) {
+    const config = join(root, 'vitest.config.mjs');
+    await writeFile(
+      config,
+      `export default ${JSON.stringify({ cacheDir: join(root, '.vite'), test: { maxWorkers: 1, include: ['*.test.ts'] } })};\n`,
+    );
+    const { stdout } = await exec(
+      process.execPath,
+      [
+        join(repository, 'node_modules/vitest/vitest.mjs'),
+        'run',
+        '--root',
+        dir,
+        '--config',
+        config,
+        '--reporter=json',
+      ],
+      { cwd: dir, env, timeout: 60_000 },
+    ).catch((error) => {
+      throw new Error(String(error.stdout) + '\n' + String(error.stderr));
+    });
+    const suites: { name: string; status: string }[] =
+      JSON.parse(stdout).testResults;
+    expect(suites.map(({ name }) => basename(name)).sort()).toEqual([
+      `${name}.fsm.coverage.test.ts`,
+      `${name}.fsm.introspect.test.ts`,
+      `${name}.gears-fsm.test.ts`,
+      `${name}.prompt-contract.test.ts`,
+    ]);
+    expect(suites.map(({ status }) => status)).toEqual(Array(4).fill('passed'));
+  }
+
+  /** Writes the roleless `flow` bundle afresh, replacing an earlier one. */
+  async function rolelessFixture(
+    declaration: RolelessDeclaration,
+    linked = rolelessLinked,
+  ) {
+    name = 'flow';
+    bundle = join(cwd, `${name}.playbook`);
+    await rm(bundle, { recursive: true, force: true });
+    await mkdir(bundle);
+    const inputs = {
+      'text.md': rolelessSource(declaration),
+      'gears.md': rolelessGears(declaration),
+      'fsm.ts': rolelessFsm,
+      'playbook.ts': linked,
+    };
+    for (const [suffix, content] of Object.entries(inputs))
+      await writeFile(join(bundle, `${name}.${suffix}`), content);
+    return async () => {
+      for (const [suffix, content] of Object.entries(inputs))
+        expect(await readFile(join(bundle, `${name}.${suffix}`), 'utf8')).toBe(
+          content,
+        );
+    };
   }
 
   it.each(['information', 'defect', 'mixed'] as const)(
@@ -262,6 +367,69 @@ export default createXStatePlaybookRuntime(relayMachine, {
     30_000,
   );
 
+  it('emits the same current entry for an omitted and an empty role declaration (completion-6)', async () => {
+    const entry = join(cwd, 'flow.mjs');
+    const emitted: string[] = [];
+    for (const declaration of ['Roles:\n\n', ''] as const) {
+      const inputsKept = await rolelessFixture(declaration);
+      const historyKept = await recordHistory();
+      const result = await invoke();
+      expect(result.ok, result.stderr).toBe(true);
+      emitted.push(await readFile(entry, 'utf8'));
+      await runEmittedSuites(bundle);
+      await inputsKept();
+      await historyKept();
+    }
+    await expect(
+      access(join(root, 'config', 'slc', 'config.yaml')),
+    ).rejects.toThrow();
+    expect(emitted[1]).toBe(emitted[0]);
+    const actual = (await import(entry)).default;
+    expect(actual).toMatchObject({
+      intent: 'Probe — Run the probe command, then finish.',
+      artifactSchema: 3,
+      runtimeProfile: {
+        kind: 'shared-factory',
+        compat: { artifactSchema: 3, runtimeAbi: 1 },
+      },
+      concurrentRoleSets: [],
+      requiredRoleIds: [],
+    });
+    const statuses = await runRolelessEntry(actual, cwd);
+    expect(statuses).toContain('Executed script for probe (exit 0).');
+    expect(statuses).toContain('◇ /flow finished');
+  }, 120_000);
+
+  it.each([
+    ['no', ''],
+    ['an empty', 'Roles:\n\n'],
+  ] as const)(
+    'refuses a malformed retained validator under %s role declaration (completion-7)',
+    async (_case, declaration) => {
+      // Only the exported validator is malformed. Without its own check the
+      // later entry lifecycle gate would refuse the bundle, but only after the
+      // entry and the verification files had been written.
+      const linked = rolelessLinked
+        .replace(
+          'export function validateOptions(',
+          "export const validateOptions = (_options: unknown): any => 'not a record';\nfunction snapshotOptions(",
+        )
+        .replace(
+          'snapshotOptions: validateOptions',
+          'snapshotOptions: snapshotOptions',
+        );
+      const inputsKept = await rolelessFixture(declaration, linked);
+      const result = await invoke();
+      expect(result.ok, result.stderr).toBe(false);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toContain(
+        'validateOptions must synchronously return a plain JSON option record',
+      );
+      await noDerivedFiles();
+      await inputsKept();
+    },
+  );
+
   it.each(['en', 'zh'])(
     'checks and performs the actual %s retained entry without credentials or history',
     async (lang) => {
@@ -340,13 +508,13 @@ export default createXStatePlaybookRuntime(relayMachine, {
     // Source from their acting prompts so completion can check Source fidelity.
     const prompts =
       captain.gears.toString('utf8').match(/^>.*(?:\n>.*)*/gm) ?? [];
-    // Registry entry emission requires an explicit role declaration for its
-    // schema-3 factory. This roleless bundle keeps the recorded FSM verbatim.
-    const retainedGears = `Roles:\n\n${captain.gears}`;
+    // This roleless bundle keeps the recorded FSM and GEARS, which declare no
+    // roles, verbatim.
+    const retainedGears = captain.gears.toString('utf8');
     await Promise.all([
       writeFile(
         source,
-        `# Captain\n\nCaptain handles Boss turns.\n\nRoles:\n\n${prompts.join('\n\n')}\n`,
+        `# Captain\n\nCaptain handles Boss turns.\n\n${prompts.join('\n\n')}\n`,
       ),
       writeFile(fsm, captain.reconciled),
       copyFile(
@@ -475,35 +643,7 @@ export default createXStatePlaybookRuntime(captainMachine, {
       rm(checkout, { recursive: true, force: true }),
       rm(bundle, { recursive: true, force: true }),
     ]);
-    const config = join(root, 'vitest.config.mjs');
-    await writeFile(
-      config,
-      `export default ${JSON.stringify({ cacheDir: join(root, '.vite'), test: { maxWorkers: 1, include: ['*.test.ts'] } })};\n`,
-    );
-    const { stdout } = await exec(
-      process.execPath,
-      [
-        join(repository, 'node_modules/vitest/vitest.mjs'),
-        'run',
-        '--root',
-        relocated,
-        '--config',
-        config,
-        '--reporter=json',
-      ],
-      { cwd: relocated, env, timeout: 60_000 },
-    ).catch((error) => {
-      throw new Error(String(error.stdout) + '\n' + String(error.stderr));
-    });
-    const suites: { name: string; status: string }[] =
-      JSON.parse(stdout).testResults;
-    expect(suites.map(({ name }) => basename(name)).sort()).toEqual([
-      'captain.fsm.coverage.test.ts',
-      'captain.fsm.introspect.test.ts',
-      'captain.gears-fsm.test.ts',
-      'captain.prompt-contract.test.ts',
-    ]);
-    expect(suites.map(({ status }) => status)).toEqual(Array(4).fill('passed'));
+    await runEmittedSuites(relocated);
   }, 120_000);
 
   it.each([false, true])(
@@ -568,39 +708,10 @@ export default createXStatePlaybookRuntime(captainMachine, {
 
   it('preserves an actual usable complete build byte for byte', async () => {
     await fixture();
-    const source = join(bundle, `${name}.text.md`);
-    const steps = [];
-    for (const [kind, phase, suffix] of [
-      ['compile', 'text2gears', 'gears.md'],
-      ['compile', 'gears2fsm', 'fsm.ts'],
-      ['link', 'link', 'playbook.ts'],
-    ] as const) {
-      const target = join(bundle, `${name}.${suffix}`);
-      const bytes = await readFile(target);
-      steps.push({
-        kind,
-        name: phase,
-        target,
-        inputs: [hashBytes(bytes)],
-        output: hashBytes(bytes),
-        bytes,
-      });
-    }
-    await recordBuild({
-      artDir: bundle,
-      pipeline: 'playbook',
-      sourcePath: source,
-      sourceBytes: await readFile(source),
-      steps,
-    });
-    expect(await loadBuildHistory(bundle)).not.toBeNull();
-    const manifest = join(bundle, '.slc', 'builds', '1', 'manifest.json');
-    const before = await readFile(manifest);
+    const historyKept = await recordHistory();
     const result = await invoke();
     expect(result.ok, result.stderr).toBe(true);
-    expect(await readFile(manifest)).toEqual(before);
-    expect(await readFile(join(bundle, '.slc', 'latest'), 'utf8')).toBe('1\n');
-    expect(await readdir(join(bundle, '.slc', 'builds'))).toEqual(['1']);
+    await historyKept();
   });
 
   it('emits a loadable canonical local import when invoked inside the bundle', async () => {

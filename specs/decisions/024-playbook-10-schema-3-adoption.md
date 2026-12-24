@@ -5,7 +5,7 @@
 
 ## Status
 
-Accepted.
+Accepted; revised (2026-12-24).
 Amends [DR-005](005-slc-self-hosting-meta-pipeline.md), [DR-014](014-cwd-output-invocation-defaults-entry-emission.md), [DR-017](017-playbook-2-0-thin-runtime-adoption.md), [DR-020](020-playbook-4-0-adoption.md).
 Amended by [DR-026](026-slc-owned-pin-input-declarations.md), [DR-027](027-complete-playbook-10-activation.md), [DR-028](028-contract-based-adoption-without-recompilation.md), [DR-053](053-recovery-controller-discrimination.md).
 
@@ -49,7 +49,7 @@ The recognized controller class is Playbook 10's closed host-action session loop
 Artifact verification shall reconcile the artifact's own reviewed full-link target provenance, generation-specific FSM actor bindings, and exact shared-factory compatibility rather than use a compiler phase's pin; mutually inconsistent or unsupported present signals shall fail closed, a compat-less linked factory with no schema-3 signal shall retain the historical schema-1 continuation, and a direct-Captain artifact with neither a linked factory nor another generation signal shall remain unclassified.
 Current entry modules shall advertise artifact schema 3, the linked factory's exact runtime profile, canonical `requiredRoleIds`, declared `concurrentRoleSets`, validated configured options, and a two-argument runtime factory that composes `{ configuredOptions, hostCapabilities }` at the linked-artifact boundary.
 SLC verification shall admit Playbook's optional host-owned summary policy without semantically comparing its formatter prose only when the policy has the host-supported shape, and shall fail closed on a malformed policy.
-Entry emission shall select the schema-3 entry for a `Roles` source and retain the schema-1 entry for a historical `Players` source from the GEARS role declaration alone, without inspecting link-target provenance or factory compatibility.
+Entry emission shall retain the schema-1 entry for a historical `Players` source and select the schema-3 entry for every other source, whether it declares `Roles` or no roles, from the GEARS role declaration alone, without inspecting link-target provenance or factory compatibility.
 The schema-3 entry shall be enabled through Playbook configuration with every required local role bound to a configured top-level player, roles declared concurrent bound to distinct player ids, and shall be invoked through its effective slash command rather than as a positional `playbook run` module argument [[10]][[11]].
 The schema-3 entry path shall remove [DR-017](017-playbook-2-0-thin-runtime-adoption.md)'s lowercase-to-verbatim player-binding shim because concrete player selection and prompt identity now enter through host-owned role bindings rather than emitted aliases.
 Existing schema-1 artifacts shall retain their `Players`, `invoke.input.player`, and entry-binding semantics under their complete historical Playbook 4 or earlier dependency closure, and SLC shall neither relabel nor rehash them as schema-3 artifacts.

@@ -55,6 +55,13 @@ import {
   withReservedPipelines,
 } from '../src/resolver.js';
 import { runSlc, type SlcDeps, type SlcResult } from '../src/runner.js';
+import {
+  rolelessFsm,
+  rolelessGears,
+  rolelessLinked,
+  rolelessSource,
+  runRolelessEntry,
+} from './fixtures/roleless-script-artifact.js';
 
 const execFileAsync = promisify(execFile);
 const { isolatedCheck } = checker;
@@ -2039,6 +2046,50 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
     expect(module).toContain('./code.playbook/code.playbook.ts');
     expect(typeof actual.validateOptions).toBe('function');
   });
+
+  it.each([
+    ['no', ''],
+    ['an empty', 'Roles:\n\n'],
+  ] as const)(
+    'compiles a source with %s role declaration to an entry the installed Playbook runs (self-hosting-16)',
+    async (_case, declaration) => {
+      const roleless = join(work, 'flow.md');
+      await writeFile(roleless, rolelessSource(declaration));
+      const prompts: string[] = [];
+      const result = await runSlc(['playbook', roleless], {
+        ...deps(),
+        executor: createInterpretedExecutor({
+          agent: writingAgent({
+            prompts,
+            gears: rolelessGears(declaration),
+            fsm: rolelessFsm,
+            playbook: rolelessLinked,
+          }),
+        }),
+      });
+      expect(result.ok, result.diagnostics.join('\n')).toBe(true);
+      // The link phase is told of the entry's validator requirement.
+      expect(
+        prompts.filter((prompt) =>
+          prompt.includes('Required entry output contract:'),
+        ),
+      ).toHaveLength(1);
+      const entry = (await import(join(work, 'flow.mjs'))).default;
+      expect(entry).toMatchObject({
+        artifactSchema: 3,
+        runtimeProfile: {
+          kind: 'shared-factory',
+          compat: { artifactSchema: 3, runtimeAbi: 1 },
+        },
+        concurrentRoleSets: [],
+        requiredRoleIds: [],
+      });
+      const statuses = await runRolelessEntry(entry, work);
+      expect(statuses).toContain('Executed script for probe (exit 0).');
+      expect(statuses).toContain('◇ /flow finished');
+    },
+    60_000,
+  );
 
   it('repairs the required public validator with the same Coder before emitting an entry (self-hosting-19)', async () => {
     const prompts: string[] = [];
