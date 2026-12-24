@@ -7,6 +7,7 @@ import {
   syncBuiltinESMExports,
 } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import type { EntryRequirements } from './entry-options.js';
 import { messageOf } from './errors.js';
 
 let controllerEvidence: string | undefined;
@@ -24,7 +25,7 @@ const observe = (operation: string, status: string, detail?: unknown) =>
 
 async function check(job: string, args: unknown[]): Promise<readonly string[]> {
   const target =
-    args[job === 'fsm' || job === 'linked' || job === 'lifecycle' ? 1 : 0];
+    args[['fsm', 'linked', 'entry', 'lifecycle'].includes(job) ? 1 : 0];
   if (typeof target === 'string' && job !== 'types') {
     try {
       const selected = pathToFileURL(
@@ -46,7 +47,8 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
   const { checkFsmTypeScript } = await import('./verify-typescript.js');
   const { checkLinkedModuleContract, loadFsmModule } =
     await import('./verify.js');
-  const { checkEntryOptions } = await import('./entry-options.js');
+  const { checkEntryFactory, checkEntryOptions } =
+    await import('./entry-options.js');
   const { fsmConformanceFindings, fsmContinuationFindings } =
     await import('./runner.js');
 
@@ -92,11 +94,27 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
       onAdvisory,
     );
   }
+  const entryFindings = async (
+    linkedPath: string,
+    fsmPath: string,
+    entry: EntryRequirements,
+  ) => [
+    ...(entry.schema3Factory
+      ? await checkEntryFactory({ linkedPath, fsmPath })
+      : []),
+    ...(await checkEntryOptions({
+      linkedPath,
+      fsmPath,
+      validator: entry.validator,
+    })),
+  ];
+  if (job === 'entry')
+    return entryFindings(...(args as [string, string, EntryRequirements]));
   if (job === 'linked') {
-    const [linkedPath, fsmPath, entryRequired] = args as [
+    const [linkedPath, fsmPath, entry] = args as [
       string,
       string,
-      boolean,
+      EntryRequirements | undefined,
     ];
     const { linkObjectEdges } = await import('./emitted-imports.js');
     const edges = await linkObjectEdges(linkedPath, fsmPath);
@@ -107,9 +125,7 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
     return [
       ...(await checkFsmTypeScript(linkedPath, undefined, [fsmPath])),
       ...(await checkLinkedModuleContract({ linkedPath, fsmPath })),
-      ...(entryRequired
-        ? await checkEntryOptions({ linkedPath, fsmPath })
-        : []),
+      ...(entry ? await entryFindings(linkedPath, fsmPath, entry) : []),
     ];
   }
   if (job === 'types') return checkFsmTypeScript(args[0] as string);

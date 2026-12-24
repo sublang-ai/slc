@@ -20,8 +20,27 @@ export async function checkFsmTypeScript(
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw error;
   }
+  return checkRoots(resolve(target), additionalEsmRoots, signal);
+}
+
+/** The same check of content not yet written to `target`, whatever is there now. */
+export async function checkPreparedTypeScript(
+  target: string,
+  content: string,
+  signal?: AbortSignal,
+  additionalEsmRoots: readonly string[] = [],
+): Promise<readonly string[]> {
+  return checkRoots(resolve(target), additionalEsmRoots, signal, content);
+}
+
+async function checkRoots(
+  target: string,
+  additionalEsmRoots: readonly string[],
+  signal?: AbortSignal,
+  prepared?: string,
+): Promise<readonly string[]> {
   signal?.throwIfAborted();
-  const findings = check(resolve(target), additionalEsmRoots);
+  const findings = check(target, additionalEsmRoots, prepared);
   // Deliver timers/signals that became ready during synchronous TypeScript work.
   await delay(0);
   signal?.throwIfAborted();
@@ -31,6 +50,7 @@ export async function checkFsmTypeScript(
 function check(
   target: string,
   additionalEsmRoots: readonly string[],
+  prepared?: string,
 ): string[] {
   const installed = createRequire(import.meta.url);
   const ts = installed('typescript') as typeof import('typescript');
@@ -80,7 +100,9 @@ function check(
     roots.has(resolve(name))
       ? ts.createSourceFile(
           name,
-          readFileSync(name, 'utf8'),
+          prepared !== undefined && resolve(name) === target
+            ? prepared
+            : readFileSync(name, 'utf8'),
           {
             ...(typeof languageVersion === 'object'
               ? languageVersion

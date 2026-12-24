@@ -11,6 +11,7 @@ import {
   readdir,
   readlink,
   rm,
+  stat,
   symlink,
   writeFile,
 } from 'node:fs/promises';
@@ -39,6 +40,7 @@ import {
 import { checkAdapterAvailability } from '../src/cligent-agent.js';
 import * as checker from '../src/isolated-check.js';
 import { emitEntryModule } from '../src/entry-module.js';
+import * as entryOptions from '../src/entry-options.js';
 import { CompilerEnvironmentError } from '../src/errors.js';
 import { managedCompilation } from '../src/managed-compilation.js';
 import { createReviewingAgent } from '../src/reviewing-agent.js';
@@ -55,6 +57,21 @@ import {
   withReservedPipelines,
 } from '../src/resolver.js';
 import { runSlc, type SlcDeps, type SlcResult } from '../src/runner.js';
+import {
+  HISTORICAL_DECLARATION,
+  openLinked,
+  requiredOptionLinked,
+  requiredOptionSchema1Linked,
+  rolelessFsm,
+  rolelessGears,
+  rolelessLinked,
+  rolelessSource,
+  runRolelessEntry,
+  schema1Linked,
+  withoutCompat,
+  withPrivateValidator,
+  withUncallableValidator,
+} from './fixtures/roleless-script-artifact.js';
 
 const execFileAsync = promisify(execFile);
 const { isolatedCheck } = checker;
@@ -2038,6 +2055,441 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
     expect(module).not.toContain('withRoleBinding');
     expect(module).toContain('./code.playbook/code.playbook.ts');
     expect(typeof actual.validateOptions).toBe('function');
+  });
+
+  it.each([
+    ['no', ''],
+    ['an empty', 'Roles:\n\n'],
+  ] as const)(
+    'compiles a source with %s role declaration to an entry the installed Playbook runs (self-hosting-16)',
+    async (_case, declaration) => {
+      const roleless = join(work, 'flow.md');
+      await writeFile(roleless, rolelessSource(declaration));
+      const prompts: string[] = [];
+      const result = await runSlc(['playbook', roleless], {
+        ...deps(),
+        executor: createInterpretedExecutor({
+          agent: writingAgent({
+            prompts,
+            gears: rolelessGears(declaration),
+            fsm: rolelessFsm,
+            playbook: rolelessLinked,
+          }),
+        }),
+      });
+      expect(result.ok, result.diagnostics.join('\n')).toBe(true);
+      // The link phase is told of the entry's validator requirement.
+      expect(
+        prompts.filter((prompt) =>
+          prompt.includes('Required entry output contract:'),
+        ),
+      ).toHaveLength(1);
+      const entry = (await import(join(work, 'flow.mjs'))).default;
+      expect(entry).toMatchObject({
+        artifactSchema: 3,
+        runtimeProfile: {
+          kind: 'shared-factory',
+          compat: { artifactSchema: 3, runtimeAbi: 1 },
+        },
+        concurrentRoleSets: [],
+        requiredRoleIds: [],
+      });
+      const statuses = await runRolelessEntry(entry, work);
+      expect(statuses).toContain('Executed script for probe (exit 0).');
+      expect(statuses).toContain('◇ /flow finished');
+    },
+    60_000,
+  );
+
+  it.each([
+    ['a factory that lost its compat', 'no', '', withoutCompat(rolelessLinked)],
+    [
+      'a factory that lost its compat',
+      'an empty',
+      'Roles:\n\n',
+      withoutCompat(rolelessLinked),
+    ],
+    ['a schema-1 factory', 'no', '', schema1Linked],
+  ] as const)(
+    'refuses %s under %s role declaration at the link, before any derived file (self-hosting-24)',
+    async (_factory, _case, declaration, playbook) => {
+      const roleless = join(work, 'flow.md');
+      await writeFile(roleless, rolelessSource(declaration));
+      const result = await runSlc(['playbook', roleless], {
+        ...deps(),
+        executor: createInterpretedExecutor({
+          agent: writingAgent({
+            gears: rolelessGears(declaration),
+            fsm: rolelessFsm,
+            playbook,
+          }),
+        }),
+      });
+      expect(result.ok).toBe(false);
+      expect(result.diagnostics.join('\n')).toContain('phase "link" failed');
+      expect(result.diagnostics.join('\n')).toContain(
+        'entry compatibility contract:',
+      );
+      expect(await exists(join(work, 'flow.mjs'))).toBe(false);
+      const files = await readdir(join(work, 'flow.playbook'));
+      expect(files.filter((file) => file.endsWith('.test.ts'))).toEqual([]);
+      expect(files).not.toContain('build-manifest.json');
+    },
+    60_000,
+  );
+
+  it('keeps the historical entry of a Players source whose factory has no compat (self-hosting-24)', async () => {
+    const historical = join(work, 'flow.md');
+    await writeFile(historical, rolelessSource(HISTORICAL_DECLARATION));
+    const result = await runSlc(['playbook', historical], {
+      ...deps(),
+      executor: createInterpretedExecutor({
+        agent: writingAgent({
+          gears: rolelessGears(HISTORICAL_DECLARATION),
+          fsm: rolelessFsm,
+          playbook: schema1Linked,
+        }),
+      }),
+    });
+    expect(result.ok, result.diagnostics.join('\n')).toBe(true);
+    const entry = (await import(join(work, 'flow.mjs'))).default;
+    expect(entry.requiredRoleIds).toEqual(['Writer']);
+    expect(entry).not.toHaveProperty('artifactSchema');
+  });
+
+  it.each([
+    [
+      'refuses to reuse a factory that lost its compat',
+      withoutCompat(openLinked),
+      'entry compatibility contract:',
+    ],
+    [
+      'refuses to reuse a schema-1 factory of a narrower signature',
+      schema1Linked,
+      'entry compatibility contract:',
+    ],
+    [
+      'refuses to reuse a compatible factory with a non-callable validator',
+      withUncallableValidator(openLinked),
+      'validateOptions export must be a function',
+    ],
+    [
+      'reuses a compatible factory without a public validator',
+      withPrivateValidator(openLinked),
+      undefined,
+    ],
+  ] as const)(
+    '%s once the source stops declaring Players (self-hosting-24)',
+    async (_case, playbook, finding) => {
+      const source = join(work, 'flow.md');
+      const dir = join(work, 'flow.playbook');
+      const prompts: string[] = [];
+      const run = async (declaration: '' | typeof HISTORICAL_DECLARATION) => {
+        await writeFile(source, rolelessSource(declaration));
+        return runSlc(['playbook', source], {
+          ...deps(),
+          executor: createInterpretedExecutor({
+            agent: writingAgent({
+              prompts,
+              gears: rolelessGears(declaration),
+              fsm: rolelessFsm,
+              playbook,
+            }),
+          }),
+        });
+      };
+      const first = await run(HISTORICAL_DECLARATION);
+      expect(first.ok, first.diagnostics.join('\n')).toBe(true);
+      const entry = join(work, 'flow.mjs');
+      await expect(validateArtifactManifest(entry)).resolves.toBeDefined();
+      const suites = (await readdir(dir)).filter((file) =>
+        file.endsWith('.test.ts'),
+      );
+      expect(suites.length).toBeGreaterThan(0);
+      // A failed run restores the accepted entry, so only its bytes can stay.
+      const state = async () => [
+        await readFile(entry, 'utf8'),
+        ...(await Promise.all(
+          suites.map(async (file) => (await stat(join(dir, file))).mtimeMs),
+        )),
+      ];
+      const before = await state();
+      prompts.length = 0;
+
+      const second = await run('');
+      if (finding === undefined) {
+        expect(second.ok, second.diagnostics.join('\n')).toBe(true);
+        expect((await import(entry)).default.artifactSchema).toBe(3);
+        await expect(validateArtifactManifest(entry)).resolves.toBeDefined();
+      } else {
+        expect(second.ok).toBe(false);
+        expect(second.diagnostics.join('\n')).toContain(finding);
+        expect(await state()).toEqual(before);
+      }
+      // The declaration change reaches the FSM producer but not the linker.
+      const written = prompts.map(
+        (prompt) => /artifact to write: (.+)/.exec(prompt)?.[1],
+      );
+      expect(written).toContain(join(dir, 'flow.fsm.ts'));
+      expect(written).not.toContain(join(dir, 'flow.playbook.ts'));
+    },
+    120_000,
+  );
+
+  it.each([
+    ['explicit', 'Roles:\n\n'],
+    ['no', ''],
+  ] as const)(
+    'reuses a retained link without a public validator under %s Roles, and still checks one it exports (self-hosting-19)',
+    async (_case, declaration) => {
+      const roleless = join(work, 'flow.md');
+      const linked = join(work, 'flow.playbook', 'flow.playbook.ts');
+      await writeFile(roleless, rolelessSource(declaration));
+      const prompts: string[] = [];
+      const run = () =>
+        runSlc(['playbook', roleless], {
+          ...deps(),
+          executor: createInterpretedExecutor({
+            agent: writingAgent({
+              prompts,
+              gears: rolelessGears(declaration),
+              fsm: rolelessFsm,
+              playbook: rolelessLinked,
+            }),
+          }),
+        });
+      const first = await run();
+      expect(first.ok, first.diagnostics.join('\n')).toBe(true);
+      prompts.length = 0;
+
+      await writeFile(linked, withPrivateValidator(rolelessLinked));
+      const reused = await run();
+      expect(reused.ok, reused.diagnostics.join('\n')).toBe(true);
+      expect(reused.outcome).toBe('up-to-date');
+      const entry = join(work, 'flow.mjs');
+      expect(await readFile(entry, 'utf8')).toContain('ALLOWED_OPTION_KEYS');
+      await expect(validateArtifactManifest(entry)).resolves.toBeDefined();
+
+      for (const [retained, finding] of [
+        [
+          withUncallableValidator(rolelessLinked),
+          'validateOptions export must be a function',
+        ],
+        [withoutCompat(rolelessLinked), 'entry compatibility contract:'],
+      ]) {
+        await writeFile(linked, retained);
+        const refused = await run();
+        expect(refused.ok).toBe(false);
+        expect(refused.diagnostics.join('\n')).toContain(
+          'retained artifact revalidation failed',
+        );
+        expect(refused.diagnostics.join('\n')).toContain(finding);
+      }
+      expect(prompts).toEqual([]);
+    },
+    120_000,
+  );
+
+  it('refuses a freshly linked historical factory its entry fallback does not fit, before any derived file (self-hosting-24)', async () => {
+    const source = join(work, 'flow.md');
+    await writeFile(source, rolelessSource(HISTORICAL_DECLARATION));
+    const result = await runSlc(['playbook', source], {
+      ...deps(),
+      executor: createInterpretedExecutor({
+        agent: writingAgent({
+          gears: rolelessGears(HISTORICAL_DECLARATION),
+          fsm: rolelessFsm,
+          playbook: requiredOptionSchema1Linked,
+        }),
+      }),
+    });
+    expect(result.ok).toBe(false);
+    expect(result.diagnostics.join('\n')).toContain('entry type contract:');
+    expect(result.diagnostics.join('\n')).toContain('TS2741');
+    expect(await exists(join(work, 'flow.mjs'))).toBe(false);
+    const dir = join(work, 'flow.playbook');
+    const files = await readdir(dir);
+    expect(files.filter((file) => file.endsWith('.test.ts'))).toEqual([]);
+    expect(files).not.toContain('.slc-verify');
+    expect(files).not.toContain('build-manifest.json');
+  });
+
+  it.each([
+    ['explicit', 'Roles:\n\n'],
+    ['no', ''],
+  ] as const)(
+    'refuses a retained link whose private validator leaves an unfit entry fallback, under %s Roles, and changes no derived file (self-hosting-24)',
+    async (_case, declaration) => {
+      const source = join(work, 'flow.md');
+      const dir = join(work, 'flow.playbook');
+      const linked = join(dir, 'flow.playbook.ts');
+      await writeFile(source, rolelessSource(declaration));
+      const prompts: string[] = [];
+      const run = () =>
+        runSlc(['playbook', source], {
+          ...deps(),
+          executor: createInterpretedExecutor({
+            agent: writingAgent({
+              prompts,
+              gears: rolelessGears(declaration),
+              fsm: rolelessFsm,
+              playbook: requiredOptionLinked,
+            }),
+          }),
+        });
+      const first = await run();
+      expect(first.ok, first.diagnostics.join('\n')).toBe(true);
+      const derived = [
+        join(work, 'flow.mjs'),
+        ...(await readdir(dir))
+          .filter((file) => file.endsWith('.test.ts'))
+          .map((file) => join(dir, file)),
+        ...(await readdir(join(dir, '.slc-verify'))).map((file) =>
+          join(dir, '.slc-verify', file),
+        ),
+      ];
+      const state = () =>
+        Promise.all(
+          derived.map(async (file) => [
+            file,
+            (await stat(file)).mtimeMs,
+            await readFile(file, 'utf8'),
+          ]),
+        );
+      const before = await state();
+      expect(before.length).toBeGreaterThan(5);
+      prompts.length = 0;
+
+      await writeFile(linked, withPrivateValidator(requiredOptionLinked));
+      const refused = await run();
+      expect(refused.ok).toBe(false);
+      expect(refused.diagnostics.join('\n')).toContain('entry type contract:');
+      expect(refused.diagnostics.join('\n')).toContain('TS2741');
+      expect(prompts).toEqual([]);
+      expect(await state()).toEqual(before);
+    },
+    60_000,
+  );
+
+  it('reports an unfit entry as the link failure of a rebuild, with resume guidance and no repair (self-hosting-24)', async () => {
+    const source = join(work, 'flow.md');
+    const dir = join(work, 'flow.playbook');
+    const linked = join(dir, 'flow.playbook.ts');
+    await writeFile(source, rolelessSource(HISTORICAL_DECLARATION));
+    const run = (playbook: string, prompts: string[], events: string[]) =>
+      runSlc(['playbook', source, '--link', runtime, '--rebuild'], {
+        ...deps(),
+        executor: createInterpretedExecutor({
+          agent: writingAgent({
+            prompts,
+            gears: rolelessGears(HISTORICAL_DECLARATION),
+            fsm: rolelessFsm,
+            playbook,
+          }),
+        }),
+        progress(event) {
+          if ('phase' in event && event.phase === 'link')
+            events.push(event.kind);
+        },
+      });
+    const accepted: string[] = [];
+    const first = await run(schema1Linked, [], accepted);
+    expect(first.ok, first.diagnostics.join('\n')).toBe(true);
+    expect(accepted).toEqual(['phase-start', 'phase-finish']);
+
+    const prompts: string[] = [];
+    const events: string[] = [];
+    const refused = await run(requiredOptionSchema1Linked, prompts, events);
+    expect(refused.ok).toBe(false);
+    expect(events).toEqual(['phase-start', 'phase-fail']);
+    expect(
+      prompts.filter((prompt) =>
+        prompt.includes(`artifact to write: ${linked}`),
+      ),
+    ).toHaveLength(1);
+    const diagnostics = refused.diagnostics.join('\n');
+    expect(diagnostics).toContain(`phase "link" failed at "${linked}"`);
+    expect(diagnostics).toContain('entry type contract:');
+    const fsm = join(dir, 'flow.fsm.ts');
+    expect(refused.diagnostics).toContain(
+      `accepted phase "gears2fsm" left its live target at ${fsm}`,
+    );
+    expect(refused.diagnostics).toContain(
+      `resume from the last accepted target with: slc playbook.link ${fsm} ${runtime}`,
+    );
+  }, 60_000);
+
+  it.each([
+    ['a fresh link', 'link', ['--rebuild']],
+    ['a reused link', 'link', []],
+    ['completion', 'complete', ['--complete']],
+  ] as const)(
+    'reports an exception in the entry type check of %s as a checker failure (compiler-10)',
+    async (_case, phase, flags) => {
+      const source = join(work, 'flow.md');
+      await writeFile(source, rolelessSource(''));
+      const run = (args: readonly string[]) =>
+        runSlc(['playbook', source, ...args], {
+          ...deps(),
+          executor: createInterpretedExecutor({
+            agent: writingAgent({
+              gears: rolelessGears(''),
+              fsm: rolelessFsm,
+              playbook: rolelessLinked,
+            }),
+          }),
+        });
+      const accepted = await run([]);
+      expect(accepted.ok, accepted.diagnostics.join('\n')).toBe(true);
+      const entry = join(work, 'flow.mjs');
+      const before = [await readFile(entry, 'utf8')];
+      const message = 'fixture type checker crashed';
+      const check = vi
+        .spyOn(entryOptions, 'checkPreparedEntry')
+        .mockRejectedValue(new Error(message));
+      try {
+        const result = await run(flags);
+        expect(check).toHaveBeenCalledTimes(1);
+        const diagnostics = result.diagnostics.join('\n');
+        expect(result.ok).toBe(false);
+        expect(result.cause, diagnostics).toEqual({
+          category: 'checker-failed',
+          source: 'compiler-diagnostic',
+        });
+        const target =
+          phase === 'link'
+            ? join(work, 'flow.playbook', 'flow.playbook.ts')
+            : entry;
+        expect(diagnostics).toContain(`phase "${phase}" failed at "${target}"`);
+        expect(diagnostics).toContain(message);
+        expect([await readFile(entry, 'utf8')]).toEqual(before);
+      } finally {
+        check.mockRestore();
+      }
+    },
+    60_000,
+  );
+
+  it('refuses an entry whose declared players collide as an artifact failure of the link (self-hosting-16)', async () => {
+    const declaration = 'Players:\n\n- Writer\n- writer\n\n' as never;
+    const source = join(work, 'flow.md');
+    await writeFile(source, rolelessSource(declaration));
+    const result = await runSlc(['playbook', source], {
+      ...deps(),
+      executor: createInterpretedExecutor({
+        agent: writingAgent({
+          gears: rolelessGears(declaration),
+          fsm: rolelessFsm,
+          playbook: schema1Linked,
+        }),
+      }),
+    });
+    expect(result.ok).toBe(false);
+    expect(result.cause?.category).toBe('artifact');
+    expect(result.diagnostics.join('\n')).toContain(
+      'entry emission failed: declared players',
+    );
+    expect(await exists(join(work, 'flow.mjs'))).toBe(false);
   });
 
   it('repairs the required public validator with the same Coder before emitting an entry (self-hosting-19)', async () => {

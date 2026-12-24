@@ -35,7 +35,7 @@ import {
   type StepToRecord,
 } from './build-history.js';
 import { controllerCompletionDeclaration } from './controller-completion-contract.js';
-import { emitEntryModule } from './entry-module.js';
+import { EntryEmissionError, emitEntryModule } from './entry-module.js';
 import {
   controllerContractEvidencePath,
   resolveArtifactControllerContract,
@@ -149,9 +149,9 @@ import { checkFsmTypeScript } from './verify-typescript.js';
 import { isolatedCheck } from './isolated-check.js';
 import { auditEvent } from './compilation-audit.js';
 import {
-  checkEntryOptions,
+  checkPreparedEntry,
   ENTRY_OPTIONS_CONTRACT,
-  linkedOptionsValidator,
+  type EntryRequirements,
 } from './entry-options.js';
 
 /** A current pinned phase and the record that selected its compiled artifact. */
@@ -587,23 +587,62 @@ async function runFullLink(
   const entryAliasesSource =
     entryCandidate !== null && (await pathsAlias(entryCandidate, source));
   const entryPath = entryAliasesSource ? null : entryCandidate;
-  const steps = [
-    ...compileSteps,
-    linkStep({
-      pipeline,
-      link,
-      definitionPath: pipeline.linkFile as string,
-      objects: [plan[plan.length - 1].path],
-      linkTarget: resolve(cwd, invocation.linkTarget),
-      options: invocation.options,
-      linked,
+  // Entry-module emission (DR-014, self-hosting-15): only the playbook
+  // pipeline, only with the linked artifact at its canonical path. The link is
+  // accepted only with an entry its factory can take, so the content is
+  // prepared and checked here and written after the run's other checks.
+  const preparedEntry = new Map<string, string>();
+  const prepareEntry = async (): Promise<readonly string[]> => {
+    if (entryPath === null || gearsPlan === undefined) return [];
+    try {
+      await emitEntryModule({
+        cwd,
+        basename,
+        pipeline: invocation.pipeline,
+        gearsPath: gearsPlan.path,
+        textPath: normalize
+          ? join(
+              artDir,
+              `${basename}.${entry.source.format}${entry.source.ext}`,
+            )
+          : source,
+        artifactDir: artDir,
+        write: async (path, content) => {
+          preparedEntry.set(path, content);
+        },
+      });
+    } catch (error) {
+      if (error instanceof EntryEmissionError) return [error.message];
+      throw error;
+    }
+    return checkPreparedEntry({
+      entryPath,
+      content: preparedEntry.get(entryPath) as string,
+      linkedPath: linked,
+      fsmPath: plan[plan.length - 1].path,
       signal: deps.signal,
-      onFsmAdvisory,
-      fsmSourceGears,
-      ...(entryPath !== null && gearsPlan !== undefined
-        ? { entryGearsPath: gearsPlan.path }
-        : {}),
-    }),
+    });
+  };
+  const steps: PhaseStep[] = [
+    ...compileSteps,
+    {
+      ...linkStep({
+        pipeline,
+        link,
+        definitionPath: pipeline.linkFile as string,
+        objects: [plan[plan.length - 1].path],
+        linkTarget: resolve(cwd, invocation.linkTarget),
+        options: invocation.options,
+        linked,
+        signal: deps.signal,
+        onFsmAdvisory,
+        fsmSourceGears,
+        ...(entryPath !== null && gearsPlan !== undefined
+          ? { entryGearsPath: gearsPlan.path }
+          : {}),
+      }),
+      ...(entryPath === null ? {} : { preparedEntry: prepareEntry }),
+    },
   ];
 
   const verification = {
@@ -638,24 +677,9 @@ async function runFullLink(
         };
       }
 
-      // Entry-module emission (DR-014, self-hosting-15): only the playbook
-      // pipeline, only with the linked artifact at its canonical path.
-      if (verified.ok && entryPath !== null && gearsPlan !== undefined) {
+      if (verified.ok && entryPath !== null && preparedEntry.has(entryPath)) {
         await guardTarget(entryPath);
-        const textPath = normalize
-          ? join(
-              artDir,
-              `${basename}.${entry.source.format}${entry.source.ext}`,
-            )
-          : source;
-        await emitEntryModule({
-          cwd,
-          basename,
-          pipeline: invocation.pipeline,
-          gearsPath: gearsPlan.path,
-          textPath,
-          artifactDir: artDir,
-        });
+        await writeFile(entryPath, preparedEntry.get(entryPath) as string);
         const missing = await unresolvableRelativeImports(entryPath);
         if (missing.length > 0) {
           return {
@@ -837,7 +861,11 @@ async function runCompletion(
         if (findings.length === 0) {
           findings = await isolatedCheck(
             'linked',
-            [linked, fsm.path, false],
+            [
+              linked,
+              fsm.path,
+              await entryRequirements(gears.path, 'when-present'),
+            ],
             deps.signal,
           );
         }
@@ -850,20 +878,6 @@ async function runCompletion(
             findings = [
               'linked module has no callable default runtime factory',
             ];
-          else if (
-            inspectGearsRoleContract(await readFile(gears.path, 'utf8'))
-              .generation === 'schema-3' &&
-            (await linkedOptionsValidator({
-              linkedPath: linked,
-              fsmPath: fsm.path,
-            })) !== undefined
-          ) {
-            findings = await checkEntryOptions({
-              linkedPath: linked,
-              fsmPath: fsm.path,
-              signal: deps.signal,
-            });
-          }
         }
         if (findings.length === 0) {
           const missing = await unresolvableRelativeImports(linked);
@@ -895,6 +909,13 @@ async function runCompletion(
               target.path !== receiptPath && !pending.has(target.path),
           );
           findings = [
+            ...(await checkPreparedEntry({
+              entryPath,
+              content: pending.get(entryPath) as string,
+              linkedPath: linked,
+              fsmPath: fsm.path,
+              signal: deps.signal,
+            })),
             ...prepared.diagnostics.filter(
               (diagnostic) => !advisories.has(diagnostic),
             ),
@@ -906,12 +927,15 @@ async function runCompletion(
         }
       } catch (error) {
         const message = messageOf(error);
-        category = checkExceptionCategory(message, deps.signal);
-        findings = [
-          message.startsWith('environment:')
-            ? message
-            : `completion checks could not finish: ${message}`,
-        ];
+        if (error instanceof EntryEmissionError) findings = [message];
+        else {
+          category = checkExceptionCategory(message, deps.signal);
+          findings = [
+            message.startsWith('environment:')
+              ? message
+              : `completion checks could not finish: ${message}`,
+          ];
+        }
       }
       const refusal = await auditPhaseCheck(
         unchanged,
@@ -1279,7 +1303,17 @@ interface PhaseStep {
   /** Findings that make {@link checkReference} unusable as that reference. */
   checkReferenceContract?: MechanicalReview;
   /** Present for a gated `playbook` link step (DR-030, phase-execution-53). */
-  linkFidelity?: MechanicalReview;
+  linkFidelity?: (fresh?: boolean) => Promise<readonly string[]>;
+  /**
+   * A retained link against the entry this run plans. The link's own inputs do
+   * not include the role declaration that selects it (self-hosting-23).
+   */
+  retainedEntry?: MechanicalReview;
+  /**
+   * The registry entry this run would write, against the accepted link. It is
+   * no part of the Coder's repair loop (self-hosting-25).
+   */
+  preparedEntry?: MechanicalReview;
 }
 
 /** A canonical full/full-link invocation eligible for history. */
@@ -1899,6 +1933,23 @@ export async function fsmContinuationFindings(
 }
 
 /**
+ * What the linked module must supply to the entry its GEARS role declaration
+ * selects; a historical `Players` source requires nothing (self-hosting-18,
+ * self-hosting-23).
+ */
+async function entryRequirements(
+  gearsPath: string,
+  validator: EntryRequirements['validator'],
+): Promise<EntryRequirements | undefined> {
+  const { generation } = inspectGearsRoleContract(
+    await readFile(gearsPath, 'utf8'),
+  );
+  return generation === 'schema-1'
+    ? undefined
+    : { schema3Factory: true, validator };
+}
+
+/**
  * Builds one link step, gated by DR-030 when the link emits Playbook's
  * `playbook` module over exactly the one FSM object the checks read
  * (phase-execution-53). Any other link — another linked format, or an object
@@ -1921,16 +1972,23 @@ function linkStep(opts: {
   const fsmObjects = opts.objects.filter((object) =>
     object.endsWith(`.${link.source.format}${link.source.ext}`),
   );
-  const entryRequired = async (): Promise<boolean> =>
-    opts.entryGearsPath !== undefined &&
-    inspectGearsRoleContract(await readFile(opts.entryGearsPath, 'utf8'))
-      .generation === 'schema-3';
+  // Only a link executed by this run is held to the new-output validator
+  // requirement; a retained one keeps its documented fallback (self-hosting-18).
+  const requirements = async (
+    fresh = true,
+  ): Promise<EntryRequirements | undefined> =>
+    opts.entryGearsPath === undefined
+      ? undefined
+      : entryRequirements(
+          opts.entryGearsPath,
+          fresh ? 'required' : 'when-present',
+        );
   const gated =
     link.target.format === PLAYBOOK_LINKED_FORMAT && fsmObjects.length === 1
-      ? async () =>
+      ? async (fresh?: boolean) =>
           isolatedCheck(
             'linked',
-            [opts.linked, fsmObjects[0], await entryRequired()],
+            [opts.linked, fsmObjects[0], await requirements(fresh)],
             opts.signal,
           )
       : undefined;
@@ -1953,7 +2011,7 @@ function linkStep(opts: {
       ? {
           outputContract: async () =>
             [
-              (await entryRequired()) ? ENTRY_OPTIONS_CONTRACT : '',
+              (await requirements()) ? ENTRY_OPTIONS_CONTRACT : '',
               compilerCheckInstruction('link', [opts.linked, fsmObjects[0]]),
             ].join('\n'),
         }
@@ -1962,6 +2020,20 @@ function linkStep(opts: {
     pinKey: 'link',
     targetExt: link.target.ext,
     ...(gated === undefined ? {} : { linkFidelity: gated }),
+    ...(gated === undefined || opts.entryGearsPath === undefined
+      ? {}
+      : {
+          retainedEntry: async () => {
+            const entry = await requirements(false);
+            return entry === undefined
+              ? []
+              : isolatedCheck(
+                  'entry',
+                  [opts.linked, fsmObjects[0], entry],
+                  opts.signal,
+                );
+          },
+        }),
     ...(gated !== undefined &&
     link.source.format === 'fsm' &&
     link.source.ext === '.ts'
@@ -2203,15 +2275,21 @@ async function executeSteps(
         );
         return stopped(index);
       }
-      if (deps.revalidateReuse) {
-        const checks = [
-          step.sourceRoles,
-          step.gearsSourceContract,
-          step.fsmSourceTypecheck,
-          step.fsmSourceContinuation,
-          step.compileFidelity?.bind(undefined, false),
-          step.linkFidelity,
-        ].filter((check): check is MechanicalReview => check !== undefined);
+      // Full revalidation already checks the link against the planned entry.
+      const checks = (
+        deps.revalidateReuse
+          ? [
+              step.sourceRoles,
+              step.gearsSourceContract,
+              step.fsmSourceTypecheck,
+              step.fsmSourceContinuation,
+              step.compileFidelity?.bind(undefined, false),
+              step.linkFidelity?.bind(undefined, false),
+              step.preparedEntry,
+            ]
+          : [step.retainedEntry, step.preparedEntry]
+      ).filter((check): check is MechanicalReview => check !== undefined);
+      if (checks.length > 0) {
         const refusal = await verifyPhaseCheck(
           async () => {
             for (const check of checks) {
@@ -2560,12 +2638,17 @@ async function executeSteps(
     // put the module in its final loadable form: a reviewed loop already
     // relayed its findings to the Coder for repair, so a finding surviving to
     // here is an unreviewed — or unrepaired — link-fidelity break and fails the
-    // phase closed (phase-execution-53).
-    if (step.linkFidelity !== undefined) {
+    // phase closed (phase-execution-53). The entry prepared from that result is
+    // checked last, still before the link is reported finished (self-hosting-25).
+    for (const [check, description] of [
+      [step.linkFidelity, 'link fidelity check'],
+      [step.preparedEntry, 'entry type check'],
+    ] as const) {
+      if (check === undefined) continue;
       const refusal = await verifyPhaseCheck(
-        step.linkFidelity,
+        check,
         checkInputs,
-        'link fidelity check',
+        description,
         deps.signal,
       );
       if (refusal) {

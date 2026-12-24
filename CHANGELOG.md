@@ -66,6 +66,29 @@ and this project adheres to
 - A `gears` pass that rewrites text the Source authored, into a script for
   example, now fails at the pass in a full run. `--complete` already
   rejected such a bundle.
+- A Source that declares no roles compiles, and completes with `--complete`,
+  to an entry a current Playbook host runs: the schema-3 entry an empty
+  `Roles:` already gave. It used to get the historical schema-1 entry, which
+  the installed Playbook refuses. As for a Source with roles, a newly executed
+  link in a full run that emits the entry must export the public options
+  validator, and `--complete` checks that validator when the retained module
+  exports one. A `Players:` source is unchanged.
+- A linked module whose factory lacks the exact schema-3 compatibility record
+  is refused before the schema-3 entry that would import it, the generated
+  verification suites and their support files are written, in a full run,
+  including one that reuses the module, and under `--complete`. Such a run could end successfully with an
+  entry the installed Playbook refuses. A run that emits no such entry, because
+  the Source declares `Players:`, `-o` moves the module, or the entry would
+  overwrite the Source, is unchanged.
+- Repeating a full run that executes no phase no longer fails because the
+  retained linked module exports no options validator. The entry keeps its
+  documented fallback, as under `--complete`, where the linked factory accepts
+  the options that fallback supplies.
+- An entry that does not type-check against its linked factory, for example
+  because the factory needs an option the entry's fallback does not supply, is
+  refused before the entry, the generated verification suites and their support
+  files are written, in a full run and under `--complete`. Such a failure could
+  leave replacements of them behind.
 
 ## [0.25.0] - 2026-12-17
 

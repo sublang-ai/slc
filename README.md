@@ -112,8 +112,9 @@ the intermediates — `my-workflow.gears.md`, the XState machine
 `my-workflow.fsm.ts`, the linked runtime module, and its verification
 tests — and `my-workflow.mjs` is the JavaScript registry entry. Enable it in
 `${SPEX_HOME:-$HOME/.spex}/config/playbook.config.yaml`, binding every role
-listed in its `requiredRoleIds` to a stable player. The following example
-assumes the source declares one `worker` role:
+listed in its `requiredRoleIds` to a stable player; for an empty list, write
+`roles: {}`. The following example assumes the source declares one `worker`
+role:
 
 ```yaml
 captain:

@@ -2,7 +2,16 @@
 // SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
 
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import {
+  mkdir,
+  mkdtemp,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
@@ -13,6 +22,7 @@ import {
   SUPPORTED_ARTIFACT_SCHEMAS,
 } from '@sublang/playbook/xstate-runtime';
 
+import { emitEntryModule } from '../src/entry-module.js';
 import {
   declaresComposedV3,
   type PlaybookRuntimeDeclaration,
@@ -32,9 +42,17 @@ import {
   loadInterposedSchema3Registry,
   playerLineSets,
   runtimeCapabilityProfile,
+  scriptCommands,
   type CompiledPlaybook,
   type RuntimeCapabilityProfile,
 } from './equivalence.js';
+import {
+  rolelessFsm,
+  rolelessGears,
+  rolelessLinked,
+  rolelessSource,
+  withPrivateValidator,
+} from './fixtures/roleless-script-artifact.js';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 // The dependency lock selects the released oracle used in every environment;
@@ -87,24 +105,51 @@ async function loadReference(): Promise<CompiledPlaybook> {
   };
 }
 
+/**
+ * The registry entry of a produced bundle. Its build manifest names it; without
+ * one, the entry stands beside the bundle or, where the compile ran inside the
+ * bundle, in it. Compilation emits `.mjs`; earlier bundles carry `.ts`.
+ */
+function producedEntry(dir: string, basename: string): string | undefined {
+  const manifest = join(dir, 'build-manifest.json');
+  if (existsSync(manifest)) {
+    const { entry } = JSON.parse(readFileSync(manifest, 'utf8')) as {
+      entry: { path: string };
+    };
+    return resolve(dir, entry.path);
+  }
+  for (const extension of ['.mjs', '.ts']) {
+    const found = [dirname(dir), dir]
+      .map((parent) => join(parent, `${basename}${extension}`))
+      .filter((path) => existsSync(path));
+    if (found.length > 1)
+      throw new Error(`more than one produced entry: ${found.join(', ')}`);
+    if (found.length === 1) return found[0];
+  }
+  return undefined;
+}
+
 /** Loads an `slc playbook` output directory as a {@link CompiledPlaybook}. */
-async function loadProduced(dir: string): Promise<CompiledPlaybook> {
-  const linkedPath = join(dir, 'code.playbook.ts');
-  const fsmPath = join(dir, 'code.fsm.ts');
+async function loadProduced(
+  dir: string,
+  basename = 'code',
+): Promise<CompiledPlaybook> {
+  const linkedPath = join(dir, `${basename}.playbook.ts`);
+  const fsmPath = join(dir, `${basename}.fsm.ts`);
   const playbook = await loadLinkedModuleForVerification({
     linkedPath,
     fsmPath,
   });
-  const entryPath = join(dirname(dir), 'code.ts');
+  const entryPath = producedEntry(dir, basename);
   const schema3 =
-    installedArtifactSchema === 3 && existsSync(entryPath)
+    installedArtifactSchema === 3 && entryPath !== undefined
       ? await loadInterposedSchema3Registry(entryPath, linkedPath, playbook)
       : undefined;
   return {
-    gears: readFileSync(join(dir, 'code.gears.md'), 'utf8'),
+    gears: readFileSync(join(dir, `${basename}.gears.md`), 'utf8'),
     fsm: await loadFsmModule(fsmPath),
     playbook: schema3?.playbook ?? playbook,
-    fsmSource: readFileSync(join(dir, 'code.fsm.ts'), 'utf8'),
+    fsmSource: readFileSync(fsmPath, 'utf8'),
     linkTargetProvenance: installedPlaybookProvenance,
     runtimeDeclaration: installedRuntimeDeclaration,
     ...(schema3 === undefined ? {} : { registry: schema3.registry }),
@@ -1489,6 +1534,35 @@ describe('reference equivalence harness (verification-9)', () => {
     expect(fixture.observations).toEqual({ turns: 1, disposals: 1 });
   });
 
+  it('compares an omitted and an empty Roles declaration as one roleless source only once schema 3 is established (verification-10, verification-11)', async () => {
+    const omitted = syntheticSchema3Compilation(true);
+    const empty = {
+      ...omitted,
+      gears: omitted.gears.replace('## Behaviors', 'Roles:\n\n## Behaviors'),
+    };
+    const established = (compiled: CompiledPlaybook) =>
+      withSchema3Runtime(compiled, schema3Fixture({ kind: 'shared-factory' }));
+    for (const [produced, reference] of [
+      [omitted, empty],
+      [empty, omitted],
+    ])
+      expect(
+        await checkReferenceEquivalence({
+          produced: established(produced),
+          reference: established(reference),
+        }),
+      ).toEqual([]);
+
+    expect(
+      await checkReferenceEquivalence({
+        produced: withRuntimeProfile(omitted, 'composed-v2'),
+        reference: established(empty),
+      }),
+    ).toContain(
+      'source contract generations differ: produced unspecified vs reference schema-3',
+    );
+  });
+
   it('rejects an absent FSM concurrent-role export for an empty schema-3 closure', async () => {
     const schema3 = syntheticSchema3Compilation();
     const fixture = schema3Fixture({
@@ -2261,6 +2335,133 @@ Captain shall prompt Reviewer:
       'role:reviewer',
     ]);
   });
+
+  it.each(['', 'Roles:\n\n', 'Players:\n\n- Writer\n\n'])(
+    'reads whole script commands apart from the role declaration %j',
+    (declaration) => {
+      const gears = `${declaration}### FLOW-1\n\nCaptain shall run:\n> printf 'a\n>\n>   \\<b\\>'\n`;
+      expect(scriptCommands(gears)).toEqual(["printf 'a\n\n  \\<b\\>'"]);
+      expect([...playerLineSets(gears)]).toEqual([]);
+    },
+  );
+
+  it('reports script commands that differ only in inner whitespace, escapes, or order (verification-10, verification-11)', async () => {
+    const base = syntheticSchema3Compilation(true);
+    const withScripts = (...commands: string[]): CompiledPlaybook => ({
+      ...base,
+      gears:
+        base.gears +
+        commands
+          .map(
+            (command, index) =>
+              `\n### SCRIPT-${index + 1}\n\nCaptain shall run:\n\n${command
+                .split('\n')
+                .map((line) => `> ${line}`)
+                .join(
+                  '\n',
+                )}\n\nResults:\n- \`ok\`: Zero.\n- \`failed\`: Nonzero.\n`,
+          )
+          .join(''),
+    });
+    const differences = async (
+      produced: CompiledPlaybook,
+      reference: CompiledPlaybook,
+    ) =>
+      (await checkReferenceEquivalence({ produced, reference })).filter(
+        (finding) => finding.startsWith('script commands differ'),
+      );
+    const reference = withScripts("printf 'a\n\nb'", 'echo done');
+    expect(await differences(reference, reference)).toEqual([]);
+    for (const produced of [
+      withScripts("printf 'a\nb'", 'echo done'),
+      withScripts("printf 'a\n\n b'", 'echo done'),
+      withScripts('echo done', "printf 'a\n\nb'"),
+      withScripts("printf 'a\n\nb'"),
+    ])
+      expect(await differences(produced, reference)).toHaveLength(1);
+    expect(
+      await differences(withScripts('cat \\<in\\>'), withScripts('cat <in>')),
+    ).toHaveLength(1);
+  });
+
+  it.each([
+    ['its exported validator', 'beside', rolelessLinked],
+    ['the retained fallback', 'beside', withPrivateValidator(rolelessLinked)],
+    ['its exported validator', 'inside', rolelessLinked],
+    ['the retained fallback', 'inside', withPrivateValidator(rolelessLinked)],
+  ] as const)(
+    'loads a currently emitted entry using %s %s its bundle, and a .ts entry where it is the only one (verification-10, verification-11)',
+    async (_case, layout, linked) => {
+      const root = await mkdtemp(join(tmpdir(), 'slc-equivalence-produced-'));
+      try {
+        await symlink(
+          join(repoRoot, 'node_modules'),
+          join(root, 'node_modules'),
+        );
+        const dir = join(root, 'flow.playbook');
+        await mkdir(dir);
+        // The directory the compile ran in, where the entry belongs.
+        const cwd = layout === 'inside' ? dir : root;
+        const other = layout === 'inside' ? root : dir;
+        const gearsPath = join(dir, 'flow.gears.md');
+        const textPath = join(root, 'flow.md');
+        await writeFile(gearsPath, rolelessGears(''));
+        await writeFile(textPath, rolelessSource(''));
+        await writeFile(join(dir, 'flow.fsm.ts'), rolelessFsm);
+        await writeFile(join(dir, 'flow.playbook.ts'), linked);
+        const emitted = await emitEntryModule({
+          cwd,
+          basename: 'flow',
+          pipeline: 'playbook',
+          gearsPath,
+          textPath,
+          artifactDir: dir,
+        });
+        expect(emitted).toBe(join(cwd, 'flow.mjs'));
+        const stale = 'throw new Error("stale entry");\n';
+        const historical = join(cwd, 'flow.ts');
+        await writeFile(historical, stale);
+        await writeFile(join(other, 'flow.ts'), stale);
+        const accept = async () => {
+          const { playbook, registry } = await loadProduced(dir, 'flow');
+          const entry = registry as {
+            id: string;
+            validateOptions(value: unknown): unknown;
+          };
+          expect(entry.id).toBe('flow');
+          expect(entry.validateOptions({ cwd: root })).toEqual({ cwd: root });
+          expect(() => entry.validateOptions({ other: 1 })).toThrow();
+          // An exported validator reaches the entry as the function itself.
+          const linkedModule = playbook as { validateOptions?: unknown };
+          expect(entry.validateOptions === linkedModule.validateOptions).toBe(
+            linked === rolelessLinked,
+          );
+        };
+        // The only `.mjs` entry wins over a stale `.ts` in either directory.
+        await accept();
+        // Between two `.mjs` entries only the build manifest can decide.
+        await writeFile(join(other, 'flow.mjs'), stale);
+        await expect(loadProduced(dir, 'flow')).rejects.toThrow(
+          'more than one produced entry',
+        );
+        const manifest = join(dir, 'build-manifest.json');
+        await writeFile(
+          manifest,
+          JSON.stringify({ entry: { path: relative(dir, emitted) } }),
+        );
+        await accept();
+        // A bundle produced before the manifest and the `.mjs` entry.
+        await rm(manifest);
+        await rm(join(other, 'flow.mjs'));
+        await rm(join(other, 'flow.ts'));
+        await rename(emitted, historical);
+        await accept();
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
 
   // The real acceptance: `slc playbook <source>` output compared to the manual
   // reference under verification-9 and DR-009. Gated on a produced directory —
