@@ -51,7 +51,8 @@ Such a name is a legal entry source today [[pipeline-6](../packages/pipeline.md#
 - A wrapping playbook is the way where the extension needs players, questions to Boss, recovery or calls to other playbooks.
   It is not required of a step that a script can do.
 - **A script judges an extension by what it produced.**
-  `playbook run` reports that its turn settled and its reply was presented [[4]], not how the work ended, and SLC asks Playbook for no exit status or output that says so.
+  A successful `playbook run` establishes that its turn settled and its reply was presented [[4]].
+  SLC asks Playbook for no exit status or structured output that says whether the work succeeded.
   The caller checks the product it requires.
   Where the extension must tell its caller more, its author defines how the caller receives it.
   A caller that needs a playbook's typed result or its handling of questions calls it from a wrapping playbook.
@@ -97,7 +98,7 @@ Such a name is a legal entry source today [[pipeline-6](../packages/pipeline.md#
 - A copy named `playbook` also takes the place of the reserved definitions SLC compiles its own phases from, and two search roots that each hold one are refused.
 - A copy of the installed definitions runs interpreted until its author adds pins: they ship without any.
 - The author of a copy brings it in step with each release of the original.
-- One use of the playbook route waits on Playbook and is decided there: a player of the extension that leaves files uncommitted, or works where there is no Git, needs a playbook that makes no repository claims.
+- One use of the playbook route waits on Playbook and is decided there: a player of the extension that leaves changes Git sees uncommitted, or works where there is no Git, needs a playbook that makes no repository claims.
 - A successful `playbook run` does not establish that the extension completed or that its product meets the caller's requirements.
   A caller checks that the product belongs to this run where a stale one could survive a failed attempt.
   Where the extension has effects outside its files, its author owns how they are identified and checked before work is repeated.
