@@ -124,6 +124,15 @@ export default createXStatePlaybookRuntime(flowMachine, {
 export const withPrivateValidator = (linked: string) =>
   linked.replace('export function validateOptions', 'function validateOptions');
 
+/**
+ * The same module whose factory needs `cwd`, which its validator defaults. An
+ * entry without that validator offers an option slice the factory does not take.
+ */
+export const requiredOptionLinked = rolelessLinked
+  .replace('): { cwd?: string } {', '): { cwd: string } {')
+  .replace('return {};', "return { cwd: '.' };")
+  .replace('return { ...options };', "return { cwd: '.', ...options };");
+
 /** The same module exporting a `validateOptions` that is no function. */
 export const withUncallableValidator = (linked: string) =>
   `${linked
@@ -151,6 +160,12 @@ export default function createPlaybookRuntime(options: { cwd?: string } = {}) {
   };
 }
 `;
+
+/** The historical module whose factory needs `cwd`. */
+export const requiredOptionSchema1Linked = schema1Linked.replace(
+  '{ cwd?: string } = {}',
+  "{ cwd: string } = { cwd: '.' }",
+);
 
 /**
  * A compatible module either generation's entry can import and type, because

@@ -11,7 +11,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
@@ -105,6 +105,30 @@ async function loadReference(): Promise<CompiledPlaybook> {
   };
 }
 
+/**
+ * The registry entry of a produced bundle. Its build manifest names it; without
+ * one, the entry stands beside the bundle or, where the compile ran inside the
+ * bundle, in it. Compilation emits `.mjs`; earlier bundles carry `.ts`.
+ */
+function producedEntry(dir: string, basename: string): string | undefined {
+  const manifest = join(dir, 'build-manifest.json');
+  if (existsSync(manifest)) {
+    const { entry } = JSON.parse(readFileSync(manifest, 'utf8')) as {
+      entry: { path: string };
+    };
+    return resolve(dir, entry.path);
+  }
+  for (const extension of ['.mjs', '.ts']) {
+    const found = [dirname(dir), dir]
+      .map((parent) => join(parent, `${basename}${extension}`))
+      .filter((path) => existsSync(path));
+    if (found.length > 1)
+      throw new Error(`more than one produced entry: ${found.join(', ')}`);
+    if (found.length === 1) return found[0];
+  }
+  return undefined;
+}
+
 /** Loads an `slc playbook` output directory as a {@link CompiledPlaybook}. */
 async function loadProduced(
   dir: string,
@@ -116,10 +140,7 @@ async function loadProduced(
     linkedPath,
     fsmPath,
   });
-  // Compilation emits `.mjs`; bundles produced before that carry `.ts`.
-  const entryPath = ['.mjs', '.ts']
-    .map((extension) => join(dirname(dir), `${basename}${extension}`))
-    .find((path) => existsSync(path));
+  const entryPath = producedEntry(dir, basename);
   const schema3 =
     installedArtifactSchema === 3 && entryPath !== undefined
       ? await loadInterposedSchema3Registry(entryPath, linkedPath, playbook)
@@ -2364,11 +2385,13 @@ Captain shall prompt Reviewer:
   });
 
   it.each([
-    ['its exported validator', rolelessLinked],
-    ['the retained fallback', withPrivateValidator(rolelessLinked)],
-  ])(
-    'loads a currently emitted entry using %s, and a .ts entry where it is the only one (verification-10, verification-11)',
-    async (_case, linked) => {
+    ['its exported validator', 'beside', rolelessLinked],
+    ['the retained fallback', 'beside', withPrivateValidator(rolelessLinked)],
+    ['its exported validator', 'inside', rolelessLinked],
+    ['the retained fallback', 'inside', withPrivateValidator(rolelessLinked)],
+  ] as const)(
+    'loads a currently emitted entry using %s %s its bundle, and a .ts entry where it is the only one (verification-10, verification-11)',
+    async (_case, layout, linked) => {
       const root = await mkdtemp(join(tmpdir(), 'slc-equivalence-produced-'));
       try {
         await symlink(
@@ -2377,6 +2400,9 @@ Captain shall prompt Reviewer:
         );
         const dir = join(root, 'flow.playbook');
         await mkdir(dir);
+        // The directory the compile ran in, where the entry belongs.
+        const cwd = layout === 'inside' ? dir : root;
+        const other = layout === 'inside' ? root : dir;
         const gearsPath = join(dir, 'flow.gears.md');
         const textPath = join(root, 'flow.md');
         await writeFile(gearsPath, rolelessGears(''));
@@ -2384,16 +2410,18 @@ Captain shall prompt Reviewer:
         await writeFile(join(dir, 'flow.fsm.ts'), rolelessFsm);
         await writeFile(join(dir, 'flow.playbook.ts'), linked);
         const emitted = await emitEntryModule({
-          cwd: root,
+          cwd,
           basename: 'flow',
           pipeline: 'playbook',
           gearsPath,
           textPath,
           artifactDir: dir,
         });
-        expect(emitted).toBe(join(root, 'flow.mjs'));
-        const historical = join(root, 'flow.ts');
-        await writeFile(historical, 'throw new Error("stale entry");\n');
+        expect(emitted).toBe(join(cwd, 'flow.mjs'));
+        const stale = 'throw new Error("stale entry");\n';
+        const historical = join(cwd, 'flow.ts');
+        await writeFile(historical, stale);
+        await writeFile(join(other, 'flow.ts'), stale);
         const accept = async () => {
           const { playbook, registry } = await loadProduced(dir, 'flow');
           const entry = registry as {
@@ -2409,7 +2437,23 @@ Captain shall prompt Reviewer:
             linked === rolelessLinked,
           );
         };
+        // The only `.mjs` entry wins over a stale `.ts` in either directory.
         await accept();
+        // Between two `.mjs` entries only the build manifest can decide.
+        await writeFile(join(other, 'flow.mjs'), stale);
+        await expect(loadProduced(dir, 'flow')).rejects.toThrow(
+          'more than one produced entry',
+        );
+        const manifest = join(dir, 'build-manifest.json');
+        await writeFile(
+          manifest,
+          JSON.stringify({ entry: { path: relative(dir, emitted) } }),
+        );
+        await accept();
+        // A bundle produced before the manifest and the `.mjs` entry.
+        await rm(manifest);
+        await rm(join(other, 'flow.mjs'));
+        await rm(join(other, 'flow.ts'));
         await rename(emitted, historical);
         await accept();
       } finally {

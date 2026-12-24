@@ -59,6 +59,8 @@ import { runSlc, type SlcDeps, type SlcResult } from '../src/runner.js';
 import {
   HISTORICAL_DECLARATION,
   openLinked,
+  requiredOptionLinked,
+  requiredOptionSchema1Linked,
   rolelessFsm,
   rolelessGears,
   rolelessLinked,
@@ -2285,6 +2287,87 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
       expect(prompts).toEqual([]);
     },
     120_000,
+  );
+
+  it('refuses a freshly linked historical factory its entry fallback does not fit, before any derived file (self-hosting-24)', async () => {
+    const source = join(work, 'flow.md');
+    await writeFile(source, rolelessSource(HISTORICAL_DECLARATION));
+    const result = await runSlc(['playbook', source], {
+      ...deps(),
+      executor: createInterpretedExecutor({
+        agent: writingAgent({
+          gears: rolelessGears(HISTORICAL_DECLARATION),
+          fsm: rolelessFsm,
+          playbook: requiredOptionSchema1Linked,
+        }),
+      }),
+    });
+    expect(result.ok).toBe(false);
+    expect(result.diagnostics.join('\n')).toContain('entry type contract:');
+    expect(result.diagnostics.join('\n')).toContain('TS2741');
+    expect(await exists(join(work, 'flow.mjs'))).toBe(false);
+    const dir = join(work, 'flow.playbook');
+    const files = await readdir(dir);
+    expect(files.filter((file) => file.endsWith('.test.ts'))).toEqual([]);
+    expect(files).not.toContain('.slc-verify');
+    expect(files).not.toContain('build-manifest.json');
+  });
+
+  it.each([
+    ['explicit', 'Roles:\n\n'],
+    ['no', ''],
+  ] as const)(
+    'refuses a retained link whose private validator leaves an unfit entry fallback, under %s Roles, and changes no derived file (self-hosting-24)',
+    async (_case, declaration) => {
+      const source = join(work, 'flow.md');
+      const dir = join(work, 'flow.playbook');
+      const linked = join(dir, 'flow.playbook.ts');
+      await writeFile(source, rolelessSource(declaration));
+      const prompts: string[] = [];
+      const run = () =>
+        runSlc(['playbook', source], {
+          ...deps(),
+          executor: createInterpretedExecutor({
+            agent: writingAgent({
+              prompts,
+              gears: rolelessGears(declaration),
+              fsm: rolelessFsm,
+              playbook: requiredOptionLinked,
+            }),
+          }),
+        });
+      const first = await run();
+      expect(first.ok, first.diagnostics.join('\n')).toBe(true);
+      const derived = [
+        join(work, 'flow.mjs'),
+        ...(await readdir(dir))
+          .filter((file) => file.endsWith('.test.ts'))
+          .map((file) => join(dir, file)),
+        ...(await readdir(join(dir, '.slc-verify'))).map((file) =>
+          join(dir, '.slc-verify', file),
+        ),
+      ];
+      const state = () =>
+        Promise.all(
+          derived.map(async (file) => [
+            file,
+            (await stat(file)).mtimeMs,
+            await readFile(file, 'utf8'),
+          ]),
+        );
+      const before = await state();
+      expect(before.length).toBeGreaterThan(5);
+      prompts.length = 0;
+
+      await writeFile(linked, withPrivateValidator(requiredOptionLinked));
+      const refused = await run();
+      expect(refused.ok).toBe(false);
+      expect(refused.diagnostics.join('\n')).toContain('entry type contract:');
+      expect(refused.diagnostics.join('\n')).toContain('TS2741');
+      expect(prompts).toEqual([]);
+      expect(await state()).toEqual(before);
+    },
+    60_000,
   );
 
   it('repairs the required public validator with the same Coder before emitting an entry (self-hosting-19)', async () => {

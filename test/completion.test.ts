@@ -13,6 +13,7 @@ import {
   readdir,
   realpath,
   rm,
+  stat,
   symlink,
   writeFile,
 } from 'node:fs/promises';
@@ -32,6 +33,7 @@ import { relayFsm, relayGears } from './fixtures/local-relay-artifact.js';
 import {
   HISTORICAL_DECLARATION,
   type RolelessDeclaration,
+  requiredOptionLinked,
   rolelessFsm,
   rolelessGears,
   rolelessLinked,
@@ -461,6 +463,49 @@ export default createXStatePlaybookRuntime(relayMachine, {
       await noDerivedFiles();
       await inputsKept();
     },
+  );
+
+  it.each([
+    ['no', ''],
+    ['an empty', 'Roles:\n\n'],
+  ] as const)(
+    'refuses an option fallback its factory cannot take, under %s role declaration, and changes no derived file (completion-7)',
+    async (_case, declaration) => {
+      await rolelessFixture(declaration, requiredOptionLinked);
+      const completed = await invoke();
+      expect(completed.ok, completed.stderr).toBe(true);
+      const support = join(bundle, '.slc-verify');
+      const derived = [
+        join(cwd, 'flow.mjs'),
+        ...(await readdir(bundle))
+          .filter((file) => file.endsWith('.test.ts'))
+          .map((file) => join(bundle, file)),
+        ...(await readdir(support)).map((file) => join(support, file)),
+      ];
+      const state = () =>
+        Promise.all(
+          derived.map(async (file) => [
+            file,
+            (await stat(file)).mtimeMs,
+            await readFile(file, 'utf8'),
+          ]),
+        );
+      const before = await state();
+      expect(before.length).toBeGreaterThan(5);
+      const linked = withPrivateValidator(requiredOptionLinked);
+      await writeFile(join(bundle, 'flow.playbook.ts'), linked);
+
+      const result = await invoke();
+      expect(result.ok, result.stderr).toBe(false);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toContain('entry type contract:');
+      expect(result.stderr).toContain('TS2741');
+      expect(await state()).toEqual(before);
+      expect(await readFile(join(bundle, 'flow.playbook.ts'), 'utf8')).toBe(
+        linked,
+      );
+    },
+    60_000,
   );
 
   it('keeps the historical entry of a Players bundle over a schema-1 factory (completion-6)', async () => {

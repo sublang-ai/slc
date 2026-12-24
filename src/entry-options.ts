@@ -8,7 +8,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { messageOf } from './errors.js';
-import { checkFsmTypeScript } from './verify-typescript.js';
+import {
+  checkFsmTypeScript,
+  checkPreparedTypeScript,
+} from './verify-typescript.js';
 import {
   loadFsmModule,
   loadLinkedModuleForVerification,
@@ -64,6 +67,31 @@ export async function checkEntryFactory(opts: {
     : [
         'entry compatibility contract: the linked default factory must carry its own immutable compat record of exactly artifactSchema 3 and runtimeAbi 1; without it a host refuses the schema-3 entry this source gets',
       ];
+}
+
+/**
+ * Type-checks an entry's prepared content at its intended path against the
+ * actual linked factory, before anything is written there (self-hosting-25).
+ * The option fallback of an entry without a linked validator is written for any
+ * factory, so only this check shows whether the factory accepts it.
+ */
+export async function checkPreparedEntry(opts: {
+  entryPath: string;
+  content: string;
+  linkedPath: string;
+  fsmPath: string;
+  signal?: AbortSignal;
+}): Promise<string[]> {
+  const findings = await checkPreparedTypeScript(
+    opts.entryPath,
+    opts.content,
+    opts.signal,
+    [opts.linkedPath, opts.fsmPath],
+  );
+  return findings.map(
+    (finding) =>
+      `entry type contract: the prepared entry does not fit its linked factory ${opts.linkedPath}: ${finding}`,
+  );
 }
 
 /** Capability detection, not a version, date, arity or option-schema inference. */

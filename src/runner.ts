@@ -149,6 +149,7 @@ import { checkFsmTypeScript } from './verify-typescript.js';
 import { isolatedCheck } from './isolated-check.js';
 import { auditEvent } from './compilation-audit.js';
 import {
+  checkPreparedEntry,
   ENTRY_OPTIONS_CONTRACT,
   type EntryRequirements,
 } from './entry-options.js';
@@ -621,6 +622,51 @@ async function runFullLink(
       ...(entryPath === null ? [] : [{ path: entryPath }]),
     ],
     complete: async (result, guardTarget) => {
+      // Entry-module emission (DR-014, self-hosting-15): only the playbook
+      // pipeline, only with the linked artifact at its canonical path.
+      const preparedEntry = new Map<string, string>();
+      if (result.ok && entryPath !== null && gearsPlan !== undefined) {
+        await emitEntryModule({
+          cwd,
+          basename,
+          pipeline: invocation.pipeline,
+          gearsPath: gearsPlan.path,
+          textPath: normalize
+            ? join(
+                artDir,
+                `${basename}.${entry.source.format}${entry.source.ext}`,
+              )
+            : source,
+          artifactDir: artDir,
+          write: async (path, content) => {
+            preparedEntry.set(path, content);
+          },
+        });
+        // Refuse an entry its factory cannot take while every derived file is
+        // still the previous one (self-hosting-25).
+        const findings = await checkPreparedEntry({
+          entryPath,
+          content: preparedEntry.get(entryPath) as string,
+          linkedPath: linked,
+          fsmPath: plan[plan.length - 1].path,
+          signal: deps.signal,
+        });
+        if (findings.length > 0) {
+          const refusal = failure(
+            formatFailureReport({
+              phase: 'link',
+              target: linked,
+              reasons: findings,
+            }),
+            checkFailureCategory(findings),
+          );
+          return {
+            ...refusal,
+            outputs: result.outputs,
+            diagnostics: [...result.diagnostics, ...refusal.diagnostics],
+          };
+        }
+      }
       const verified = await emitVerification(
         result,
         verification,
@@ -637,24 +683,9 @@ async function runFullLink(
         };
       }
 
-      // Entry-module emission (DR-014, self-hosting-15): only the playbook
-      // pipeline, only with the linked artifact at its canonical path.
-      if (verified.ok && entryPath !== null && gearsPlan !== undefined) {
+      if (verified.ok && entryPath !== null && preparedEntry.has(entryPath)) {
         await guardTarget(entryPath);
-        const textPath = normalize
-          ? join(
-              artDir,
-              `${basename}.${entry.source.format}${entry.source.ext}`,
-            )
-          : source;
-        await emitEntryModule({
-          cwd,
-          basename,
-          pipeline: invocation.pipeline,
-          gearsPath: gearsPlan.path,
-          textPath,
-          artifactDir: artDir,
-        });
+        await writeFile(entryPath, preparedEntry.get(entryPath) as string);
         const missing = await unresolvableRelativeImports(entryPath);
         if (missing.length > 0) {
           return {
@@ -884,6 +915,13 @@ async function runCompletion(
               target.path !== receiptPath && !pending.has(target.path),
           );
           findings = [
+            ...(await checkPreparedEntry({
+              entryPath,
+              content: pending.get(entryPath) as string,
+              linkedPath: linked,
+              fsmPath: fsm.path,
+              signal: deps.signal,
+            })),
             ...prepared.diagnostics.filter(
               (diagnostic) => !advisories.has(diagnostic),
             ),

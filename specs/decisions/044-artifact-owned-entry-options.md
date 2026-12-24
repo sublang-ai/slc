@@ -5,7 +5,7 @@
 
 ## Status
 
-Accepted.
+Accepted; revised (2026-12-24).
 
 ## Context
 
@@ -18,7 +18,8 @@ Delegate current entry option validation to a public pure linked validator reuse
 Require the export on newly executed links that produce current entries; carry that explicit output requirement to both execution modes and existing mechanical repair.
 This entry-output prompt contract and validator are explicit exceptions to the generic execution boundary of [DR-003](003-slc-phase-execution.md), as bounded by [[phase-execution-1](../packages/phase-execution.md#phase-execution-1)].
 Retain the old allowlist for artifacts without that capability outside the new-output requirement, without package-version, date or arity inference.
-This boundary is specified by [[self-hosting-17](../packages/self-hosting.md#self-hosting-17)] and [[self-hosting-18](../packages/self-hosting.md#self-hosting-18)].
+Check every prepared entry's types against the actual linked factory before any derived file is written, so a factory that does not accept the retained allowlist's options is refused with the previous outputs intact.
+This boundary is specified by [[self-hosting-17](../packages/self-hosting.md#self-hosting-17)], [[self-hosting-18](../packages/self-hosting.md#self-hosting-18)] and [[self-hosting-25](../packages/self-hosting.md#self-hosting-25)].
 Do not legitimize a source-inconsistent startup requirement by exposing it as configuration: the phase definitions still distinguish immutable startup input from Boss-entry text.
 
 ## Consequences

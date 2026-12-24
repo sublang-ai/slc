@@ -82,7 +82,13 @@ and this project adheres to
   overwrite the Source, is unchanged.
 - Repeating a full run that executes no phase no longer fails because the
   retained linked module exports no options validator. The entry keeps its
-  documented fallback, as under `--complete`.
+  documented fallback, as under `--complete`, where the linked factory accepts
+  the options that fallback supplies.
+- An entry that does not type-check against its linked factory, for example
+  because the factory needs an option the entry's fallback does not supply, is
+  refused before the entry and the verification files are written, in a full
+  run and under `--complete`. Such a run already failed, but only after it had
+  replaced them.
 
 ## [0.25.0] - 2026-12-17
 
