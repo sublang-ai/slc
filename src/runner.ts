@@ -149,9 +149,8 @@ import { checkFsmTypeScript } from './verify-typescript.js';
 import { isolatedCheck } from './isolated-check.js';
 import { auditEvent } from './compilation-audit.js';
 import {
-  checkEntryOptions,
   ENTRY_OPTIONS_CONTRACT,
-  linkedOptionsValidator,
+  type EntryRequirements,
 } from './entry-options.js';
 
 /** A current pinned phase and the record that selected its compiled artifact. */
@@ -837,7 +836,11 @@ async function runCompletion(
         if (findings.length === 0) {
           findings = await isolatedCheck(
             'linked',
-            [linked, fsm.path, false],
+            [
+              linked,
+              fsm.path,
+              await entryRequirements(gears.path, 'when-present'),
+            ],
             deps.signal,
           );
         }
@@ -850,20 +853,6 @@ async function runCompletion(
             findings = [
               'linked module has no callable default runtime factory',
             ];
-          else if (
-            inspectGearsRoleContract(await readFile(gears.path, 'utf8'))
-              .generation !== 'schema-1' &&
-            (await linkedOptionsValidator({
-              linkedPath: linked,
-              fsmPath: fsm.path,
-            })) !== undefined
-          ) {
-            findings = await checkEntryOptions({
-              linkedPath: linked,
-              fsmPath: fsm.path,
-              signal: deps.signal,
-            });
-          }
         }
         if (findings.length === 0) {
           const missing = await unresolvableRelativeImports(linked);
@@ -1279,7 +1268,7 @@ interface PhaseStep {
   /** Findings that make {@link checkReference} unusable as that reference. */
   checkReferenceContract?: MechanicalReview;
   /** Present for a gated `playbook` link step (DR-030, phase-execution-53). */
-  linkFidelity?: MechanicalReview;
+  linkFidelity?: (fresh?: boolean) => Promise<readonly string[]>;
 }
 
 /** A canonical full/full-link invocation eligible for history. */
@@ -1899,6 +1888,23 @@ export async function fsmContinuationFindings(
 }
 
 /**
+ * What the linked module must supply to the entry its GEARS role declaration
+ * selects; a historical `Players` source requires nothing (self-hosting-18,
+ * self-hosting-23).
+ */
+async function entryRequirements(
+  gearsPath: string,
+  validator: EntryRequirements['validator'],
+): Promise<EntryRequirements | undefined> {
+  const { generation } = inspectGearsRoleContract(
+    await readFile(gearsPath, 'utf8'),
+  );
+  return generation === 'schema-1'
+    ? undefined
+    : { schema3Factory: true, validator };
+}
+
+/**
  * Builds one link step, gated by DR-030 when the link emits Playbook's
  * `playbook` module over exactly the one FSM object the checks read
  * (phase-execution-53). Any other link — another linked format, or an object
@@ -1921,16 +1927,23 @@ function linkStep(opts: {
   const fsmObjects = opts.objects.filter((object) =>
     object.endsWith(`.${link.source.format}${link.source.ext}`),
   );
-  const entryRequired = async (): Promise<boolean> =>
-    opts.entryGearsPath !== undefined &&
-    inspectGearsRoleContract(await readFile(opts.entryGearsPath, 'utf8'))
-      .generation !== 'schema-1';
+  // Only a link executed by this run is held to the new-output validator
+  // requirement; a retained one keeps its documented fallback (self-hosting-18).
+  const requirements = async (
+    fresh = true,
+  ): Promise<EntryRequirements | undefined> =>
+    opts.entryGearsPath === undefined
+      ? undefined
+      : entryRequirements(
+          opts.entryGearsPath,
+          fresh ? 'required' : 'when-present',
+        );
   const gated =
     link.target.format === PLAYBOOK_LINKED_FORMAT && fsmObjects.length === 1
-      ? async () =>
+      ? async (fresh?: boolean) =>
           isolatedCheck(
             'linked',
-            [opts.linked, fsmObjects[0], await entryRequired()],
+            [opts.linked, fsmObjects[0], await requirements(fresh)],
             opts.signal,
           )
       : undefined;
@@ -1953,7 +1966,7 @@ function linkStep(opts: {
       ? {
           outputContract: async () =>
             [
-              (await entryRequired()) ? ENTRY_OPTIONS_CONTRACT : '',
+              (await requirements()) ? ENTRY_OPTIONS_CONTRACT : '',
               compilerCheckInstruction('link', [opts.linked, fsmObjects[0]]),
             ].join('\n'),
         }
@@ -2210,7 +2223,7 @@ async function executeSteps(
           step.fsmSourceTypecheck,
           step.fsmSourceContinuation,
           step.compileFidelity?.bind(undefined, false),
-          step.linkFidelity,
+          step.linkFidelity?.bind(undefined, false),
         ].filter((check): check is MechanicalReview => check !== undefined);
         const refusal = await verifyPhaseCheck(
           async () => {

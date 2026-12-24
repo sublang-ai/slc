@@ -30,12 +30,16 @@ import { hashBytes } from '../src/hash.js';
 import { readCaptainFixtures } from './captain-controller-fixture.js';
 import { relayFsm, relayGears } from './fixtures/local-relay-artifact.js';
 import {
+  HISTORICAL_DECLARATION,
   type RolelessDeclaration,
   rolelessFsm,
   rolelessGears,
   rolelessLinked,
   rolelessSource,
   runRolelessEntry,
+  schema1Linked,
+  withoutCompat,
+  withPrivateValidator,
 } from './fixtures/roleless-script-artifact.js';
 
 const exec = promisify(execFile);
@@ -202,14 +206,13 @@ describe('public retained-bundle completion (completion-6/7)', () => {
     expect(suites.map(({ status }) => status)).toEqual(Array(4).fill('passed'));
   }
 
-  /** Writes the roleless `flow` bundle afresh, replacing an earlier one. */
+  /** Writes the script-only `flow` bundle into the current directory. */
   async function rolelessFixture(
-    declaration: RolelessDeclaration,
+    declaration: RolelessDeclaration | typeof HISTORICAL_DECLARATION,
     linked = rolelessLinked,
   ) {
     name = 'flow';
     bundle = join(cwd, `${name}.playbook`);
-    await rm(bundle, { recursive: true, force: true });
     await mkdir(bundle);
     const inputs = {
       'text.md': rolelessSource(declaration),
@@ -368,9 +371,16 @@ export default createXStatePlaybookRuntime(relayMachine, {
   );
 
   it('emits the same current entry for an omitted and an empty role declaration (completion-6)', async () => {
-    const entry = join(cwd, 'flow.mjs');
     const emitted: string[] = [];
-    for (const declaration of ['Roles:\n\n', ''] as const) {
+    // Each case completes and runs in a directory of its own, so neither can
+    // read an entry the other left.
+    for (const [directory, declaration] of [
+      ['empty', 'Roles:\n\n'],
+      ['omitted', ''],
+    ] as const) {
+      cwd = join(root, 'demo', directory);
+      await mkdir(cwd);
+      const entry = join(cwd, 'flow.mjs');
       const inputsKept = await rolelessFixture(declaration);
       const historyKept = await recordHistory();
       const result = await invoke();
@@ -379,25 +389,25 @@ export default createXStatePlaybookRuntime(relayMachine, {
       await runEmittedSuites(bundle);
       await inputsKept();
       await historyKept();
+      const actual = (await import(entry)).default;
+      expect(actual).toMatchObject({
+        intent: 'Probe — Run the probe command, then finish.',
+        artifactSchema: 3,
+        runtimeProfile: {
+          kind: 'shared-factory',
+          compat: { artifactSchema: 3, runtimeAbi: 1 },
+        },
+        concurrentRoleSets: [],
+        requiredRoleIds: [],
+      });
+      const statuses = await runRolelessEntry(actual, cwd);
+      expect(statuses).toContain('Executed script for probe (exit 0).');
+      expect(statuses).toContain('◇ /flow finished');
     }
     await expect(
       access(join(root, 'config', 'slc', 'config.yaml')),
     ).rejects.toThrow();
     expect(emitted[1]).toBe(emitted[0]);
-    const actual = (await import(entry)).default;
-    expect(actual).toMatchObject({
-      intent: 'Probe — Run the probe command, then finish.',
-      artifactSchema: 3,
-      runtimeProfile: {
-        kind: 'shared-factory',
-        compat: { artifactSchema: 3, runtimeAbi: 1 },
-      },
-      concurrentRoleSets: [],
-      requiredRoleIds: [],
-    });
-    const statuses = await runRolelessEntry(actual, cwd);
-    expect(statuses).toContain('Executed script for probe (exit 0).');
-    expect(statuses).toContain('◇ /flow finished');
   }, 120_000);
 
   it.each([
@@ -429,6 +439,58 @@ export default createXStatePlaybookRuntime(relayMachine, {
       await inputsKept();
     },
   );
+
+  it.each([
+    ...(['', 'Roles:\n\n'] as const).map(
+      (declaration) =>
+        [
+          'a factory that lost its compat',
+          declaration,
+          withoutCompat(rolelessLinked),
+        ] as const,
+    ),
+    ['a schema-1 factory', '', schema1Linked] as const,
+  ])(
+    'refuses %s for a schema-3 entry before derived writes under %j (completion-7)',
+    async (_case, declaration, linked) => {
+      const inputsKept = await rolelessFixture(declaration, linked);
+      const result = await invoke();
+      expect(result.ok, result.stderr).toBe(false);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toContain('entry compatibility contract:');
+      await noDerivedFiles();
+      await inputsKept();
+    },
+  );
+
+  it('keeps the historical entry of a Players bundle over a schema-1 factory (completion-6)', async () => {
+    const inputsKept = await rolelessFixture(
+      HISTORICAL_DECLARATION,
+      schema1Linked,
+    );
+    const result = await invoke();
+    expect(result.ok, result.stderr).toBe(true);
+    const entry = (await import(join(cwd, 'flow.mjs'))).default;
+    expect(entry.requiredRoleIds).toEqual(['Writer']);
+    expect(entry).not.toHaveProperty('artifactSchema');
+    await inputsKept();
+  });
+
+  it('keeps the option fallback of a compatible roleless bundle without a public validator (completion-6)', async () => {
+    const inputsKept = await rolelessFixture(
+      '',
+      withPrivateValidator(rolelessLinked),
+    );
+    const result = await invoke();
+    expect(result.ok, result.stderr).toBe(true);
+    const entry = (await import(join(cwd, 'flow.mjs'))).default;
+    expect(entry.artifactSchema).toBe(3);
+    expect(entry.validateOptions({ cwd })).toEqual({ cwd });
+    expect(() => entry.validateOptions({ other: 'x' })).toThrow(
+      'unknown option',
+    );
+    await inputsKept();
+  });
 
   it.each(['en', 'zh'])(
     'checks and performs the actual %s retained entry without credentials or history',

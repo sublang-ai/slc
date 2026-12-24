@@ -1489,6 +1489,35 @@ describe('reference equivalence harness (verification-9)', () => {
     expect(fixture.observations).toEqual({ turns: 1, disposals: 1 });
   });
 
+  it('compares an omitted and an empty Roles declaration as one roleless source only once schema 3 is established (verification-10, verification-11)', async () => {
+    const omitted = syntheticSchema3Compilation(true);
+    const empty = {
+      ...omitted,
+      gears: omitted.gears.replace('## Behaviors', 'Roles:\n\n## Behaviors'),
+    };
+    const established = (compiled: CompiledPlaybook) =>
+      withSchema3Runtime(compiled, schema3Fixture({ kind: 'shared-factory' }));
+    for (const [produced, reference] of [
+      [omitted, empty],
+      [empty, omitted],
+    ])
+      expect(
+        await checkReferenceEquivalence({
+          produced: established(produced),
+          reference: established(reference),
+        }),
+      ).toEqual([]);
+
+    expect(
+      await checkReferenceEquivalence({
+        produced: withRuntimeProfile(omitted, 'composed-v2'),
+        reference: established(empty),
+      }),
+    ).toContain(
+      'source contract generations differ: produced unspecified vs reference schema-3',
+    );
+  });
+
   it('rejects an absent FSM concurrent-role export for an empty schema-3 closure', async () => {
     const schema3 = syntheticSchema3Compilation();
     const fixture = schema3Fixture({
@@ -2261,6 +2290,16 @@ Captain shall prompt Reviewer:
       'role:reviewer',
     ]);
   });
+
+  it.each(['', 'Roles:\n\n', 'Players:\n\n- Writer\n\n'])(
+    'keys script commands apart from the role declaration %j',
+    (declaration) => {
+      const lines = playerLineSets(
+        `${declaration}### FLOW-1\n\nCaptain shall run:\n> exit 0\n`,
+      );
+      expect([...lines]).toEqual([['script:', new Set(['exit 0'])]]);
+    },
+  );
 
   // The real acceptance: `slc playbook <source>` output compared to the manual
   // reference under verification-9 and DR-009. Gated on a produced directory —

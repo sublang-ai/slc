@@ -40,6 +40,7 @@ import {
   parseGearsItems,
   pinIntrospection,
   resolveArtifactSchemaForVerification,
+  type GearsRoleContract,
   type MachineConfigLike,
 } from '../src/verify.js';
 import { checkGearsFsmArtifact } from '../src/verify-coverage.js';
@@ -1689,9 +1690,12 @@ export function playerLineSets(gears: string): Map<string, Set<string>> {
           ? `playbook-context:${item.playbookIdContext}:${item.textContext ?? ''}`
           : item.actor === 'captain'
             ? 'Captain'
-            : roleContract.generation === 'schema-3'
-              ? `role:${canonicalRoleId(item.player)}`
-              : item.player;
+            : item.actor === 'script'
+              ? // A script item names no role, so no declaration form may key it.
+                'script:'
+              : roleContract.generation === 'schema-3'
+                ? `role:${canonicalRoleId(item.player)}`
+                : item.player;
     let lines = sets.get(participant);
     if (lines === undefined) {
       lines = new Set();
@@ -1893,6 +1897,21 @@ function compiledSchemaResolution(
 }
 
 /**
+ * The role contract as the comparison reads it. A compilation established as
+ * schema-3 declares no roles whether `Roles:` is omitted or empty; any other
+ * undeclared source stays unspecified, as a historical one is.
+ */
+function comparedRoleContract(
+  gears: string,
+  profile: RuntimeCapabilityProfile | null,
+): GearsRoleContract {
+  const contract = inspectGearsRoleContract(gears);
+  return profile === 'composed-v3' && contract.generation === 'unspecified'
+    ? { ...contract, generation: 'schema-3' }
+    : contract;
+}
+
+/**
  * Compares a produced compilation to the reference for equivalence (verification-9):
  * the same player set, the same verbatim per-player prompt-line sets, matching
  * source-item counts per player, and both sides internally sound. State names
@@ -1967,8 +1986,14 @@ export async function checkReferenceEquivalence(opts: {
 
   const produced = playerLineSets(opts.produced.gears);
   const reference = playerLineSets(opts.reference.gears);
-  const producedRoles = inspectGearsRoleContract(opts.produced.gears);
-  const referenceRoles = inspectGearsRoleContract(opts.reference.gears);
+  const producedRoles = comparedRoleContract(
+    opts.produced.gears,
+    producedProfile,
+  );
+  const referenceRoles = comparedRoleContract(
+    opts.reference.gears,
+    referenceProfile,
+  );
   if (producedRoles.generation !== referenceRoles.generation) {
     findings.push(
       `source contract generations differ: produced ${producedRoles.generation} vs reference ${referenceRoles.generation}`,

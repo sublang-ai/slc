@@ -79,7 +79,8 @@ const check = async (): Promise<number> => {
     values[3] = definitionsDir;
     values[4] = fresh;
   }
-  if (kind === 'link') values.push(true);
+  if (kind === 'link')
+    values.push({ schema3Factory: false, validator: 'required' });
   const information: string[] = [];
   let findings: string[];
   let category: CheckFailureCategory | undefined;

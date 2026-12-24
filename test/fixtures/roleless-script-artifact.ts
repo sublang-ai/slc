@@ -9,10 +9,14 @@ import { emptyPlaybookEffectLedger } from '@sublang/playbook/xstate-runtime';
 /** A Source or GEARS role declaration: none at all, or an explicitly empty one. */
 export type RolelessDeclaration = '' | 'Roles:\n\n';
 
-export const rolelessSource = (declaration: RolelessDeclaration) =>
+/** The historical declaration over the same work, which delegates to nobody. */
+export const HISTORICAL_DECLARATION = 'Players:\n\n- Writer\n\n';
+type Declaration = RolelessDeclaration | typeof HISTORICAL_DECLARATION;
+
+export const rolelessSource = (declaration: Declaration) =>
   `# Probe\n\n${declaration}Run the probe command, then finish.\n`;
 
-export const rolelessGears = (declaration: RolelessDeclaration) => `# Probe
+export const rolelessGears = (declaration: Declaration) => `# Probe
 
 ${declaration}### FLOW-1
 
@@ -114,6 +118,37 @@ export default createXStatePlaybookRuntime(flowMachine, {
   roleStates: {},
   outcomeAuthority: { governedPlayerStates: {} },
 });
+`;
+
+/** The same module with its validator private: still used, no longer exported. */
+export const withPrivateValidator = (linked: string) =>
+  linked.replace('export function validateOptions', 'function validateOptions');
+
+/** The same module exporting a `validateOptions` that is no function. */
+export const withUncallableValidator = (linked: string) =>
+  `${linked
+    .replace('export function validateOptions', 'function snapshotOptions')
+    .replace('snapshotOptions: validateOptions', 'snapshotOptions')}
+export const validateOptions = 1;
+`;
+
+/** The same callable factory and signature, without its own `compat` record. */
+export const withoutCompat = (linked: string) =>
+  `${linked.replace('export default ', 'const factory = ')}export default factory.bind(undefined);
+`;
+
+/** A historical module: a schema-1 factory over its flat options, no validator. */
+export const schema1Linked = `import { flowMachine } from './flow.fsm.ts';
+
+export default function createPlaybookRuntime(options: { cwd?: string } = {}) {
+  void options;
+  void flowMachine;
+  return {
+    init: async () => {},
+    handleBossInput: async () => ({ outcome: 'quiescent' }),
+    dispose: async () => {},
+  };
+}
 `;
 
 /**

@@ -69,8 +69,17 @@ and this project adheres to
 - A Source that declares no roles compiles, and completes with `--complete`,
   to an entry a current Playbook host runs: the schema-3 entry an empty
   `Roles:` already gave. It used to get the historical schema-1 entry, which
-  the installed Playbook refuses. The link phase now requires the public
-  options validator for such a Source too. A `Players:` source is unchanged.
+  the installed Playbook refuses. As for a Source with roles, a newly executed
+  link in a full run must export the public options validator, and
+  `--complete` checks that validator when the retained module exports one. A
+  `Players:` source is unchanged.
+- A linked module whose factory lacks the exact schema-3 compatibility record
+  is refused in a full run and under `--complete`, before the entry and the
+  verification files are written, unless the Source declares `Players:`. Such
+  a run could end successfully with an entry the installed Playbook refuses.
+- Repeating a full run that executes no phase no longer fails because the
+  retained linked module exports no options validator. The entry keeps its
+  documented fallback, as under `--complete`.
 
 ## [0.25.0] - 2026-12-17
 
