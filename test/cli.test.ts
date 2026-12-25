@@ -12,7 +12,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1411,7 +1411,7 @@ describe('compiled execution through the bin (cli-28)', () => {
       // Both cases guard fail-closed selection: neither provenance is in the
       // exact historical map, and the pin's link target is a plain file
       // outside any installed engine, so no declaration can admit
-      // `composed-v3` (DR-028). Neither may invoke either execution mode.
+      // `current` (DR-028). Neither may invoke either execution mode.
       const bundleDir = join(pipelineDir, 'text2gears.slc');
       await mkdir(bundleDir);
       await writeFile(
@@ -1533,7 +1533,7 @@ describe('compiled execution through the bin (cli-28)', () => {
   /**
    * Pins `text2gears` to a compiled bundle carrying `artifact` bytes, recording
    * `provenance` on a link target inside an installed engine package that
-   * declares the schema-3 contract, so the run selects `composed-v3` through
+   * declares the current contract, so the run selects `current` through
    * the declaration rather than the release number (DR-028). The pin
    * evaluates *current* — a stale one never reaches the factory.
    */
@@ -1655,8 +1655,8 @@ describe('compiled execution through the bin (cli-28)', () => {
     };
   };
 
-  it('rejects a compat-less factory under exact Playbook 10 provenance (cli-16, cli-36)', async () => {
-    // Exact 10.0.0 selects `composed-v3` (DR-024), so a schema-1-shaped
+  it('rejects a compat-less factory under the current engine (cli-16, cli-36)', async () => {
+    // The installed engine selects `current` (DR-028), so a schema-1-shaped
     // factory — one carrying no immutable `createPlaybookRuntime.compat` — is
     // refused at construction instead of being driven as an empty-options
     // legacy runtime.
@@ -1681,18 +1681,18 @@ describe('compiled execution through the bin (cli-28)', () => {
     // ...and the report names the failing phase, its target, and the reason.
     expect(lines[2]).toBe(`slc: phase "text2gears" failed at "${target}"`);
     expect(lines[3]).toContain(
-      'compiled artifact failed to load: compiled composed-v3 factory ' +
-        'requires immutable compatibility { artifactSchema: 3, runtimeAbi: 1 }',
+      'compiled artifact failed to load: compiled current factory ' +
+        'requires immutable compatibility { artifactSchema: 4, runtimeAbi: 1 }',
     );
     expect(interpretedRuns).toEqual([]);
-    // No player transport is built for the roleless composed-v3 path; only the
+    // No player transport is built for the roleless current path; only the
     // eager shared Captain/judge transport is.
     expect(adapterBuilds).toBe(1);
     await expect(access(target)).rejects.toThrow();
   });
 
-  it('constructs a schema-3 artifact with exact configured options and host capabilities (cli-28)', async () => {
-    // A minimal compiled schema-3 `playbook` artifact: it reports the factory
+  it('constructs a current artifact with its configured options alone (cli-28)', async () => {
+    // A minimal compiled current `playbook` artifact: it reports the factory
     // input and root session the host supplied, then writes its target.
     await pinCompiledArtifact(
       [
@@ -1711,18 +1711,12 @@ describe('compiled execution through the bin (cli-28)', () => {
         "      const marker = 'Request: ';",
         '      const line = text.split(String.fromCharCode(10)).find((l) => l.startsWith(marker));',
         '      const { target } = JSON.parse(line.slice(marker.length));',
-        '      const { configuredOptions, hostCapabilities } = input;',
         '      const report = {',
         '        inputKeys: Object.keys(input).sort(),',
-        '        configuredOptionKeys: Object.keys(configuredOptions).sort(),',
-        '        capabilityKeys: Object.keys(hostCapabilities).sort(),',
         '        sessionDepth: session.depth,',
+        '        cwd: session.cwd,',
         '        rootIsSelf: session.rootSessionId === session.sessionId,',
         '        portNames: Object.keys(session.ports).sort(),',
-        '        ledger: hostCapabilities.effectLedger.snapshot(),',
-        '        runExclusive: await rejection(() => hostCapabilities.repository.runExclusive(() => {})),',
-        '        runDeferred: await rejection(() => hostCapabilities.repository.runDeferred(() => {})),',
-        '        writeAhead: await rejection(() => hostCapabilities.effectLedger.writeAhead({})),',
         "        callRole: await rejection(() => session.ports.callPlayer('coder', 'x', signal, { resume: false })),",
         '      };',
         '      await writeFile(target, JSON.stringify(report));',
@@ -1746,7 +1740,7 @@ describe('compiled execution through the bin (cli-28)', () => {
         // Playbook 10 shared factories declare their schema through an
         // immutable own `compat` record (DR-024).
         "Object.defineProperty(createPlaybookRuntime, 'compat', {",
-        '  value: Object.freeze({ artifactSchema: 3, runtimeAbi: 1 }),',
+        '  value: Object.freeze({ artifactSchema: 4, runtimeAbi: 1 }),',
         '  enumerable: true,',
         '  writable: false,',
         '  configurable: false,',
@@ -1771,16 +1765,14 @@ describe('compiled execution through the bin (cli-28)', () => {
     // The delegated-role port fails closed before any player transport is
     // built, so only the eager shared Captain/judge transport exists.
     expect(adapterBuilds).toBe(1);
-    // The host supplies exactly two members — the single `definition` option
-    // this lenient factory accepts at its first construction (DR-028) plus the
-    // installed engine's fail-closed live capabilities, whose repository and
-    // ledger-write seams reject (DR-046) — over the same six-port composed
-    // root session (DR-024).
+    // The host supplies the configured options alone — here the single
+    // `definition` option this lenient factory accepts at its first
+    // construction (DR-028) — over the six-port composed root session, which
+    // names the run's absolute working directory (DR-024, DR-077).
     expect(JSON.parse(await readFile(target, 'utf8'))).toEqual({
-      inputKeys: ['configuredOptions', 'hostCapabilities'],
-      configuredOptionKeys: ['definition'],
-      capabilityKeys: ['effectLedger', 'repository'],
+      inputKeys: ['definition'],
       sessionDepth: 0,
+      cwd: resolve(root),
       rootIsSelf: true,
       portNames: [
         'callCaptain',
@@ -1790,19 +1782,8 @@ describe('compiled execution through the bin (cli-28)', () => {
         'emitStatus',
         'emitTelemetry',
       ],
-      ledger: {
-        schemaVersion: 1,
-        revision: 0,
-        boundaries: [],
-        logicalOperations: [],
-      },
-      runExclusive:
-        'fail-closed host capabilities run no governed repository operation',
-      runDeferred:
-        'fail-closed host capabilities run no governed repository operation',
-      writeAhead: 'fail-closed host capabilities accept no effect-ledger write',
       callRole:
-        'compiled composed-v3 phase host does not support delegated role calls',
+        'compiled current phase host does not support delegated role calls',
     });
   });
 });

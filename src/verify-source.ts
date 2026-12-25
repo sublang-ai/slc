@@ -12,18 +12,25 @@
  * decidable, so it is decided here rather than left to a Reviewer's judgment
  * (phase-execution-51).
  *
+ * A command the Source states is no prompt: it is the whole of one script item,
+ * which keeps the output the Source names, and no other item is a script. The
+ * delivery milestones the Source marks are conserved the same way (DR-077).
+ *
  * An item other than a script item may instead carry the prefix-first layout
  * Playbook's prefix pass produces — its relayed values after its instructions —
  * read from the prompt itself, mirroring Playbook's checker rule for rule
  * (DR-052).
  *
- * A Source's `Roles:` entries are checked on their own before any agent runs:
- * each must be one capitalized word (DR-056, verification-54).
+ * A Source's `Roles:` entries and the form of its commands and milestones are
+ * checked on their own before any agent runs (DR-056, verification-54; DR-077,
+ * verification-93).
  *
  * Every function is pure over the two texts: no filesystem, no definition, no
  * installed engine, and no prior artifact. Semantic item partitioning, condition
  * wording, and result descriptions remain the Reviewer's concern.
  */
+
+import { gearsMilestones, milestoneText, parseGearsItems } from './verify.js';
 
 // JavaScript's `.` excludes `\r` and `$` anchors only at end of input, so a
 // `\r` left on a split line defeats every anchored pattern below. Split on the
@@ -34,6 +41,8 @@ const MARKDOWN_FENCE = /^```markdown\s*$/i;
 const FENCE_END = /^```\s*$/;
 const BLOCKQUOTE = /^>\s?(.*)$/;
 const PLACEHOLDER = /<([A-Za-z_$#][A-Za-z0-9_$#-]*)>/g;
+/** A placeholder with or without the Markdown escapes of its brackets. */
+const ESCAPED_PLACEHOLDER = /\\?<([A-Za-z_$#][A-Za-z0-9_$#-]*)\\?>/g;
 const RELAY_PLACEHOLDER_LINE = /^>\s+<[A-Za-z_$#][A-Za-z0-9_$#-]*>$/;
 const RAW_PLACEHOLDER_LINE = /^<[A-Za-z_$#][A-Za-z0-9_$#-]*>$/;
 const RESULT_BULLET = /^-\s+`([A-Za-z_$][A-Za-z0-9_$]*)`:\s+(.+)$/;
@@ -52,6 +61,23 @@ const ENGLISH_PLAYER = '[A-Z][A-Za-z0-9_-]*';
 // words around it are prose in whatever language the Source is written in
 // (DR-057).
 const RELAY_MARKER = /[(（]\s*`>`\s*[)）]/;
+/** The command marker: a backticked `$` in the same parentheses (DR-077). */
+const COMMAND_MARKER = /[(（]\s*`\$`\s*[)）]/;
+/** A line of a command that hands one placeholder to a variable. */
+const ASSIGNED_PLACEHOLDER = new RegExp(
+  `^[A-Za-z_][A-Za-z0-9_]*='${PLACEHOLDER.source}'$`,
+);
+/** Parenthesized code that opens as a milestone marker does, right or wrong. */
+const MILESTONE_MARKER =
+  /[(（]\s*`((?:[a-z]+\s+)?milestones?(?![\w-])[^`]*)`\s*[)）]/gi;
+const MILESTONE_FORM = /^(complete|partial) milestone: ([a-z][a-z0-9-]*)$/;
+const RELAY_FORM = 'relay milestones';
+/**
+ * The first quotation, from its mark to that mark's own closing one. GEARS
+ * writes the meaning in `"`, so one that holds a `"` is none.
+ */
+const QUOTED_MEANING = /^[^"“「]*(?:"([^"]+)"|“([^”"]+)”|「([^」"]+)」)/;
+const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s/;
 // A Source `Roles:` label line, its colon ASCII or full-width, and one bullet
 // entry under it (DR-056).
 const ROLES_LABEL = /^Roles[:：]\s*$/;
@@ -71,6 +97,8 @@ export type SourceFragmentKind =
   | 'instruction'
   /** A blockquote whose introducing prose carries the relay marker (`>`), markers included. */
   | 'relay'
+  /** A blockquote its paragraph marks as a command (`$`) Captain runs. */
+  | 'command'
   /** A plain blockquote. */
   | 'prompt';
 
@@ -120,6 +148,8 @@ export interface GearsResultField {
   name: string;
   /** True when the item's result contract makes the player's final text authoritative. */
   verbatim: boolean;
+  /** True when it is the standard output a script item's command prints. */
+  stdout?: true;
 }
 
 /** One declared `Results:` entry of a GEARS item. */
@@ -135,11 +165,16 @@ export interface GearsItem {
   ordinal: number;
   /** True when the item's acting sentence delegates to a prompted or relayed player. */
   delegated: boolean;
-  /** True when the item is the optimizer's `Captain shall run:` script form. */
+  /** True when conformance takes the item for a `Captain shall run:` script. */
   script: boolean;
+  /** True when the item calls another playbook. */
+  call: boolean;
   /** The delegated player's name, when the acting sentence names one. */
   player?: string;
-  /** The item's contiguous acting prompt lines, escapes resolved. */
+  /**
+   * The item's contiguous acting prompt lines, escapes resolved; a script
+   * item's whole command as conformance requires the machine to run it.
+   */
   prompt: string[];
   results: GearsResult[];
 }
@@ -147,6 +182,15 @@ export interface GearsItem {
 /** Resolves Markdown escaping that is Source syntax rather than prompt content. */
 function normalizePromptLine(line: string): string {
   return line.replace(/\\([<>])/g, '$1');
+}
+
+/**
+ * One line of a command stated in Source: a Markdown escape resolves in a
+ * placeholder alone, and every other character, such as the backslash of `\>`,
+ * is the shell's.
+ */
+function normalizeCommandLine(line: string): string {
+  return line.replace(ESCAPED_PLACEHOLDER, '<$1>');
 }
 
 /** Whether prose immediately introducing a Source blockquote makes `>` content. */
@@ -258,13 +302,233 @@ export function checkSourceRoles(sourceText: string): string[] {
 }
 
 /**
- * The prompt fragments authored explicitly in one free-form Source: fenced
- * `markdown` instruction blocks and blockquotes, in Source order.
+ * The paragraphs of prose, outside headings, blockquotes, and code fences. A
+ * list item opens one of its own.
+ */
+function proseParagraphs(
+  lines: readonly string[],
+): Array<{ start: number; lines: string[] }> {
+  const paragraphs: Array<{ start: number; lines: string[] }> = [];
+  let fence: OpenFence | undefined;
+  let open: { start: number; lines: string[] } | undefined;
+  for (const [index, raw] of lines.entries()) {
+    const line = raw.trim();
+    if (fence !== undefined) {
+      if (closesFence(line, fence)) fence = undefined;
+      continue;
+    }
+    const opened = OPEN_FENCE.exec(line);
+    if (opened !== null) {
+      fence = { char: opened[1][0], length: opened[1].length };
+    }
+    if (opened !== null || line === '' || /^[#>]/.test(raw)) {
+      open = undefined;
+      continue;
+    }
+    if (open === undefined || LIST_ITEM.test(raw)) {
+      open = { start: index, lines: [] };
+      paragraphs.push(open);
+    }
+    open.lines.push(raw);
+  }
+  return paragraphs;
+}
+
+/** A paragraph the command marker stands in, and the command it introduces. */
+interface CommandStep {
+  /** Zero-based Source line of the paragraph. */
+  start: number;
+  paragraph: string;
+  /** The fields the paragraph names for what the command prints. */
+  keeps: string[];
+  /** The blockquote directly after the paragraph, absent when there is none. */
+  command?: { start: number; end: number; lines: string[] };
+}
+
+function commandSteps(lines: readonly string[]): CommandStep[] {
+  return proseParagraphs(lines).flatMap((prose) => {
+    const paragraph = prose.lines.map((line) => line.trim()).join(' ');
+    if (!COMMAND_MARKER.test(paragraph)) return [];
+    const tokens = [...paragraph.matchAll(ESCAPED_PLACEHOLDER)];
+    const start = pastBlankLines(lines, prose.start + prose.lines.length);
+    const command: string[] = [];
+    let end = start;
+    for (; end < lines.length; end++) {
+      const quote = BLOCKQUOTE.exec(lines[end]);
+      if (quote === null) break;
+      command.push(normalizeCommandLine(quote[1]));
+    }
+    return [
+      {
+        start: prose.start,
+        paragraph,
+        keeps: [...new Set(tokens.map(([, token]) => placeholderField(token)))],
+        ...(end === start ? {} : { command: { start, end, lines: command } }),
+      },
+    ];
+  });
+}
+
+function pastBlankLines(lines: readonly string[], from: number): number {
+  let index = from;
+  while (index < lines.length && lines[index].trim() === '') index++;
+  return index;
+}
+
+/** The faults of form in the commands a Source states. */
+function commandFormFindings(lines: readonly string[]): string[] {
+  const findings: string[] = [];
+  for (const { start, paragraph, keeps, command } of commandSteps(lines)) {
+    const step = `source command marked at line ${start + 1}`;
+    if (RELAY_MARKER.test(paragraph)) {
+      findings.push(`${step} also carries the quoted-relay marker`);
+    }
+    if (keeps.length > 1) {
+      findings.push(
+        `${step} names more than one placeholder for what it prints`,
+      );
+    }
+    if (command === undefined) {
+      findings.push(`${step} has no unindented blockquote stating the command`);
+      continue;
+    }
+    const at = `source command at line ${command.start + 1}`;
+    if (command.end < lines.length && lines[command.end].trim() !== '') {
+      // Markdown may render this line inside the blockquote.
+      findings.push(
+        `${step} has line ${command.end + 1} directly after its blockquote, without \`>\` or a blank line between`,
+      );
+    }
+    const next = pastBlankLines(lines, command.end);
+    if (next < lines.length && BLOCKQUOTE.test(lines[next])) {
+      findings.push(
+        `${step} is followed by a second blockquote at line ${next + 1}`,
+      );
+    }
+    if (command.lines.every((line) => line.trim() === '')) {
+      findings.push(`${at} is empty`);
+      continue;
+    }
+    // Nothing precedes the opening assignments, so no quotation, comment, or
+    // here-document can contain their placeholders.
+    const rest = command.lines.findIndex(
+      (line) => !ASSIGNED_PLACEHOLDER.test(line),
+    );
+    if (rest === -1) continue;
+    for (const [token] of command.lines
+      .slice(rest)
+      .join('\n')
+      .matchAll(PLACEHOLDER)) {
+      findings.push(
+        `${at}: placeholder ${token} is not in a line \`name='${token}'\` before every other line of the command`,
+      );
+    }
+  }
+  return findings;
+}
+
+/** The milestones a Source marks, how many calls it relays, and its faults. */
+function sourceMilestones(lines: readonly string[]): {
+  milestones: string[];
+  relays: number;
+  findings: string[];
+} {
+  const milestones: string[] = [];
+  const findings: string[] = [];
+  let relays = 0;
+  for (const { start, lines: prose } of proseParagraphs(lines)) {
+    // A declaration ends with its paragraph, or at the next marker.
+    const text = prose.map((line) => line.trim()).join(' ');
+    const markers = [...text.matchAll(MILESTONE_MARKER)];
+    for (const [position, marker] of markers.entries()) {
+      const at = `source milestone marker \`${marker[1]}\` at line ${start + 1}`;
+      if (COMMAND_MARKER.test(text)) {
+        findings.push(`${at} shares a paragraph with a command marker`);
+      }
+      if (marker[1] === RELAY_FORM) {
+        relays++;
+        continue;
+      }
+      const form = MILESTONE_FORM.exec(marker[1]);
+      if (form === null) {
+        findings.push(
+          `${at} is not \`complete milestone: <key>\`, \`partial milestone: <key>\` or \`${RELAY_FORM}\``,
+        );
+        continue;
+      }
+      const rest = text.slice(
+        marker.index + marker[0].length,
+        markers[position + 1]?.index,
+      );
+      const meaning = QUOTED_MEANING.exec(rest);
+      const identifiers =
+        meaning === null
+          ? []
+          : [
+              ...rest
+                .slice(meaning.index + meaning[0].length)
+                .matchAll(ESCAPED_PLACEHOLDER),
+            ].map(([, token]) => placeholderField(token));
+      if (meaning === null || identifiers.length === 0) {
+        findings.push(
+          `${at} lacks its quoted meaning or a placeholder that identifies what was delivered`,
+        );
+        continue;
+      }
+      const repeated = identifiers.find(
+        (name, index) => identifiers.indexOf(name) !== index,
+      );
+      if (repeated !== undefined) {
+        findings.push(
+          `${at} names ${repeated} more than once before its paragraph ends`,
+        );
+        continue;
+      }
+      milestones.push(
+        milestoneText({
+          key: form[2],
+          complete: form[1] === 'complete',
+          meaning: (meaning[1] ?? meaning[2] ?? meaning[3])!,
+          identifiers,
+        }),
+      );
+    }
+  }
+  return { milestones, relays, findings };
+}
+
+/**
+ * What is wrong in the form of one Source's stated commands and delivery
+ * milestones, read from the Source alone (DR-077, verification-93). No agent
+ * may repair a Source, so these are refused before one runs.
+ */
+export function checkSourceForm(sourceText: string): string[] {
+  const lines = sourceText.split(LINE_BOUNDARY);
+  const findings = [
+    ...commandFormFindings(lines),
+    ...sourceMilestones(lines).findings,
+  ];
+  try {
+    sourcePromptFragments(sourceText);
+  } catch (error) {
+    findings.push((error as Error).message);
+  }
+  return findings;
+}
+
+/**
+ * The prompt fragments and commands authored explicitly in one free-form
+ * Source: fenced `markdown` instruction blocks and blockquotes, in Source order.
  *
  * @throws {Error} when an instruction fence is never closed.
  */
 export function sourcePromptFragments(sourceText: string): SourceFragment[] {
   const lines = sourceText.split(LINE_BOUNDARY);
+  const commands = new Map(
+    commandSteps(lines).flatMap(({ command }) =>
+      command === undefined ? [] : [[command.start, command] as const],
+    ),
+  );
   const fragments: SourceFragment[] = [];
   for (let index = 0; index < lines.length; index++) {
     if (MARKDOWN_FENCE.test(lines[index])) {
@@ -288,6 +552,12 @@ export function sourcePromptFragments(sourceText: string): SourceFragment[] {
 
     if (!BLOCKQUOTE.test(lines[index])) continue;
     const start = index;
+    const command = commands.get(start);
+    if (command !== undefined) {
+      fragments.push({ kind: 'command', start, lines: command.lines });
+      index = command.end - 1;
+      continue;
+    }
     const quotedRelay = introducesQuotedRelay(lines, start);
     const content: string[] = [];
     while (index < lines.length) {
@@ -316,9 +586,11 @@ function resultFields(description: string): GearsResultField[] {
     const span = match[1].trim();
     const annotated = ANNOTATED_FIELD.exec(span);
     if (annotated !== null) {
+      const ownership = annotated[2].trim().toLowerCase();
       fields.push({
         name: annotated[1],
-        verbatim: annotated[2].trim().toLowerCase() === 'verbatim final text',
+        verbatim: ownership === 'verbatim final text',
+        ...(ownership === 'standard output' ? { stdout: true } : {}),
       });
       continue;
     }
@@ -348,10 +620,20 @@ export function parseGearsContract(gearsText: string): GearsItem[] {
     if (heading !== null) starts.push({ index, id: heading[1] });
   }
 
+  // What a script runs has one reading, the one conformance holds the machine
+  // to, so no command can pass here in another form (verification-15).
+  const commands = new Map(
+    parseGearsItems(gearsText)
+      .filter(({ actor }) => actor === 'script')
+      .map(({ id, prompt }) => [id, prompt.split('\n')]),
+  );
+
   return starts.map((start, ordinal) => {
     const end = starts[ordinal + 1]?.index ?? lines.length;
     const section = lines.slice(start.index + 1, end);
     const firstQuote = section.findIndex((line) => BLOCKQUOTE.test(line));
+    const acting = section.slice(0, Math.max(firstQuote, 0)).join(' ');
+    const command = commands.get(start.id);
     const prompt: string[] = [];
     let cursor = firstQuote;
     while (cursor >= 0 && cursor < section.length) {
@@ -360,11 +642,11 @@ export function parseGearsContract(gearsText: string): GearsItem[] {
       prompt.push(normalizePromptLine(quote[1]));
       cursor++;
     }
-    const acting = section.slice(0, Math.max(firstQuote, 0)).join(' ');
     const delegated = /\bCaptain shall (?:prompt\b|relay\b)/.test(acting);
-    // text2gears.md "Script behaviors": fixed machine syntax in every Source
-    // language, so the clause is matched in this exact English form.
-    const script = /\bCaptain shall run:/.test(acting);
+    // A call that lost its blockquote is another check's finding.
+    const call = /\bCaptain shall call playbook\b/.test(
+      section.filter((line) => !BLOCKQUOTE.test(line)).join(' '),
+    );
     const player = actingPlayer(acting);
     const results: GearsResult[] = [];
     for (const line of section.slice(Math.max(cursor, 0))) {
@@ -380,9 +662,10 @@ export function parseGearsContract(gearsText: string): GearsItem[] {
       id: start.id,
       ordinal,
       delegated,
-      script,
+      script: command !== undefined,
+      call,
       ...(player === undefined ? {} : { player }),
-      prompt,
+      prompt: command ?? prompt,
       results,
     };
   });
@@ -725,6 +1008,180 @@ function fragmentsAreInSourceOrder(
 }
 
 /**
+ * Each stated command is the whole of one script item, which keeps exactly the
+ * output the Source names, and no other item is a script or keeps an output
+ * (verification-25; DR-077).
+ */
+function commandFindings(
+  lines: readonly string[],
+  items: readonly GearsItem[],
+): string[] {
+  const findings: string[] = [];
+  const stated = new Set<GearsItem>();
+  const keptBy = ({ results }: GearsItem): string[] => [
+    ...new Set(
+      results.flatMap(({ fields }) =>
+        fields.filter(({ stdout }) => stdout).map(({ name }) => name),
+      ),
+    ),
+  ];
+  for (const { keeps, command } of commandSteps(lines)) {
+    // An absent or empty command is a finding of the Source's form.
+    if (command?.lines.every((line) => line.trim() === '') ?? true) continue;
+    const { start, lines: text } = command!;
+    // The same command stated twice may keep its output under two names.
+    const carriers = items.filter(
+      (item) =>
+        item.script && !stated.has(item) && sameLines(item.prompt, text),
+    );
+    const item =
+      carriers.find((carrier) => sameLines(keptBy(carrier), keeps)) ??
+      carriers[0];
+    if (item === undefined) {
+      findings.push(
+        `source command at line ${start + 1} is not the whole blockquote of a \`Captain shall run:\` item`,
+      );
+      continue;
+    }
+    stated.add(item);
+    const kept = keptBy(item);
+    for (const field of keeps.filter((name) => !kept.includes(name))) {
+      findings.push(
+        `${item.id}: no result keeps ${field}: a placeholder beside a command's marker names what the command prints`,
+      );
+    }
+    for (const field of kept.filter((name) => !keeps.includes(name))) {
+      findings.push(
+        `${item.id}: keeps ${field}, which the source does not name where it marks the command`,
+      );
+    }
+  }
+  for (const item of items) {
+    const kept = keptBy(item);
+    if (!item.script) {
+      if (kept.length > 0) {
+        findings.push(
+          `${item.id}: only a script item's output is <standard output>`,
+        );
+      }
+      continue;
+    }
+    if (!stated.has(item)) {
+      findings.push(
+        `${item.id}: is a script item, but the source marks no such command`,
+      );
+    }
+    if (kept.length > 1) {
+      findings.push(
+        `${item.id}: a script item declares at most one output property`,
+      );
+    }
+    for (const { name } of item.results
+      .flatMap(({ fields }) => fields)
+      .filter(({ stdout }) => !stdout)) {
+      findings.push(
+        `${item.id}: a script item's output property ${name} is not annotated <standard output>`,
+      );
+    }
+  }
+  return findings;
+}
+
+/**
+ * Source and GEARS declare the same milestones, each on an outcome that can
+ * establish it (verification-25; DR-077). One passage may cover several
+ * outcomes or calls, so GEARS may state a declaration more often than the
+ * Source, never less; which of them the Source meant is prose, not judged here.
+ */
+function milestoneFindings(
+  lines: readonly string[],
+  gearsText: string,
+  items: readonly GearsItem[],
+): string[] {
+  const authored = sourceMilestones(lines);
+  const compiled = gearsMilestones(gearsText);
+  const findings: string[] = [];
+  const itemOf = new Map(items.map((item) => [item.id, item]));
+  const verbatim = new Set(
+    items.flatMap(({ results }) =>
+      results.flatMap(({ fields }) =>
+        fields.filter((field) => field.verbatim).map(({ name }) => name),
+      ),
+    ),
+  );
+  const undeclared = compiled.milestones.map(milestoneText);
+  for (const milestone of authored.milestones) {
+    const index = undeclared.indexOf(milestone);
+    if (index < 0) {
+      findings.push(`source ${milestone} was dropped or changed`);
+    } else undeclared.splice(index, 1);
+  }
+  for (const milestone of compiled.milestones) {
+    const text = milestoneText(milestone);
+    if (!authored.milestones.includes(text)) {
+      findings.push(`${milestone.id}: ${text} is not the source's`);
+    }
+    const at = `${milestone.id}: milestone ${milestone.key}`;
+    const { identifiers, source } = milestone;
+    if (new Set(identifiers).size !== identifiers.length) {
+      findings.push(`${at} repeats an identifying value`);
+    }
+    for (const name of identifiers.filter((field) => verbatim.has(field))) {
+      findings.push(
+        `${at} is identified by ${name}, which is a whole final text`,
+      );
+    }
+    const item = itemOf.get(source);
+    if (item?.call) continue;
+    if (item === undefined || !(item.script || item.delegated)) {
+      findings.push(
+        `${at} cites ${source}, which is no delegated, script or nested-call item`,
+      );
+      continue;
+    }
+    const guards = item.script ? item.results.slice(0, 1) : item.results;
+    const outcome = guards.find(({ guard }) => guard === milestone.outcome);
+    if (outcome === undefined) {
+      findings.push(
+        `${at} names no ${item.script ? 'zero-exit' : 'declared'} outcome of ${source}`,
+      );
+      continue;
+    }
+    // The runtime takes a delegated outcome's milestone only from what that
+    // outcome's own reply returned, and a script's from whatever is retained.
+    // An output the script keeps on its nonzero exit alone is an earlier
+    // failed attempt's.
+    const own = outcome.fields.map(({ name }) => name);
+    const kept = item.results.flatMap(({ fields }) =>
+      fields.map(({ name }) => name),
+    );
+    for (const name of identifiers) {
+      if (own.includes(name) || (item.script && !kept.includes(name))) continue;
+      findings.push(
+        `${at} is identified by ${name}, which \`${outcome.guard}\` does not return`,
+      );
+    }
+  }
+  const { relays } = compiled;
+  if (
+    relays.length < authored.relays ||
+    (authored.relays === 0 && relays.length > 0)
+  ) {
+    findings.push(
+      `source relays the milestones of ${authored.relays} call(s), the package of ${relays.length}`,
+    );
+  }
+  for (const { id, source } of relays) {
+    if (!itemOf.get(source)?.call) {
+      findings.push(
+        `${id}: relays the milestones of ${source}, which is no nested-call item`,
+      );
+    }
+  }
+  return findings;
+}
+
+/**
  * The conservation findings at the Source→GEARS seam (verification-25).
  *
  * Returns one finding per violated rule, in rule order, and the empty array when
@@ -738,26 +1195,33 @@ export function checkSourceGearsContract(
   sourceText: string,
   gearsText: string,
 ): string[] {
-  const fragments = sourcePromptFragments(sourceText);
+  // A script item carries a stated command and nothing else, so the rules of
+  // prompts and their fragments leave both out.
+  const fragments = sourcePromptFragments(sourceText).filter(
+    ({ kind }) => kind !== 'command',
+  );
   const items = parseGearsContract(gearsText);
-  const findings: string[] = [];
+  const prompted = items.filter(({ script }) => !script);
+  const lines = sourceText.split(LINE_BOUNDARY);
+  const findings = [
+    ...checkSourceForm(sourceText),
+    ...commandFindings(lines, items),
+    ...milestoneFindings(lines, gearsText, items),
+  ];
   // A fragment's text id is the index of the first fragment authored with it.
   const texts = fragments.map((fragment) => JSON.stringify(fragment.lines));
   const textIds = texts.map((text) => texts.indexOf(text));
   const ids = [...new Set(textIds)];
-  // Each item is accepted in Source order or, unless it is a script item —
-  // shell text the prefix pass never moves — in a prefix-first tiling. Its
+  // Each item is accepted in Source order or in a prefix-first tiling. Its
   // carriage of each fragment text follows one layout it is accepted in: its
   // contiguous occurrences when in Source order, or one tiling's fragments; an
   // item accepted in neither, already reported, carries its contiguous ones.
   // The chosen carriages together supply each authored text as many times as
   // Source authors it, so one occurrence never stands for two authored
   // fragments (DR-052).
-  const verdicts = items.map((item) => {
+  const verdicts = prompted.map((item) => {
     const sourceOrder = fragmentsAreInSourceOrder(item.prompt, fragments);
-    const prefixFirst = item.script
-      ? { tilings: [], overflow: false }
-      : prefixFirstTilings(item, fragments, textIds);
+    const prefixFirst = prefixFirstTilings(item, fragments, textIds);
     const count = (tiling: readonly number[]): number[] =>
       ids.map((id) => tiling.filter((textId) => textId === id).length);
     const carriages = prefixFirst.tilings.map(count);
@@ -822,7 +1286,7 @@ export function checkSourceGearsContract(
         fragment.kind === 'prompt' ? markedRelayLines(fragment.lines) : [];
       if (
         marked.length > 0 &&
-        items.some((item) => countFragment(item.prompt, marked) > 0)
+        prompted.some((item) => countFragment(item.prompt, marked) > 0)
       ) {
         for (const line of marked) unmarkedRelayLines.add(line);
         findings.push(
@@ -836,7 +1300,7 @@ export function checkSourceGearsContract(
     }
   });
 
-  for (const [index, item] of items.entries()) {
+  for (const [index, item] of prompted.entries()) {
     // An item in Source order keeps its contiguous carriage whatever its
     // tilings; any other stands on them, so an enumeration cut short is named.
     const verdict = verdicts[index];
@@ -911,11 +1375,7 @@ export function checkSourceGearsContract(
   }
 
   const reported = new Set<string>();
-  for (const item of items) {
-    // A script blockquote is shell text no agent reads, so a placeholder
-    // there binds the command to its target rather than relaying player text
-    // into a prompt; the literal quote marker does not apply to it.
-    if (item.script) continue;
+  for (const item of prompted) {
     for (const line of item.prompt) {
       // A line the Source authored keeps the Source's own form — a command
       // that compares the value as a single-quoted shell word, for instance —

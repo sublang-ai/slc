@@ -34,6 +34,8 @@ Normalization restructures; it does not reinterpret:
 - Preserve the described procedure's meaning, ordering, actors, and
   terminology exactly. Do not add, drop, merge, or reorder steps.
 - Keep the target in the same language as the raw input. Do not translate.
+- Copy every blockquote, fenced block, and parenthesized code marker such as
+  (`$`) unchanged and in place: later phases read them literally.
 - Do not invent actors, conditions, or requirements the input does not state
   or directly assume.
 - Quote or restate the input's own wording where the entry phase permits
@@ -55,9 +57,9 @@ input's implicit structure explicit:
 An action's implicit executability precondition — state the action requires
 of the environment before it can succeed — may be surfaced as one explicit
 setup step that establishes the precondition when absent.
-E.g., a procedure that commits to a version-control repository assumes the
-working directory is such a repository; normalization may add a setup step
-that checks for the repository and initializes it when missing.
+E.g., a procedure that writes its reports into a folder assumes that the
+folder exists; normalization may add a setup step that creates the folder when
+it is missing.
 Surface only preconditions the described actions directly require; do not
 speculate about the wider environment.
 

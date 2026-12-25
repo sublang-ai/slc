@@ -55,7 +55,7 @@ describe('seedPhaseTurn (phase-execution-29)', () => {
     expect(seed.split('\n')).toHaveLength(2);
     const request = JSON.parse(requestLine(seed)) as PhaseInput;
     expect(request).toEqual(input);
-    // Paths only: the definition a schema-3 artifact may require crosses as a
+    // Paths only: the definition a current artifact may require crosses as a
     // configured option, never through the classifier's turn (DR-028).
     expect(Object.keys(request)).toEqual(['kind', 'source', 'target']);
   });

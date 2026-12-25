@@ -7,7 +7,7 @@
 
 Accepted.
 Amends [DR-001](001-slc-pipeline-layout-naming-invocation.md), [DR-002](002-slc-link-phases.md), [DR-009](009-slc-playbook-pipeline-compilation.md), [DR-013](013-normalize-and-pass-phases.md).
-Amended by [DR-024](024-playbook-10-schema-3-adoption.md), [DR-054](054-deterministic-bundle-completion.md), [DR-068](068-standalone-compilation-environment.md).
+Amended by [DR-024](024-playbook-10-schema-3-adoption.md), [DR-054](054-deterministic-bundle-completion.md), [DR-068](068-standalone-compilation-environment.md), [DR-077](077-playbook-schema-4-adoption.md).
 
 ## Context
 
@@ -64,8 +64,8 @@ Supersedes the "registry entry" item of [DR-009](009-slc-playbook-pipeline-compi
 | `id`, `command` | `<basename>` — stable across recompiles, as parked-session resume requires [[4]] |
 | `requiredRoleIds` | the canonical local role ids, in source order ([DR-024](024-playbook-10-schema-3-adoption.md)) |
 | `intent` | the normalized source's title and lead line, in the source language |
-| `validateOptions` | fail-closed allowlist of the linked options interface minus Boss-turn inputs (`cwd` exactly when the FSM has a script state) |
-| `createRuntime` | the linked module's default factory, composing `{ configuredOptions, hostCapabilities }` at the linked-artifact boundary ([DR-024](024-playbook-10-schema-3-adoption.md)) |
+| `validateOptions` | the linked module's own validator ([DR-044](044-artifact-owned-entry-options.md)) |
+| `createRuntime` | the linked module's default factory over the validated options alone ([DR-077](077-playbook-schema-4-adoption.md)) |
 
 - The module is real JavaScript and imports the linked module by the relative path derived from its actual artifact location, so the pair is relocatable together; historical `.ts` entries remain consumable ([DR-068](068-standalone-compilation-environment.md)).
 - `<basename>.mjs` is a deliberate carve-out from the `<art-dir>/<basename>.<format><ext>` scheme: the entry module is the pipeline's runnable product beside the bundle, mirroring a compiler emitting the executable beside its build directory.

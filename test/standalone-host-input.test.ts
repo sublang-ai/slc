@@ -98,7 +98,7 @@ describe('independently supplied verification startup input (verification-92)', 
     const options = {
       machineInput: { definition },
       sourceText,
-      artifactSchema: 3 as const,
+      artifactSchema: 4 as const,
     };
     expect(await checkGearsFsmArtifact(gears, link, options)).toEqual([]);
   });
@@ -107,14 +107,10 @@ describe('independently supplied verification startup input (verification-92)', 
     'stateId',
     'selfPlaybookId',
     'bossIntent',
-    'hostCapabilities',
     'context',
     'snapshot',
     'roleBindings',
     'ports',
-    'repository',
-    'effectLedger',
-    'authority',
   ])('rejects caller override of %s before artifact access', async (key) => {
     let reads = 0;
     const module = {

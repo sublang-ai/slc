@@ -6,7 +6,7 @@
 ## Status
 
 Accepted.
-Amended by [DR-011](011-playbook-1-0-captain-contract-adoption.md), [DR-024](024-playbook-10-schema-3-adoption.md).
+Amended by [DR-011](011-playbook-1-0-captain-contract-adoption.md), [DR-024](024-playbook-10-schema-3-adoption.md), [DR-077](077-playbook-schema-4-adoption.md).
 
 ## Context
 
@@ -91,7 +91,7 @@ interface PhaseRunner {
 ```
 
 `slc` constructs the facade with a `PlaybookPorts` adapter.
-A `legacy` runtime receives the four published ports directly, `session-v1` receives the exact four traced-session ports through its minimal session, `composed-v2` receives six ports through a causal root `PlaybookSession` ([DR-011](011-playbook-1-0-captain-contract-adoption.md)), and `composed-v3` receives the same session with separate configured options and live host capabilities ([DR-024](024-playbook-10-schema-3-adoption.md)), per [DR-010](010-playbook-runtime-contract-evolution.md).
+A `legacy` runtime receives the four published ports directly, `session-v1` receives the exact four traced-session ports through its minimal session, `composed-v2` receives six ports through a causal root `PlaybookSession` ([DR-011](011-playbook-1-0-captain-contract-adoption.md)), and `current` receives the same session with its working directory ([DR-077](077-playbook-schema-4-adoption.md)), per [DR-010](010-playbook-runtime-contract-evolution.md).
 
 `PhaseInput` carries workspace paths, not contents; the artifact performs no direct file I/O.
 Agentic phases reach the workspace through the coding agent (`callPlayer`), which reads the source and writes the `target` or `linked` output directly and runs any tool the definition calls for, as in interpreted execution ([DR-004](004-slc-interpreted-phase-execution.md)).
@@ -99,7 +99,7 @@ Per-step model selection flows through Playbook player and judge bindings plus h
 Playbook port semantics are source-owned; SLC defines only the phase input, the phase result, and the mapping to the [DR-003](003-slc-phase-execution.md) protocol.
 `slc` supplies a `PlaybookPorts` adapter.
 It backs the agent-facing ports (`callPlayer`, `callCaptain`, and `callJudge`) with Cligent (npm `@sublang/cligent` [[2]]) per [DR-004](004-slc-interpreted-phase-execution.md), and supplies status and telemetry sinks so diagnostics can be drained.
-A `composed-v3` phase host runs only roleless artifacts, leaving delegated-role execution to a full Playbook host ([DR-024](024-playbook-10-schema-3-adoption.md)).
+A `current` phase host runs only roleless artifacts, leaving delegated-role execution to a full Playbook host ([DR-024](024-playbook-10-schema-3-adoption.md)).
 How a host maps Playbook ports to concrete agents, models, process limits, and diagnostic sinks is host-defined; portability holds over the Playbook contract and the SLC phase-runner facade, not the execution environment.
 
 The run is expected to write only the `target` or `linked` path from its input — the [DR-003](003-slc-phase-execution.md) write-scope invariant — through the Playbook-mediated coding agent.

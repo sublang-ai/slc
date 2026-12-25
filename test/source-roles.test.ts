@@ -262,6 +262,34 @@ describe('Source role-name boundary (phase-execution-70)', () => {
     },
   );
 
+  it.each([
+    ['an entry-form', 'intake.md'],
+    ['a raw', 'intake.txt'],
+  ])(
+    'refuses %s Source with a malformed command and milestone before any executor runs',
+    async (_label, name) => {
+      const source = join(workDir, name);
+      await writeFile(
+        source,
+        '# Flow\n\nCaptain runs (`$`):\n\nThen it ships (`complete milestone`).\n',
+      );
+      const { executor, calls } = recording();
+
+      const result = await runSlc(['flow', source], deps(executor));
+
+      expect(result.ok).toBe(false);
+      const report = result.diagnostics.join('\n');
+      expect(report).toContain(`invalid Source: ${source}`);
+      expect(report).toContain(
+        'source command marked at line 3 has no unindented blockquote stating the command',
+      );
+      expect(report).toContain(
+        'source milestone marker `complete milestone` at line 5 is not',
+      );
+      expect(calls).toEqual([]);
+    },
+  );
+
   it('reaches the executor once the role is one word', async () => {
     const source = join(workDir, 'intake.md');
     await writeFile(

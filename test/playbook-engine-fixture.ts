@@ -44,7 +44,7 @@ export async function writePlaybookEngineFixture(
     join(packageRoot, 'package.json'),
     `${JSON.stringify({
       name,
-      version: options.version ?? '10.0.0',
+      version: options.version ?? '22.0.0',
       type: 'module',
       ...(options.omitExports === true
         ? {}
@@ -69,7 +69,7 @@ export async function writePlaybookEngineFixture(
   if (options.omitSchemas !== true) {
     declarations.push(
       `export const SUPPORTED_ARTIFACT_SCHEMAS = Object.freeze(${JSON.stringify(
-        options.supportedArtifactSchemas ?? [3],
+        options.supportedArtifactSchemas ?? [4],
       )});`,
     );
   }

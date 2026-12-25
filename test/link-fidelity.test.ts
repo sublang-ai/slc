@@ -94,7 +94,7 @@ ${playerState('draft', 'coder', 'X-1', 'Draft for <audience> as <coder-llm>.')}$
 });
 `;
 
-/** A schema-3 machine with one delegated `coder` leaf whose prompt names both models. */
+/** A current machine with one delegated `coder` leaf whose prompt names both models. */
 const FSM_FIXTURE = fsmFixture();
 
 /** A linked module whose player composer resolves `<coder-llm>` from `role`. */

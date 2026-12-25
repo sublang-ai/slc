@@ -18,7 +18,6 @@ import { promisify } from 'node:util';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { createFailClosedHostCapabilities } from '@sublang/playbook/host-capabilities';
 import type { PlaybookPorts } from '@sublang/playbook/runtime';
 
 import { createCompiledExecutor } from '../src/compiled-executor.js';
@@ -40,19 +39,19 @@ const fixture = join(
   'fixtures',
   'phase-fixture.mjs',
 );
-const composedV3Fixture = join(
+const currentFixture = join(
   dirname(fileURLToPath(import.meta.url)),
   'fixtures',
-  'phase-v3-fixture.mjs',
+  'phase-current-fixture.mjs',
 );
 const definitionFixture = join(
   dirname(fileURLToPath(import.meta.url)),
   'fixtures',
-  'phase-v3-definition-fixture.mjs',
+  'phase-current-definition-fixture.mjs',
 );
 
 /**
- * Wraps a loaded schema-3 factory to record each construction's configured
+ * Wraps a loaded current factory to record each construction's configured
  * option keys, preserving the immutable `compat` declaration the host checks.
  */
 const observeConstructions = (
@@ -60,8 +59,7 @@ const observeConstructions = (
   constructions: string[][],
 ): CompatiblePlaybookRuntimeFactory => {
   const wrapped = ((...args: unknown[]) => {
-    const input = args[0] as { configuredOptions?: object } | undefined;
-    constructions.push(Object.keys(input?.configuredOptions ?? {}));
+    constructions.push(Object.keys(args[0] ?? {}));
     return (factory as (...args: unknown[]) => CompatiblePlaybookRuntime)(
       ...args,
     );
@@ -110,7 +108,7 @@ describe('structured PlaybookRunResult validation', () => {
             state: structuredState,
             error: { name: 'Error', message: 'failed', cause },
           },
-          'composed-v3',
+          'current',
         ),
       ).toBe(false);
     },
@@ -178,7 +176,7 @@ describe('structured PlaybookRunResult validation', () => {
       });
       const extra = Object.assign(['ready'], { extra: 'not array data' });
 
-      for (const profile of ['composed-v2', 'composed-v3'] as const) {
+      for (const profile of ['composed-v2', 'current'] as const) {
         const result = (value: string[]) =>
           isPlaybookRunResult(
             {
@@ -212,7 +210,7 @@ describe('structured PlaybookRunResult validation', () => {
       const hiddenArray: unknown[] = [];
       Object.defineProperty(hiddenArray, 'hidden', hiddenDescriptor());
 
-      for (const profile of ['composed-v2', 'composed-v3'] as const) {
+      for (const profile of ['composed-v2', 'current'] as const) {
         const hiddenOutput = Object.defineProperty(
           { outcome: 'terminal', state: structuredState },
           'output',
@@ -257,7 +255,7 @@ describe('structured PlaybookRunResult validation', () => {
 // the executor over a fixture run root (phase-execution-26).
 describe('createCompiledExecutor (phase-execution-26)', () => {
   let root: string;
-  // Exact definition bytes the composed-v3 host relays as the configured
+  // Exact definition bytes the current host relays as the configured
   // option `definition` (DR-028): non-ASCII, a CRLF, a blockquote, and a
   // placeholder-looking token that must cross untouched.
   const phaseDefinition =
@@ -293,21 +291,21 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
     return fixtureExecutor().run(request, new AbortController().signal);
   };
 
-  const runComposedV3Fixture = async (sourceContent: string) => {
+  const runCurrentFixture = async (sourceContent: string) => {
     let playerTransports = 0;
     const constructions: string[][] = [];
     await writeFile(join(root, 'src.md'), sourceContent);
     const executor = createCompiledExecutor({
-      artifactPath: composedV3Fixture,
+      artifactPath: currentFixture,
       runRoot: root,
-      runtimeContract: 'composed-v3',
+      runtimeContract: 'current',
       player: () => {
         playerTransports += 1;
         return idleAgent;
       },
       judge: idleAgent,
-      createSessionId: () => 'schema-3-session',
-      playbookId: 'schema-3-phase',
+      createSessionId: () => 'current-session',
+      playbookId: 'current-phase',
       loadFactory: async (path) =>
         observeConstructions(
           (await import(path)).default as CompatiblePlaybookRuntimeFactory,
@@ -326,18 +324,18 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
     return { result, playerTransports, constructions };
   };
 
-  it('constructs and drives the exact roleless composed-v3 phase-host boundary', async () => {
+  it('constructs and drives the exact roleless current phase-host boundary', async () => {
     // `root` is an isolated non-Git directory. The physical fixture itself
-    // checks the exact factory descriptor and argument, detached synchronous
-    // ledger snapshots, the authority-free capability shape, causal-root six
-    // ports, and non-observation of the optional schema-3 control surface.
+    // checks the exact factory descriptor and argument, the causal-root session
+    // with its absolute working directory and six ports, and non-observation of
+    // the optional current control surface.
     const { result, playerTransports, constructions } =
-      await runComposedV3Fixture('hello schema 3');
+      await runCurrentFixture('hello phase');
 
     expect(result).toEqual({ status: 'ok', diagnostics: [] });
     expect(playerTransports).toBe(0);
     expect(await readFile(join(root, 'out.ts'), 'utf8')).toBe(
-      'compiled-v3:hello schema 3',
+      'compiled-current:hello phase',
     );
     // A fixture declaring no option rejects the offered `definition` and is
     // then constructed once more with the exact empty configured options
@@ -345,17 +343,16 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
     expect(constructions).toEqual([['definition'], []]);
   });
 
-  it('drives the same roleless composed-v3 fixture inside a Git worktree', async () => {
+  it('drives the same roleless current fixture inside a Git worktree', async () => {
     await execFileAsync('git', ['init', '--quiet'], { cwd: root });
 
-    const { result, playerTransports } = await runComposedV3Fixture(
-      'hello schema 3 in git',
-    );
+    const { result, playerTransports } =
+      await runCurrentFixture('hello phase in git');
 
     expect(result).toEqual({ status: 'ok', diagnostics: [] });
     expect(playerTransports).toBe(0);
     expect(await readFile(join(root, 'out.ts'), 'utf8')).toBe(
-      'compiled-v3:hello schema 3 in git',
+      'compiled-current:hello phase in git',
     );
   });
 
@@ -371,7 +368,7 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
     'wrong',
     'extra',
   ] as const)(
-    'rejects a %s composed-v3 compatibility declaration before construction',
+    'rejects a %s current compatibility declaration before construction',
     async (kind) => {
       let constructions = 0;
       const factory = () => {
@@ -384,7 +381,7 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
           async dispose() {},
         };
       };
-      const exact = Object.freeze({ artifactSchema: 3, runtimeAbi: 1 });
+      const exact = Object.freeze({ artifactSchema: 4, runtimeAbi: 1 });
       const define = (
         descriptor: PropertyDescriptor,
         target: object = factory,
@@ -439,7 +436,7 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
           break;
         case 'unfrozen':
           define({
-            value: { artifactSchema: 3, runtimeAbi: 1 },
+            value: { artifactSchema: 4, runtimeAbi: 1 },
             enumerable: true,
             writable: false,
             configurable: false,
@@ -473,7 +470,7 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
         }
         case 'wrong':
           define({
-            value: Object.freeze({ artifactSchema: 3, runtimeAbi: 2 }),
+            value: Object.freeze({ artifactSchema: 4, runtimeAbi: 2 }),
             enumerable: true,
             writable: false,
             configurable: false,
@@ -482,7 +479,7 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
         case 'extra':
           define({
             value: Object.freeze({
-              artifactSchema: 3,
+              artifactSchema: 4,
               runtimeAbi: 1,
               inferred: true,
             }),
@@ -496,7 +493,7 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
       const executor = createCompiledExecutor({
         artifactPath: 'ignored',
         runRoot: root,
-        runtimeContract: 'composed-v3',
+        runtimeContract: 'current',
         player: idleAgent,
         judge: idleAgent,
         loadFactory: async () => factory as never,
@@ -513,50 +510,33 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
 
       expect(result.status).toBe('error');
       expect(result.diagnostics.join('\n')).toMatch(
-        /composed-v3|compat|artifactSchema|runtimeAbi/i,
+        /current|compat|artifactSchema|runtimeAbi/i,
       );
       expect(constructions).toBe(0);
     },
   );
 
-  it.each([
-    'options-only wrapper',
-    'required configured option',
-    'required host authority',
-  ] as const)(
-    'does not retry a composed-v3 factory that rejects the exact construction as %s',
+  it.each(['options-only wrapper', 'required configured option'] as const)(
+    'does not retry a current factory that rejects the exact construction as %s',
     async (kind) => {
       // The host offers the single `definition` option and then, once, the
       // exact empty configured options (phase-execution-49; DR-028); a factory
       // rejecting both is neither constructed a third time nor initialized.
       const constructions: string[][] = [];
       const factory = (...args: unknown[]) => {
-        const input = args[0] as { configuredOptions?: object } | undefined;
-        constructions.push(Object.keys(input?.configuredOptions ?? {}));
+        constructions.push(Object.keys(args[0] ?? {}));
         if (kind === 'options-only wrapper') {
           if (args.length !== 0) throw new Error('options-only wrapper');
         } else {
-          const argument = args[0] as {
-            configuredOptions?: { required?: unknown };
-            hostCapabilities?: { authority?: unknown };
-          };
-          if (
-            kind === 'required configured option' &&
-            argument.configuredOptions?.required === undefined
-          ) {
+          const options = args[0] as { required?: unknown };
+          if (options.required === undefined) {
             throw new Error('required configured option is absent');
-          }
-          if (
-            kind === 'required host authority' &&
-            argument.hostCapabilities?.authority === undefined
-          ) {
-            throw new Error('required host authority is absent');
           }
         }
         throw new Error('fixture accepted an unsupported construction');
       };
       Object.defineProperty(factory, 'compat', {
-        value: Object.freeze({ artifactSchema: 3, runtimeAbi: 1 }),
+        value: Object.freeze({ artifactSchema: 4, runtimeAbi: 1 }),
         enumerable: true,
         writable: false,
         configurable: false,
@@ -565,7 +545,7 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
       const executor = createCompiledExecutor({
         artifactPath: 'ignored',
         runRoot: root,
-        runtimeContract: 'composed-v3',
+        runtimeContract: 'current',
         player: () => {
           playerTransports += 1;
           return idleAgent;
@@ -588,47 +568,28 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
       const diagnostic =
         kind === 'options-only wrapper'
           ? 'options-only wrapper'
-          : kind === 'required configured option'
-            ? 'required configured option is absent'
-            : 'required host authority is absent';
+          : 'required configured option is absent';
       expect(result.diagnostics.join('\n')).toContain(diagnostic);
       expect(constructions).toEqual([['definition'], []]);
       expect(playerTransports).toBe(0);
     },
   );
 
-  const repositoryRejection = /run no governed repository operation/;
-  it.each([
-    ['REPOSITORY_EXCLUSIVE', repositoryRejection],
-    ['REPOSITORY_DEFERRED', repositoryRejection],
-    ...(Object.hasOwn(
-      createFailClosedHostCapabilities().repository,
-      'prepareEntry',
-    )
-      ? [['REPOSITORY_ENTRY', repositoryRejection] as const]
-      : []),
-    ['EFFECT_WRITE', /accept no effect-ledger write/],
-    ['PLAYER', /composed-v3|player|delegated role/i],
-  ] as const)(
-    'fails closed when a roleless composed-v3 fixture requests %s',
-    async (sourceContent, diagnostic) => {
-      const { result, playerTransports } =
-        await runComposedV3Fixture(sourceContent);
+  it('fails closed when a roleless current fixture requests a player', async () => {
+    const { result, playerTransports } = await runCurrentFixture('PLAYER');
 
-      expect(result.status).toBe('error');
-      expect(result.diagnostics.join('\n')).toMatch(diagnostic);
-      expect(result.diagnostics.join('\n')).not.toContain('failed to load');
-      expect(result.diagnostics.join('\n')).not.toContain(
-        'repository operation was invoked',
-      );
-      expect(playerTransports).toBe(0);
-    },
-  );
+    expect(result.status).toBe('error');
+    expect(result.diagnostics.join('\n')).toMatch(
+      /current|player|delegated role/i,
+    );
+    expect(result.diagnostics.join('\n')).not.toContain('failed to load');
+    expect(playerTransports).toBe(0);
+  });
 
   it.each([
     [
-      'composed-v3 terminal stateDescription',
-      'composed-v3',
+      'current terminal stateDescription',
+      'current',
       {
         outcome: 'terminal',
         state: structuredState,
@@ -638,8 +599,80 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
       undefined,
     ],
     [
-      'composed-v3 non-string stateDescription',
-      'composed-v3',
+      'current terminal record',
+      'current',
+      {
+        outcome: 'terminal',
+        state: structuredState,
+        terminal: {
+          stateId: 'done',
+          kind: 'success',
+          description: 'Finished.',
+        },
+      },
+      'ok',
+      undefined,
+    ],
+    [
+      'current terminal record without a description',
+      'current',
+      {
+        outcome: 'terminal',
+        state: structuredState,
+        terminal: { stateId: 'done', kind: 'success' },
+      },
+      'ok',
+      undefined,
+    ],
+    ...(
+      [
+        ['of another kind', { stateId: 'done', kind: 'finished' }],
+        ['without a state', { kind: 'success' }],
+        ['with an empty state', { stateId: '', kind: 'success' }],
+        [
+          'with a non-string description',
+          { stateId: 'done', kind: 'success', description: 7 },
+        ],
+        [
+          'with another field',
+          { stateId: 'done', kind: 'success', state: 'done' },
+        ],
+      ] as const
+    ).map(
+      ([what, terminal]) =>
+        [
+          `current terminal record ${what}`,
+          'current',
+          { outcome: 'terminal', state: structuredState, terminal },
+          'error',
+          /invalid run result/i,
+        ] as const,
+    ),
+    [
+      'current terminal record on a non-terminal variant',
+      'current',
+      {
+        outcome: 'quiescent',
+        state: structuredState,
+        terminal: { stateId: 'done', kind: 'success' },
+      },
+      'error',
+      /invalid run result/i,
+    ],
+    [
+      'composed-v2 terminal record',
+      'composed-v2',
+      {
+        outcome: 'terminal',
+        state: structuredState,
+        terminal: { stateId: 'done', kind: 'success' },
+      },
+      'error',
+      /invalid run result/i,
+    ],
+    [
+      'current non-string stateDescription',
+      'current',
       {
         outcome: 'terminal',
         state: structuredState,
@@ -649,8 +682,8 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
       /invalid run result/i,
     ],
     [
-      'composed-v3 stateDescription on a non-terminal variant',
-      'composed-v3',
+      'current stateDescription on a non-terminal variant',
+      'current',
       {
         outcome: 'quiescent',
         state: structuredState,
@@ -660,20 +693,9 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
       /invalid run result/i,
     ],
     [
-      'composed-v3 unresolved effect',
-      'composed-v3',
+      'current unresolved effect',
+      'current',
       { outcome: 'unresolved-effect', state: structuredState },
-      'error',
-      /unresolved.?effect/i,
-    ],
-    [
-      'composed-v3 unresolved effect with an extra field',
-      'composed-v3',
-      {
-        outcome: 'unresolved-effect',
-        state: structuredState,
-        error: { name: 'Error', message: 'not allowed' },
-      },
       'error',
       /invalid run result/i,
     ],
@@ -683,7 +705,7 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
       {
         outcome: 'terminal',
         state: structuredState,
-        stateDescription: 'schema-3-only field',
+        stateDescription: 'current-only field',
       },
       'error',
       /invalid run result/i,
@@ -704,7 +726,7 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
         async dispose() {},
       });
       Object.defineProperty(factory, 'compat', {
-        value: Object.freeze({ artifactSchema: 3, runtimeAbi: 1 }),
+        value: Object.freeze({ artifactSchema: 4, runtimeAbi: 1 }),
         enumerable: true,
         writable: false,
         configurable: false,
@@ -796,7 +818,7 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
       async dispose() {},
     });
     Object.defineProperty(factory, 'compat', {
-      value: Object.freeze({ artifactSchema: 3, runtimeAbi: 1 }),
+      value: Object.freeze({ artifactSchema: 4, runtimeAbi: 1 }),
       enumerable: true,
       writable: false,
       configurable: false,
@@ -804,7 +826,7 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
     const executor = createCompiledExecutor({
       artifactPath: 'ignored',
       runRoot: root,
-      runtimeContract: 'composed-v3',
+      runtimeContract: 'current',
       player: idleAgent,
       judge: captain,
       loadFactory: async () => factory as never,
@@ -918,7 +940,7 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
     );
   });
 
-  // A composed-v3 artifact whose options validator declares `definition`
+  // A current artifact whose options validator declares `definition`
   // receives, in its single construction, exactly `{ definition }` holding
   // the exact bytes of the definition the request names; the seeded Request
   // line carries paths only (phase-execution-49, phase-execution-29; DR-028).
@@ -926,7 +948,7 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
     createCompiledExecutor({
       artifactPath: definitionFixture,
       runRoot: root,
-      runtimeContract: 'composed-v3',
+      runtimeContract: 'current',
       player: idleAgent,
       judge: idleAgent,
       loadFactory: async (path) =>
@@ -982,7 +1004,7 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
     const executor = createCompiledExecutor({
       artifactPath: definitionFixture,
       runRoot: root,
-      runtimeContract: 'composed-v3',
+      runtimeContract: 'current',
       player: idleAgent,
       judge: idleAgent,
       loadFactory: async (path) => {
@@ -1008,7 +1030,7 @@ describe('createCompiledExecutor (phase-execution-26)', () => {
   });
 
   it('does not read the definition for a profile that takes no configured options', async () => {
-    // Only the roleless schema-3 host supplies the definition option, so a
+    // Only the roleless current host supplies the definition option, so a
     // legacy fixture runs without the definition file existing at all.
     await writeFile(join(root, 'src.md'), 'hello');
     const result = await fixtureExecutor().run(

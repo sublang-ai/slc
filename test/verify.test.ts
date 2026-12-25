@@ -12,7 +12,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -93,7 +93,6 @@ describe('reviewed Playbook artifact schemas', () => {
     ['@sublang/playbook@2.0.0', 1],
     ['@sublang/playbook@3.1.0', 1],
     ['@sublang/playbook@4.0.0', 1],
-    ['@sublang/playbook@10.0.0', 3],
   ] as const)(
     'maps exact reviewed provenance %s to schema %s',
     (value, schema) => {
@@ -107,7 +106,7 @@ describe('reviewed Playbook artifact schemas', () => {
     '@sublang/playbook@4',
     '@sublang/playbook@5.0.0',
     '@sublang/playbook@9.0.0',
-    '@sublang/playbook@10.0.1',
+    '@sublang/playbook@10.0.0',
   ])('leaves unsupported provenance %s unmapped', (value) => {
     expect(artifactSchemaForPlaybookProvenance(value)).toBeUndefined();
   });
@@ -144,9 +143,9 @@ describe('reviewed Playbook artifact schemas', () => {
   });
 
   it('admits a later release only through its installed engine declaration (DR-028)', () => {
-    const schema3Factory = (): object => ({});
-    Object.defineProperty(schema3Factory, 'compat', {
-      value: Object.freeze({ artifactSchema: 3, runtimeAbi: 1 }),
+    const currentFactory = (): object => ({});
+    Object.defineProperty(currentFactory, 'compat', {
+      value: Object.freeze({ artifactSchema: 4, runtimeAbi: 1 }),
       enumerable: true,
       writable: false,
       configurable: false,
@@ -162,37 +161,37 @@ describe('reviewed Playbook artifact schemas', () => {
       supportedArtifactSchemas,
     });
 
-    // The exact historical map still records 10.0.0 as schema 3; a release
-    // outside it is evidence only through RUNTIME_ABI 1 with schema 3.
+    // A release outside the exact historical map is evidence only through
+    // RUNTIME_ABI 1 with schema 4.
     expect(
       artifactSchemaForPlaybookProvenance('@sublang/playbook@12.0.0'),
     ).toBe(undefined);
     expect(
       resolveArtifactSchemaForVerification({
         provenance: '@sublang/playbook@12.0.0',
-        runtimeDeclaration: declaration(1, [3]),
-        linked: { default: schema3Factory },
+        runtimeDeclaration: declaration(1, [4]),
+        linked: { default: currentFactory },
       }),
-    ).toEqual({ artifactSchema: 3, findings: [] });
+    ).toEqual({ artifactSchema: 4, findings: [] });
     // The declaration carries its own provenance when the caller has none.
     expect(
       resolveArtifactSchemaForVerification({
-        runtimeDeclaration: declaration(1, [2, 3]),
-        linked: { default: schema3Factory },
+        runtimeDeclaration: declaration(1, [3, 4]),
+        linked: { default: currentFactory },
       }),
-    ).toEqual({ artifactSchema: 3, findings: [] });
+    ).toEqual({ artifactSchema: 4, findings: [] });
     // A historical provenance keeps its recorded schema whatever is declared.
     expect(
       resolveArtifactSchemaForVerification({
         provenance: '@sublang/playbook@4.0.0',
-        runtimeDeclaration: declaration(1, [3], '4.0.0'),
+        runtimeDeclaration: declaration(1, [4], '4.0.0'),
         linked: { default: () => ({}) },
       }),
     ).toEqual({ artifactSchema: 1, findings: [] });
 
     for (const [abi, schemas, named] of [
-      [2, [3], 'RUNTIME_ABI 2 and SUPPORTED_ARTIFACT_SCHEMAS [3]'],
-      [1, [2], 'RUNTIME_ABI 1 and SUPPORTED_ARTIFACT_SCHEMAS [2]'],
+      [2, [4], 'RUNTIME_ABI 2 and SUPPORTED_ARTIFACT_SCHEMAS [4]'],
+      [1, [3], 'RUNTIME_ABI 1 and SUPPORTED_ARTIFACT_SCHEMAS [3]'],
       [
         undefined,
         undefined,
@@ -203,7 +202,7 @@ describe('reviewed Playbook artifact schemas', () => {
         resolveArtifactSchemaForVerification({
           provenance: '@sublang/playbook@12.0.0',
           runtimeDeclaration: declaration(abi, schemas),
-          linked: { default: schema3Factory },
+          linked: { default: currentFactory },
         }),
       ).toEqual({
         findings: [
@@ -214,7 +213,7 @@ describe('reviewed Playbook artifact schemas', () => {
     expect(
       resolveArtifactSchemaForVerification({
         provenance: '@sublang/playbook@12.0.0',
-        linked: { default: schema3Factory },
+        linked: { default: currentFactory },
       }),
     ).toEqual({
       findings: [
@@ -224,9 +223,9 @@ describe('reviewed Playbook artifact schemas', () => {
   });
 
   it('requires strong schema signals to agree and otherwise preserves compat-less schema 1', () => {
-    const schema3Factory = (): object => ({});
-    Object.defineProperty(schema3Factory, 'compat', {
-      value: Object.freeze({ artifactSchema: 3, runtimeAbi: 1 }),
+    const currentFactory = (): object => ({});
+    Object.defineProperty(currentFactory, 'compat', {
+      value: Object.freeze({ artifactSchema: 4, runtimeAbi: 1 }),
       enumerable: true,
       writable: false,
       configurable: false,
@@ -239,22 +238,21 @@ describe('reviewed Playbook artifact schemas', () => {
     ).toEqual({ artifactSchema: 1, findings: [] });
     expect(
       resolveArtifactSchemaForVerification({
-        provenance: '@sublang/playbook@10.0.0',
-        linked: { default: schema3Factory },
+        linked: { default: currentFactory },
       }),
-    ).toEqual({ artifactSchema: 3, findings: [] });
+    ).toEqual({ artifactSchema: 4, findings: [] });
 
     const conflict = resolveArtifactSchemaForVerification({
       provenance: '@sublang/playbook@4.0.0',
-      linked: { default: schema3Factory },
+      linked: { default: currentFactory },
     });
     expect(conflict.artifactSchema).toBeUndefined();
     expect(conflict.findings.join('\n')).toMatch(
-      /schema signals disagree.*provenance: 1.*compatibility: 3/,
+      /schema signals disagree.*provenance: 1.*compatibility: 4/,
     );
     const malformedFactory = (): object => ({});
     Object.defineProperty(malformedFactory, 'compat', {
-      value: { artifactSchema: 3, runtimeAbi: 1 },
+      value: { artifactSchema: 4, runtimeAbi: 1 },
       enumerable: true,
       writable: false,
       configurable: false,
@@ -280,7 +278,7 @@ describe('reviewed Playbook artifact schemas', () => {
     });
     expect(malformedWithConflict.artifactSchema).toBeUndefined();
     expect(malformedWithConflict.findings).toEqual([
-      'linked factory has an own compatibility declaration that is not exact immutable schema 3/runtime ABI 1',
+      'linked factory has an own compatibility declaration that is not exact immutable schema 4/runtime ABI 1',
     ]);
     const unsupported = resolveArtifactSchemaForVerification({
       provenance: '@sublang/playbook@5.0.0',
@@ -384,7 +382,7 @@ describe('reviewed Playbook artifact schemas', () => {
       });
       expect(resolution.artifactSchema).toBeUndefined();
       expect(resolution.findings.join('\n')).toMatch(
-        /schema signals disagree.*historical-player structure: 1.*role\/controller structure: 3/,
+        /schema signals disagree.*historical-player structure: 1.*role\/controller structure: 4/,
       );
     },
   );
@@ -540,6 +538,8 @@ Results:
 const scriptConfig = (
   overrides: Partial<{
     command: string;
+    values: unknown;
+    keepStdout: unknown;
     result: Record<string, string>;
     src: string;
   }> = {},
@@ -556,6 +556,10 @@ const scriptConfig = (
                 command:
                   overrides.command ??
                   'git rev-parse --is-inside-work-tree 2>/dev/null || git init',
+                values: 'values' in overrides ? overrides.values : {},
+                ...('keepStdout' in overrides
+                  ? { keepStdout: overrides.keepStdout }
+                  : {}),
               }
             : {
                 prompt:
@@ -627,7 +631,7 @@ const stateIdentity = (stateId: string) => ({
   meta: { playbook: { stateId } },
 });
 
-const schema3Gears = `# Schema-3 fixture
+const currentGears = `# Current fixture
 
 Roles:
 
@@ -636,7 +640,7 @@ Roles:
 
 ## Behaviors
 
-### SCHEMA3-1
+### CURRENT-1
 Parallel group: independent-review
 
 When Boss starts the task, Captain shall prompt Coder:
@@ -646,7 +650,7 @@ When Boss starts the task, Captain shall prompt Coder:
 Results:
 - \`done\`: Coder produced a draft.
 
-### SCHEMA3-2
+### CURRENT-2
 Parallel group: independent-review
 
 When Boss starts the task, Captain shall prompt Reviewer:
@@ -655,7 +659,7 @@ When Boss starts the task, Captain shall prompt Reviewer:
 Results:
 - \`done\`: Reviewer produced findings.
 
-### SCHEMA3-3
+### CURRENT-3
 
 When both roles finish, Captain shall summarize directly:
 > Summarize <topic>.
@@ -664,12 +668,12 @@ Results:
 - \`done\`: Captain produced the summary.
 `;
 
-const schema3Identity = (stateId: string, role?: string) => ({
+const currentIdentity = (stateId: string, role?: string) => ({
   id: stateId,
   meta: { playbook: { stateId, ...(role === undefined ? {} : { role }) } },
 });
 
-const schema3PlayerInput =
+const currentPlayerInput =
   (
     stateId: string,
     role: string,
@@ -702,28 +706,28 @@ const schema3PlayerInput =
     };
   };
 
-const schema3Config = (): MachineConfigLike => ({
+const currentConfig = (): MachineConfigLike => ({
   initial: 'ready',
   states: {
-    ready: { ...schema3Identity('ready') },
+    ready: { ...currentIdentity('ready') },
     independentReview: {
-      ...schema3Identity('independentReview'),
+      ...currentIdentity('independentReview'),
       type: 'parallel',
       onDone: { target: '#summarize' },
       states: {
         coderRegion: {
-          ...schema3Identity('coderRegion'),
+          ...currentIdentity('coderRegion'),
           initial: 'working',
           states: {
             working: {
-              ...schema3Identity('coderWork', 'coder'),
+              ...currentIdentity('coderWork', 'coder'),
               tags: 'playbook.busy',
               invoke: {
                 src: 'player',
-                input: schema3PlayerInput(
+                input: currentPlayerInput(
                   'coderWork',
                   'coder',
-                  'SCHEMA3-1',
+                  'CURRENT-1',
                   '> Preserve this quoted context.\nDraft <topic> with <coder-llm>.',
                   'Coder produced a draft.',
                   true,
@@ -733,24 +737,24 @@ const schema3Config = (): MachineConfigLike => ({
               },
             },
             complete: {
-              ...schema3Identity('coderComplete'),
+              ...currentIdentity('coderComplete'),
               type: 'final',
             },
           },
         },
         reviewerRegion: {
-          ...schema3Identity('reviewerRegion'),
+          ...currentIdentity('reviewerRegion'),
           initial: 'working',
           states: {
             working: {
-              ...schema3Identity('reviewerWork', 'reviewer'),
+              ...currentIdentity('reviewerWork', 'reviewer'),
               tags: 'playbook.busy',
               invoke: {
                 src: 'player',
-                input: schema3PlayerInput(
+                input: currentPlayerInput(
                   'reviewerWork',
                   'reviewer',
-                  'SCHEMA3-2',
+                  'CURRENT-2',
                   'Review <topic> independently.',
                   'Reviewer produced findings.',
                   true,
@@ -760,7 +764,7 @@ const schema3Config = (): MachineConfigLike => ({
               },
             },
             complete: {
-              ...schema3Identity('reviewerComplete'),
+              ...currentIdentity('reviewerComplete'),
               type: 'final',
             },
           },
@@ -768,12 +772,12 @@ const schema3Config = (): MachineConfigLike => ({
       },
     },
     summarize: {
-      ...schema3Identity('summarize'),
+      ...currentIdentity('summarize'),
       invoke: {
         src: 'captain',
         input: ({ context }) => ({
           stateId: 'summarize',
-          sourceItem: 'SCHEMA3-3',
+          sourceItem: 'CURRENT-3',
           prompt: 'Summarize <topic>.',
           result: {
             done: 'Captain produced the summary.',
@@ -783,8 +787,8 @@ const schema3Config = (): MachineConfigLike => ({
         }),
       },
     },
-    failed: { ...schema3Identity('failed') },
-    done: { ...schema3Identity('done'), type: 'final' },
+    failed: { ...currentIdentity('failed') },
+    done: { ...currentIdentity('done'), type: 'final' },
   },
 });
 
@@ -1038,8 +1042,8 @@ When Boss provides a free-form procedure description as the Source, Captain shal
 
 describe('inspectGearsRoleContract', () => {
   it('derives canonical Roles and source-ordered concurrent role sets', () => {
-    expect(inspectGearsRoleContract(schema3Gears)).toEqual({
-      generation: 'schema-3',
+    expect(inspectGearsRoleContract(currentGears)).toEqual({
+      generation: 'current',
       names: ['Coder', 'Reviewer'],
       roleIds: ['coder', 'reviewer'],
       concurrentRoleSets: [['coder', 'reviewer']],
@@ -1048,7 +1052,7 @@ describe('inspectGearsRoleContract', () => {
   });
 
   it('rejects removed aliases and canonical role collisions', () => {
-    const source = schema3Gears.replace(
+    const source = currentGears.replace(
       '- Coder\n- Reviewer',
       '- Coder = primary\n- Reviewer | reviewer-player\n- coder',
     );
@@ -1056,7 +1060,7 @@ describe('inspectGearsRoleContract', () => {
       /removed alias syntax[\s\S]*removed alias syntax[\s\S]*undeclared role "Reviewer"/,
     );
 
-    const collision = schema3Gears.replace(
+    const collision = currentGears.replace(
       '- Coder\n- Reviewer',
       '- Coder\n- coder\n- Reviewer',
     );
@@ -1064,7 +1068,7 @@ describe('inspectGearsRoleContract', () => {
       /collide as canonical role "coder"/,
     );
 
-    const invalid = schema3Gears.replace(
+    const invalid = currentGears.replace(
       '- Coder\n- Reviewer',
       '- Captain\n- Code Reviewer',
     );
@@ -1076,7 +1080,7 @@ describe('inspectGearsRoleContract', () => {
     // (e.g., `作者`)"), and a script without case lowercases to itself, so a
     // Chinese name derives a canonical id and is accepted. The shipped Chinese
     // demo depends on this: an ASCII-only class would make it uncompilable.
-    const nonAscii = schema3Gears.replace(
+    const nonAscii = currentGears.replace(
       '- Coder\n- Reviewer',
       '- 编码者\n- Reviewer',
     );
@@ -1088,7 +1092,7 @@ describe('inspectGearsRoleContract', () => {
 
     // A name that is not canonical for a reason other than its script - here an
     // embedded separator - is still rejected.
-    const spaced = schema3Gears.replace(
+    const spaced = currentGears.replace(
       '- Coder\n- Reviewer',
       '- Code Reviewer\n- Reviewer',
     );
@@ -1096,7 +1100,7 @@ describe('inspectGearsRoleContract', () => {
       /noncanonical local role "code reviewer"/,
     );
 
-    const duplicateSet = `${schema3Gears}\n### SCHEMA3-4\nParallel group: duplicate-review\n\nCaptain shall prompt Coder:\n> Draft again.\n\n### SCHEMA3-5\nParallel group: duplicate-review\n\nCaptain shall prompt Reviewer:\n> Review again.\n`;
+    const duplicateSet = `${currentGears}\n### CURRENT-4\nParallel group: duplicate-review\n\nCaptain shall prompt Coder:\n> Draft again.\n\n### CURRENT-5\nParallel group: duplicate-review\n\nCaptain shall prompt Reviewer:\n> Review again.\n`;
     expect(inspectGearsRoleContract(duplicateSet).findings.join('\n')).toMatch(
       /duplicate concurrent role set \["coder","reviewer"\]/,
     );
@@ -1120,15 +1124,15 @@ describe('inspectGearsRoleContract', () => {
   });
 
   it('detects duplicate concurrent sets regardless of source member order', () => {
-    const reorderedDuplicate = `${schema3Gears}
-### SCHEMA3-4
+    const reorderedDuplicate = `${currentGears}
+### CURRENT-4
 
 Parallel group: duplicate-review
 
 Captain shall prompt Reviewer:
 > Review again.
 
-### SCHEMA3-5
+### CURRENT-5
 
 Parallel group: duplicate-review
 
@@ -1539,14 +1543,14 @@ describe('checkGearsFsmConformance', () => {
     expect(checkGearsFsmConformance(directGears, directConfig())).toEqual([]);
   });
 
-  it('validates schema-3 Roles and concurrent role sets', () => {
+  it('validates current Roles and concurrent role sets', () => {
     expect(
-      checkGearsFsmConformance(schema3Gears, schema3Config(), {
+      checkGearsFsmConformance(currentGears, currentConfig(), {
         concurrentRoleSets: [['coder', 'reviewer']],
       }),
     ).toEqual([]);
 
-    expect(pinIntrospection(schema3Config()).captain).toEqual(
+    expect(pinIntrospection(currentConfig()).captain).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           state: 'coderWork',
@@ -1558,21 +1562,21 @@ describe('checkGearsFsmConformance', () => {
     );
   });
 
-  it('rejects schema-3 role metadata and concurrent-set drift', () => {
-    const config = schema3Config();
+  it('rejects current role metadata and concurrent-set drift', () => {
+    const config = currentConfig();
     config.states!.independentReview.states!.coderRegion.states!.working.meta =
       {
         playbook: { stateId: 'coderWork', role: 'reviewer' },
       };
-    const findings = checkGearsFsmConformance(schema3Gears, config, {
+    const findings = checkGearsFsmConformance(currentGears, config, {
       concurrentRoleSets: [['reviewer', 'coder']],
     }).join('\n');
     expect(findings).toMatch(/meta\.playbook\.role "reviewer" does not match/);
     expect(findings).toMatch(/concurrentRoleSets.*do not match GEARS groups/);
   });
 
-  it('rejects a historical player binding substituted for a schema-3 role', () => {
-    const config = schema3Config();
+  it('rejects a historical player binding substituted for a current role', () => {
+    const config = currentConfig();
     const working = config.states!.independentReview.states!.coderRegion.states!
       .working as {
       meta: { playbook: { stateId: string; role?: string } };
@@ -1590,33 +1594,33 @@ describe('checkGearsFsmConformance', () => {
       return { ...input, player: 'Coder' };
     };
 
-    const findings = checkGearsFsmConformance(schema3Gears, config, {
+    const findings = checkGearsFsmConformance(currentGears, config, {
       concurrentRoleSets: [['coder', 'reviewer']],
     }).join('\n');
     expect(findings).toMatch(/FSM role "" is not GEARS canonical role "coder"/);
     expect(findings).toMatch(
-      /schema-3 delegated role carries removed invoke\.input\.player "Coder"/,
+      /current delegated role carries removed invoke\.input\.player "Coder"/,
     );
   });
 
-  it('rejects a schema-3 role invoked through the Captain actor', () => {
-    const config = schema3Config();
+  it('rejects a current role invoked through the Captain actor', () => {
+    const config = currentConfig();
     const working = config.states!.independentReview.states!.coderRegion.states!
       .working as { invoke: { src: string } };
     working.invoke.src = 'captain';
 
     expect(
-      checkGearsFsmConformance(schema3Gears, config, {
+      checkGearsFsmConformance(currentGears, config, {
         concurrentRoleSets: [['coder', 'reviewer']],
       }).join('\n'),
-    ).toMatch(/schema-3 delegated work does not invoke the player actor/);
+    ).toMatch(/current delegated work does not invoke the player actor/);
   });
 
   it('preserves historical schema-1 player bindings', () => {
     const historical = `# Historical fixture\n\nPlayers:\n\n- Writer\n\n${gears}`;
     expect(
       checkGearsFsmConformance(historical, conformantConfig(), {
-        concurrentRoleSets: [['unrelated', 'schema3-only-export']],
+        concurrentRoleSets: [['unrelated', 'current-only-export']],
       }),
     ).toEqual([]);
     const historicalState = enumerateCaptainStates(conformantConfig())[0];
@@ -1627,7 +1631,7 @@ describe('checkGearsFsmConformance', () => {
   it('accepts a controller decision state without needsBossReply', () => {
     expect(
       checkGearsFsmConformance(controllerGears, controllerConfig()),
-    ).toContain('schema-3 FSM exports no valid concurrentRoleSets array');
+    ).toContain('current FSM exports no valid concurrentRoleSets array');
     expect(
       checkGearsFsmConformance(controllerGears, controllerConfig(), {
         concurrentRoleSets: [],
@@ -1748,33 +1752,33 @@ describe('checkGearsFsmConformance', () => {
     );
   });
 
-  it('requires the schema-3 concurrent-role export even when no group is declared', () => {
-    expect(checkGearsFsmConformance(schema3Gears, schema3Config())).toContain(
-      'schema-3 FSM exports no valid concurrentRoleSets array',
+  it('requires the current concurrent-role export even when no group is declared', () => {
+    expect(checkGearsFsmConformance(currentGears, currentConfig())).toContain(
+      'current FSM exports no valid concurrentRoleSets array',
     );
 
-    const sequentialRoles = schema3Gears.replaceAll(
+    const sequentialRoles = currentGears.replaceAll(
       'Parallel group: independent-review\n',
       '',
     );
     expect(
-      checkGearsFsmConformance(sequentialRoles, schema3Config()),
-    ).toContain('schema-3 FSM exports no valid concurrentRoleSets array');
+      checkGearsFsmConformance(sequentialRoles, currentConfig()),
+    ).toContain('current FSM exports no valid concurrentRoleSets array');
     expect(
-      checkGearsFsmConformance(sequentialRoles, schema3Config(), {
+      checkGearsFsmConformance(sequentialRoles, currentConfig(), {
         concurrentRoleSets: [],
       }),
     ).toEqual([]);
   });
 
   const terminalKindOptions = { concurrentRoleSets: [['coder', 'reviewer']] };
-  const schema3TerminalConfig = (
+  const currentTerminalConfig = (
     kinds: Record<string, unknown>,
   ): MachineConfigLike => {
-    const config = schema3Config();
+    const config = currentConfig();
     // A second root final, so a partly declared artifact is observable.
     config.states!.abandoned = {
-      ...schema3Identity('abandoned'),
+      ...currentIdentity('abandoned'),
       type: 'final',
     };
     for (const [stateId, terminal] of Object.entries(kinds)) {
@@ -1788,12 +1792,12 @@ describe('checkGearsFsmConformance', () => {
     return config;
   };
 
-  it('accepts declared terminal kinds on schema-3 root finals (verification-1, verification-11)', () => {
+  it('accepts declared terminal kinds on current root finals (verification-1, verification-11)', () => {
     // A bundle retained from before the kind was compiled declares none.
     expect(
       checkGearsFsmConformance(
-        schema3Gears,
-        schema3TerminalConfig({}),
+        currentGears,
+        currentTerminalConfig({}),
         terminalKindOptions,
       ),
     ).toEqual([]);
@@ -1801,18 +1805,18 @@ describe('checkGearsFsmConformance', () => {
     // stage the join and publish none.
     expect(
       checkGearsFsmConformance(
-        schema3Gears,
-        schema3TerminalConfig({ done: 'success', abandoned: 'failure' }),
+        currentGears,
+        currentTerminalConfig({ done: 'success', abandoned: 'failure' }),
         terminalKindOptions,
       ),
     ).toEqual([]);
   });
 
-  it('rejects a missing or invalid schema-3 terminal kind (verification-1, verification-11)', () => {
+  it('rejects a missing or invalid current terminal kind (verification-1, verification-11)', () => {
     expect(
       checkGearsFsmConformance(
-        schema3Gears,
-        schema3TerminalConfig({ done: 'success' }),
+        currentGears,
+        currentTerminalConfig({ done: 'success' }),
         terminalKindOptions,
       ).join('\n'),
     ).toMatch(
@@ -1821,8 +1825,8 @@ describe('checkGearsFsmConformance', () => {
 
     expect(
       checkGearsFsmConformance(
-        schema3Gears,
-        schema3TerminalConfig({ done: 'parked', abandoned: 'failure' }),
+        currentGears,
+        currentTerminalConfig({ done: 'parked', abandoned: 'failure' }),
         terminalKindOptions,
       ).join('\n'),
     ).toMatch(
@@ -1878,6 +1882,71 @@ describe('checkGearsFsmConformance', () => {
         }),
       ).join('\n'),
     ).toMatch(/script/);
+  });
+
+  it.each([
+    ['are absent', undefined],
+    ['are no plain object', ['x']],
+    ['hold no string', { head: 1 }],
+  ])('reports script values that %s (verification-17)', (_what, values) => {
+    expect(
+      checkGearsFsmConformance(scriptGears, scriptConfig({ values })).join(
+        '\n',
+      ),
+    ).toMatch(/invoke\.input\.values is not an object of retained strings/);
+  });
+
+  it('binds exactly the placeholders of a command and keeps what the item declares (verification-15, verification-17)', () => {
+    // Only a placeholder's Markdown escape resolves; `\\>` is the shell's.
+    const gears = scriptGears
+      .replace(
+        /^> git .*$/m,
+        () => '> head=\'\\<pull-head\\>\'\n> test "$head" \\> a',
+      )
+      .replace(
+        'status zero.',
+        'status zero. Output shall include `log: <standard output>`.',
+      );
+    const input = {
+      command: 'head=\'<pull-head>\'\ntest "$head" \\> a',
+      values: { 'pull-head': undefined },
+      keepStdout: true,
+      result: {
+        ok: 'The command exited with status zero. Output shall include `log: <standard output>`.',
+        failed: 'The command exited with a nonzero status.',
+      },
+    };
+    const findings = (overrides: Parameters<typeof scriptConfig>[0]) =>
+      checkGearsFsmConformance(gears, scriptConfig({ ...input, ...overrides }));
+    expect(findings({})).toEqual([]);
+    expect(findings({ values: { 'pull-head': 'abc' } })).toEqual([]);
+    for (const values of [{}, { 'pull-head': 'a', other: 'b' }]) {
+      expect(findings({ values })).toEqual([
+        `SETUP-1: FSM script values ${JSON.stringify(Object.keys(values))} are not the command's placeholders ["pull-head"]`,
+      ]);
+    }
+    expect(findings({ keepStdout: undefined })).toEqual([
+      'SETUP-1: FSM script does not keep the standard output, but the GEARS item declares a `<standard output>` property',
+    ]);
+    expect(findings({ keepStdout: false }).join('\n')).toMatch(
+      /invoke\.input\.keepStdout is neither absent nor true/,
+    );
+    expect(
+      checkGearsFsmConformance(scriptGears, scriptConfig({ keepStdout: true })),
+    ).toEqual([
+      'SETUP-1: FSM script keeps the standard output, but the GEARS item declares no `<standard output>` property',
+    ]);
+  });
+
+  it('takes no other form of the clause for a script item (verification-17)', () => {
+    expect(
+      checkGearsFsmConformance(
+        scriptGears.replace('shall run:', 'shall run :'),
+        scriptConfig(),
+      ),
+    ).toContain(
+      'FSM script state setupRepo realizes non-script GEARS item SETUP-1',
+    );
   });
 
   it('reports a script item realized by a captain state (verification-17)', () => {
@@ -2384,11 +2453,8 @@ describe('checkGearsFsmConformance', () => {
   });
 });
 
-const referenceDir = fileURLToPath(
-  new URL(
-    '../node_modules/@sublang/playbook/reference/sdlc/code.playbook/',
-    import.meta.url,
-  ),
+const referenceDir = dirname(
+  fileURLToPath(import.meta.resolve('@sublang/playbook/code/playbook')),
 );
 const referenceFsm = async (): Promise<unknown> =>
   import(join(referenceDir, 'code.fsm.js'));
@@ -2402,7 +2468,7 @@ describe('conformance against the reference artifacts', () => {
       join(referenceDir, 'code.gears.md'),
       'utf8',
     );
-    // The package-form schema-3 reference has declarative items beside two
+    // The package-form current reference has declarative items beside two
     // delegated Coder phases followed by one review over all phase commits.
     const items = parseGearsItems(referenceGears);
     const actions = items.filter(
@@ -2418,7 +2484,7 @@ describe('conformance against the reference artifacts', () => {
     ]);
     expect(items.length).toBeGreaterThan(actions.length);
     expect(inspectGearsRoleContract(referenceGears)).toMatchObject({
-      generation: 'schema-3',
+      generation: 'current',
       roleIds: ['coder'],
       concurrentRoleSets: [],
       findings: [],
@@ -2428,7 +2494,7 @@ describe('conformance against the reference artifacts', () => {
     const information: string[] = [];
     expect(
       await checkGearsFsmConformanceAsync(referenceGears, fsm, {
-        artifactSchema: 3,
+        artifactSchema: 4,
         concurrentRoleSets: findConcurrentRoleSets(fsm),
         sourceText: readFileSync(join(referenceDir, 'code.fsm.ts'), 'utf8'),
         onAdvisory: (finding) => information.push(finding),
@@ -2612,7 +2678,7 @@ describe('pinIntrospection (verification-4)', () => {
       'firstPhase',
       'irTaskPhase',
     ]);
-    // Schema-3 delegation binds the canonical local role, never a player.
+    // Current delegation binds the canonical local role, never a player.
     for (const state of pins.captain) {
       expect(state).toMatchObject({ actor: 'player', role: 'coder' });
       expect(state.player).toBe('');
@@ -2831,7 +2897,7 @@ const goodCompose = (raw: unknown): string => {
   return blocks.join('\n\n');
 };
 
-const composeSchema3Prompt = (
+const composeCurrentPrompt = (
   raw: unknown,
   promptIdentity: (roleId: string) => string,
 ): string => {
@@ -2906,7 +2972,7 @@ describe('prompt contract capture (verification-5)', () => {
   });
 
   it('captures canonical roles without relabelling historical players', () => {
-    const rows = capturePromptContract(schema3Config());
+    const rows = capturePromptContract(currentConfig());
     expect(rows).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -2963,16 +3029,16 @@ describe('checkPromptComposition (verification-5)', () => {
     expect(new Set(arities)).toEqual(new Set([1]));
   });
 
-  it('resolves schema-3 prompt identity through the canonical role', () => {
+  it('resolves current prompt identity through the canonical role', () => {
     expect(
       checkPromptComposition({
-        config: schema3Config(),
-        compose: composeSchema3Prompt,
+        config: currentConfig(),
+        compose: composeCurrentPrompt,
         actor: 'player',
       }),
     ).toEqual([]);
     expect(
-      deriveSubstitutions(schema3Config(), composeSchema3Prompt, 'player'),
+      deriveSubstitutions(currentConfig(), composeCurrentPrompt, 'player'),
     ).toMatchObject({
       coderWork: ['<topic>', '<coder-llm>'],
       reviewerWork: ['<topic>'],
@@ -3013,11 +3079,11 @@ describe('checkPromptComposition (verification-5)', () => {
       role: string,
       item: string,
     ) => ({
-      ...schema3Identity(name),
+      ...currentIdentity(name),
       initial: 'working',
       states: {
         working: {
-          ...schema3Identity(stateId, role),
+          ...currentIdentity(stateId, role),
           tags: 'playbook.busy',
           invoke: {
             src: 'player',
@@ -3025,7 +3091,7 @@ describe('checkPromptComposition (verification-5)', () => {
             onDone: { target: 'complete' },
           },
         },
-        complete: { ...schema3Identity(`${stateId}Complete`), type: 'final' },
+        complete: { ...currentIdentity(`${stateId}Complete`), type: 'final' },
       },
     });
     const config: MachineConfigLike = {
@@ -3033,7 +3099,7 @@ describe('checkPromptComposition (verification-5)', () => {
       initial: 'proposals',
       states: {
         proposals: {
-          ...schema3Identity('proposals'),
+          ...currentIdentity('proposals'),
           type: 'parallel',
           onDone: { target: 'done' },
           states: {
@@ -3046,13 +3112,13 @@ describe('checkPromptComposition (verification-5)', () => {
             ),
           },
         },
-        done: { ...schema3Identity('done'), type: 'final' },
+        done: { ...currentIdentity('done'), type: 'final' },
       },
     };
     expect(
       checkPromptComposition({
         config,
-        compose: composeSchema3Prompt,
+        compose: composeCurrentPrompt,
         actor: 'player',
       }),
     ).toEqual([]);
@@ -3103,23 +3169,23 @@ describe('checkPromptComposition (verification-5)', () => {
     });
   });
 
-  it('rejects a concrete player binding exposed by a schema-3 role composer', () => {
+  it('rejects a concrete player binding exposed by a current role composer', () => {
     const leaking = (
       raw: unknown,
       promptIdentity: (roleId: string) => string,
     ): string =>
-      `${composeSchema3Prompt(raw, promptIdentity)}\n\nPlayer binding: configured-coder`;
+      `${composeCurrentPrompt(raw, promptIdentity)}\n\nPlayer binding: configured-coder`;
 
     expect(
       checkPromptComposition({
-        config: schema3Config(),
+        config: currentConfig(),
         compose: leaking,
         actor: 'player',
       }).join('\n'),
     ).toMatch(/exposes a concrete player binding/);
   });
 
-  it('rejects a schema-3 prompt lookup through an undeclared role', () => {
+  it('rejects a current prompt lookup through an undeclared role', () => {
     const compose = (
       raw: unknown,
       promptIdentity: (roleId: string) => string,
@@ -3133,7 +3199,7 @@ describe('checkPromptComposition (verification-5)', () => {
     };
     expect(
       checkPromptComposition({
-        config: schema3Config(),
+        config: currentConfig(),
         compose,
         actor: 'player',
       }).join('\n'),
@@ -3169,7 +3235,7 @@ describe('checkPromptComposition (verification-5)', () => {
     };
     expect(
       checkPromptComposition({
-        config: schema3Config(),
+        config: currentConfig(),
         compose,
         actor: 'player',
       }),
@@ -3574,7 +3640,7 @@ describe('checkPromptComposition (verification-5)', () => {
   });
 
   it('uses schema-specific direct-Captain continuation records and one composer argument', () => {
-    for (const artifactSchema of [1, 3] as const) {
+    for (const artifactSchema of [1, 4] as const) {
       const config: MachineConfigLike = {
         states: {
           route: directCaptainContract('ROUTE-1', ['Route this intent.']),
@@ -3632,7 +3698,7 @@ describe('checkPromptComposition (verification-5)', () => {
         compose: goodCompose,
         actor: 'captain',
       }).join('\n'),
-    ).toMatch(/requires artifactSchema 1 or 3/);
+    ).toMatch(/requires artifactSchema 1 or 4/);
   });
 
   const currentPreamble = 'Continue the same task using Boss’s reply below.';
@@ -3661,7 +3727,7 @@ describe('checkPromptComposition (verification-5)', () => {
     };
     expect(
       checkPromptComposition({
-        config: schema3Config(),
+        config: currentConfig(),
         compose,
         actor: 'player',
       }),
@@ -3684,11 +3750,11 @@ describe('checkPromptComposition (verification-5)', () => {
     const modes: (boolean | undefined)[] = [];
     expect(
       checkPromptComposition({
-        config: schema3Config(),
+        config: currentConfig(),
         compose: (input, identity, resuming) => {
           if ((input as ComposerInput).pendingBossQuestion)
             modes.push(resuming);
-          return composeSchema3Prompt(input, identity);
+          return composeCurrentPrompt(input, identity);
         },
         actor: 'player',
       }),
@@ -3730,7 +3796,7 @@ describe('checkPromptComposition (verification-5)', () => {
         config,
         compose,
         actor: 'captain',
-        artifactSchema: 3,
+        artifactSchema: 4,
       }),
     ).toEqual([]);
     expect(calls).toEqual([
@@ -3745,7 +3811,7 @@ describe('checkPromptComposition (verification-5)', () => {
         compose: (input, identity) =>
           currentPlayerCompose(input, identity, true),
         actor: 'captain',
-        artifactSchema: 3,
+        artifactSchema: 4,
       }).join('\n'),
     ).toMatch(/lacks the "Your previous question:" block/);
   });
@@ -3764,7 +3830,7 @@ describe('checkPromptComposition (verification-5)', () => {
           resuming === badMode ? true : resuming,
         );
       const findings = checkPromptComposition({
-        config: schema3Config(),
+        config: currentConfig(),
         compose,
         actor: 'player',
       }).join('\n');
@@ -3824,7 +3890,7 @@ describe('checkPromptComposition (verification-5)', () => {
       };
       expect(
         checkPromptComposition({
-          config: schema3Config(),
+          config: currentConfig(),
           compose,
           actor: 'player',
         }),
@@ -3845,7 +3911,7 @@ describe('checkPromptComposition (verification-5)', () => {
     };
     expect(
       checkPromptComposition({
-        config: schema3Config(),
+        config: currentConfig(),
         compose,
         actor: 'player',
       }).join('\n'),
@@ -3868,7 +3934,7 @@ describe('checkPromptComposition (verification-5)', () => {
     };
     expect(
       checkPromptComposition({
-        config: schema3Config(),
+        config: currentConfig(),
         compose,
         actor: 'player',
       }).join('\n'),
@@ -3888,7 +3954,7 @@ describe('checkPromptComposition (verification-5)', () => {
     };
     expect(
       checkPromptComposition({
-        config: schema3Config(),
+        config: currentConfig(),
         compose,
         actor: 'player',
       }).join('\n'),
@@ -3905,7 +3971,7 @@ describe('checkPromptComposition (verification-5)', () => {
       ): string =>
         `${marker}\n\n${currentPlayerCompose(input, identity, resuming)}`;
       const findings = checkPromptComposition({
-        config: schema3Config(),
+        config: currentConfig(),
         compose,
         actor: 'player',
       });
@@ -4298,7 +4364,7 @@ describe('emitPromptContractTest (verification-5)', () => {
     }
   });
 
-  it('infers schema 3 for a direct-Captain composer only from exact immutable factory compatibility', async () => {
+  it('infers schema 4 for a direct-Captain composer only from exact immutable factory compatibility', async () => {
     const artifactDir = await mkdtemp(
       join(tmpdir(), 'slc-verify-pc-captain-v3-'),
     );
@@ -4321,7 +4387,7 @@ describe('emitPromptContractTest (verification-5)', () => {
         '};',
         'function createPlaybookRuntime() { return {}; }',
         "Object.defineProperty(createPlaybookRuntime, 'compat', {",
-        '  value: Object.freeze({ artifactSchema: 3, runtimeAbi: 1 }),',
+        '  value: Object.freeze({ artifactSchema: 4, runtimeAbi: 1 }),',
         '  enumerable: true, writable: false, configurable: false,',
         '});',
         'export const _internal = { composeCaptainPrompt: compose };',
@@ -4335,13 +4401,13 @@ describe('emitPromptContractTest (verification-5)', () => {
         basename: 'captain',
       });
       expect(diagnostics).toEqual([]);
-      expect(await readFile(path, 'utf8')).toContain('artifactSchema: 3');
+      expect(await readFile(path, 'utf8')).toContain('artifactSchema: 4');
 
       await writeFile(
         linkedPath,
         linkedSource.replace(
-          'value: Object.freeze({ artifactSchema: 3, runtimeAbi: 1 })',
-          'value: { artifactSchema: 3, runtimeAbi: 1 }',
+          'value: Object.freeze({ artifactSchema: 4, runtimeAbi: 1 })',
+          'value: { artifactSchema: 4, runtimeAbi: 1 }',
         ),
       );
       const ungrounded = await emitPromptContractTest({
@@ -4349,12 +4415,12 @@ describe('emitPromptContractTest (verification-5)', () => {
         basename: 'captain',
       });
       expect(ungrounded.diagnostics.join('\n')).toMatch(
-        /requires artifactSchema 1 or 3/,
+        /requires artifactSchema 1 or 4/,
       );
       const ungroundedSource = await readFile(ungrounded.path, 'utf8');
       expect(ungroundedSource).not.toContain('artifactSchema:');
       expect(ungroundedSource).toContain(
-        'linked factory has an own compatibility declaration that is not exact immutable schema 3/runtime ABI 1',
+        'linked factory has an own compatibility declaration that is not exact immutable schema 4/runtime ABI 1',
       );
       expect(ungroundedSource).toContain(
         "it('uses consistent artifact-schema evidence'",
@@ -4596,7 +4662,7 @@ describe('generateGearsFsmConformanceTest', () => {
       fsmModule: './code.fsm.js',
       gearsFile: './code.gears.md',
       verifyModule: '@sublang/slc/verify',
-      artifactSchema: 3,
+      artifactSchema: 4,
     });
     expect(emitted).toContain('import * as fsm from "./code.fsm.js"');
     expect(emitted).toContain(
@@ -4606,7 +4672,7 @@ describe('generateGearsFsmConformanceTest', () => {
       'await checkGearsFsmConformanceAsync(gears, fsm, {',
     );
     expect(emitted).toContain('onAdvisory:');
-    expect(emitted).toContain('artifactSchema: 3');
+    expect(emitted).toContain('artifactSchema: 4');
     expect(emitted).toContain('./code.gears.md');
     expect(emitted).toContain('SPDX-License-Identifier');
   });
@@ -4702,8 +4768,8 @@ describe('emitGearsFsmConformanceTest', () => {
 
 describe('canonical continuation input boundary', () => {
   it.each([
-    ['role', 3],
-    ['captain', 3],
+    ['role', 4],
+    ['captain', 4],
     ['player', 1],
   ] as const)(
     'preserves %s generation continuation wiring and rejects incompatible storage',
@@ -4769,7 +4835,7 @@ describe('canonical continuation input boundary', () => {
           compose:
             schema === 1 ? goodCompose : (defaultComposePlayerPrompt as never),
         });
-        if (wiring === 'nested' || (schema === 3 && wiring === 'keyed')) {
+        if (wiring === 'nested' || (schema === 4 && wiring === 'keyed')) {
           expect(findings).toEqual([
             'work: invoke.input does not carry pendingBossQuestion/bossReply for a continuation turn',
           ]);
@@ -4783,7 +4849,7 @@ describe('canonical continuation input boundary', () => {
   );
 
   it('retains the controller exemption without synthesizing a continuation', () => {
-    expect(checkFsmContinuationInputs(controllerConfig(), 3)).toEqual([]);
+    expect(checkFsmContinuationInputs(controllerConfig(), 4)).toEqual([]);
   });
 });
 
@@ -5011,7 +5077,7 @@ describe('literal prompt relays (verification-41, verification-42)', () => {
           config: config(actor),
           compose: composer('', actor, legacy),
           actor,
-          artifactSchema: 3,
+          artifactSchema: 4,
         }),
       ).toEqual([]);
     },
@@ -5023,7 +5089,7 @@ describe('literal prompt relays (verification-41, verification-42)', () => {
         config: config('captain'),
         compose: composer('', 'captain'),
         actor: 'captain',
-        artifactSchema: 3,
+        artifactSchema: 4,
       }),
     ).toEqual([]);
   });

@@ -502,7 +502,7 @@ try {
       'installed completion did not emit its entry without seeding configuration',
     );
   }
-  // Exercise the quiescent schema-3 consumer lifecycle from the installed
+  // Exercise the quiescent current consumer lifecycle from the installed
   // project (release-18): import the freshly emitted entry through its
   // artifact-local dependencies, construct its runtime once with validated
   // configured options and exact live host capabilities, initialize one
@@ -511,7 +511,7 @@ try {
   // effect-ledger protocol (DR-024); compiled-turn execution belongs to the
   // opt-in acceptance gate. This still proves the *published* dependency
   // closure resolves the shared engine beside the artifact, loads the
-  // emitted entry, and honors the exact two-argument schema-3 boundary.
+  // emitted entry, and honors the exact two-argument current boundary.
   mkdirSync(join(consumer, 'work'));
   writeFileSync(
     join(consumer, 'smoke.mjs'),
@@ -547,7 +547,7 @@ try {
       '  profile.compat !== factory.compat ||',
       '  profile.compat?.artifactSchema !== 3',
       ') {',
-      "  throw new Error('installed entry does not advertise the shared-factory schema-3 runtime profile');",
+      "  throw new Error('installed entry does not advertise the shared-factory current runtime profile');",
       '}',
       'if (entry.createRuntime.length !== 2) {',
       "  throw new Error('installed entry does not separate configured options from host capabilities');",

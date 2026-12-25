@@ -6,7 +6,7 @@
 ## Status
 
 Accepted.
-Amended by [DR-033](033-early-conformance-and-mechanical-repair.md), [DR-052](052-prefixed-prompt-acceptance.md), [DR-055](055-mixed-source-prompt-fidelity.md), [DR-057](057-language-neutral-relay-marker.md), [DR-075](075-format-checks-follow-the-format.md).
+Amended by [DR-033](033-early-conformance-and-mechanical-repair.md), [DR-052](052-prefixed-prompt-acceptance.md), [DR-055](055-mixed-source-prompt-fidelity.md), [DR-057](057-language-neutral-relay-marker.md), [DR-075](075-format-checks-follow-the-format.md), [DR-077](077-playbook-schema-4-adoption.md).
 
 ## Context
 
@@ -19,7 +19,9 @@ Not every Source authors fragments: the demo Sources are plain prose, leaving pr
 ## Decision
 
 - After a text2gears phase outside the reserved meta-pipeline produces a Coder result, and before any Reviewer call on that result, the host runs a deterministic conservation check of the current live target against the invocation Source:
-  - every authored fragment — a fenced `markdown` block or a blockquote, with Markdown escapes of `<` and `>` resolved and a blockquote whose introducing prose carries the relay marker `` (`>`) `` ([DR-057](057-language-neutral-relay-marker.md)) kept with its literal `>` markers — appears in at least one item's prompt, contiguously or as a whole fragment of an item accepted in the prefix-first layout ([DR-052](052-prefixed-prompt-acceptance.md));
+  - every command the Source states is one script item of its own, which keeps the output the Source keeps, and no other item is a script ([DR-077](077-playbook-schema-4-adoption.md));
+  - every delivery milestone the Source marks is declared with its meaning and identifying values, and no other ([DR-077](077-playbook-schema-4-adoption.md));
+  - every authored fragment — a fenced `markdown` block or a blockquote that states no command, with Markdown escapes of `<` and `>` resolved and a blockquote whose introducing prose carries the relay marker `` (`>`) `` ([DR-057](057-language-neutral-relay-marker.md)) kept with its literal `>` markers — appears in at least one item's prompt, contiguously or as a whole fragment of an item accepted in the prefix-first layout ([DR-052](052-prefixed-prompt-acceptance.md));
   - within one item not accepted in the prefix-first layout, complete nonoverlapping authored fragments appear in Source order; an occurrence contained in a larger fully matched fragment belongs to that larger fragment, and identical fragments pass when their occurrences have an order-preserving Source attribution;
   - where the Source authors at least one fragment, every non-empty prompt line of an item carrying at least one complete authored fragment is an authored line or a bare quoted relay placeholder `> <name>` ([DR-055](055-mixed-source-prompt-fidelity.md));
   - every output property a result description names matches the ASCII identifier pattern a guard name matches, since downstream artifacts and calling playbooks consume those properties by name;

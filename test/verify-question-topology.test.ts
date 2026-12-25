@@ -95,7 +95,7 @@ it.each([
       const options = {
         artifactDir: root,
         basename,
-        artifactSchema: 3 as const,
+        artifactSchema: 4 as const,
         verifyModule: VERIFIER_SUPPORT_MODULE,
       };
       expect((await emitPromptContractTest(options)).diagnostics).toEqual([]);

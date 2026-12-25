@@ -7,6 +7,7 @@
 
 Accepted (2026-12-23); revised (2026-12-23).
 Amends [DR-002](002-slc-link-phases.md), [DR-013](013-normalize-and-pass-phases.md), [DR-029](029-source-fidelity-gate.md), [DR-033](033-early-conformance-and-mechanical-repair.md).
+Amended by [DR-077](077-playbook-schema-4-adoption.md).
 
 ## Context
 
@@ -61,7 +62,7 @@ A format's contract holds for whichever step writes or hands over that format, s
 - A producing phase's reference input is its own source, so a changed reference always re-executes it.
   A pass is the first step whose reference lies outside its identity: a pass output reused from history is not rechecked against a changed Source or GEARS whose change left the pass's own input byte-identical.
   `--rebuild` rechecks it, and retained-bundle completion checks the canonical artifacts.
-- An authored fragment is the Source's to word ([DR-029](029-source-fidelity-gate.md)), so a `gears` pass that rewrites one, into a script for example, now fails at the pass.
+- An authored fragment is the Source's to word ([DR-029](029-source-fidelity-gate.md)), so a `gears` pass that rewrites one now fails at the pass.
   Retained-bundle completion already rejected that canonical GEARS.
 - Where a pipeline's entry format is `gears`, the GEARS of its FSM is the invocation Source, so an `fsm` pass run alone there needs `--upstream` unless that Source is the FSM's `<basename>.gears.<ext>` sibling.
 - A `gears` pass run alone without `--upstream` remains unchecked against any Source.

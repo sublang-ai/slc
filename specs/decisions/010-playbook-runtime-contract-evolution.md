@@ -30,7 +30,7 @@ CI shall not read a mutable sibling checkout or refresh reviewed assets from one
 ### Runtime profiles and root phase sessions
 
 SLC is a non-interactive root host for one compiled phase run, not a general Playbook Captain shell.
-Its compatibility boundary shall distinguish these exact profiles, joined by `composed-v3` under [DR-024](024-playbook-10-schema-3-adoption.md):
+Its compatibility boundary shall distinguish these exact profiles, joined by `current` under [DR-024](024-playbook-10-schema-3-adoption.md):
 
 | Profile | Initialization boundary | Turn boundary |
 | --- | --- | --- |
@@ -38,7 +38,7 @@ Its compatibility boundary shall distinguish these exact profiles, joined by `co
 | `session-v1` | `init` receives `{ sessionId, playbookId, ports }` with a globally unique session id, the selected phase id, and exactly the four traced-session ports; it receives no root, parent, depth, or nested-call fields. | `handleBossInput` shall resolve `void`; SLC uses the same output-change and host-observable failure mapping as `legacy`. |
 | `composed-v2` | `init` receives a causal root session with a globally unique session id, the selected phase id, `rootSessionId` equal to `sessionId`, depth zero, no parent identity, and exactly six ports including `callCaptain` and `callPlaybook` ([DR-011](011-playbook-1-0-captain-contract-adoption.md)). | `handleBossInput` shall return a structured run result; the linked runtime's observable resumable surface additionally includes `resumePlaybookCall`. |
 
-The configured executor shall select a historical profile only from the current pin's immutable link-target provenance, and the schema-3 generation from the link target's declared contract ([DR-028](028-contract-based-adoption-without-recompilation.md)).
+The configured executor shall select a historical profile only from the current pin's immutable link-target provenance, and the current generation from the link target's declared contract ([DR-028](028-contract-based-adoption-without-recompilation.md)).
 Absent provenance and exact `@sublang/playbook@0.9.0` provenance select `legacy`; every unmapped provenance shall fail closed.
 The direct `session-v1` executor profile is a compatibility and test seam, not permission to infer a production profile from a runtime object's shape.
 SLC shall not retry a failed initialization under another profile.
@@ -49,7 +49,7 @@ This equivalence probe and marker shall not participate in configured execution 
 
 ### Phase-result mapping
 
-Only `composed-v2` and `composed-v3` shall accept a structured run result, and that result is authoritative together with the declared-output postcondition.
+Only `composed-v2` and `current` shall accept a structured run result, and that result is authoritative together with the declared-output postcondition.
 SLC shall map it as follows:
 
 | Runtime outcome | SLC phase result |
@@ -59,7 +59,7 @@ SLC shall map it as follows:
 | `failed`, `aborted`, a thrown control-plane error, or an invalid result | `error` |
 | `suspended` | `error`, because SLC does not host a nested child stack |
 
-An absent result from `composed-v2` or `composed-v3`, or a non-void result from `legacy` or `session-v1`, shall be an error rather than trigger contract inference.
+An absent result from `composed-v2` or `current`, or a non-void result from `legacy` or `session-v1`, shall be an error rather than trigger contract inference.
 Structured validation shall accept only plain data with the fields permitted by the selected outcome variant, literal state-status values, recursively valid state values, and finite JSON output; cross-variant fields, accessors, proxies, cycles, sparse arrays, symbols, and other non-data values shall fail closed as an invalid result rather than escape the phase boundary.
 The `legacy` and `session-v1` void result retains the output-change mapping: produced output is `ok`, no produced output after a clean turn is `blocked`, and a throw, abort, or observed failed quiescent state is `error`.
 Disposal failures shall be reported unless a prior turn failure already determines the result; teardown shall not silently turn an incomplete trace or cleanup into success.
@@ -67,7 +67,7 @@ Disposal failures shall be reported unless a prior turn failure already determin
 ### Port policy and diagnostic privacy
 
 SLC's player port shall pass Playbook's explicit `resume: false | string` selection through Cligent and return any opaque resume token on successful, aborted, or failed player results.
-The `session-v1`, `composed-v2`, and `composed-v3` boundaries shall reject an omitted or invalid selection before invoking Cligent; only the published `legacy` boundary may omit it.
+The `session-v1`, `composed-v2`, and `current` boundaries shall reject an omitted or invalid selection before invoking Cligent; only the published `legacy` boundary may omit it.
 SLC's judge port shall serialize concurrent calls through one abort-aware FIFO because the backing judge transport is single-flight.
 SLC shall expose the composed nested-playbook port, but shall settle every call deterministically with an unsupported-operation error because adding a child registry and live call stack is outside the compiled phase host.
 

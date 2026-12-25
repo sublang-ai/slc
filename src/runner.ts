@@ -133,6 +133,7 @@ import {
   loadLinkedModuleForVerification,
   playbookProvenanceForLinkTarget,
   resolveArtifactSchemaForVerification,
+  type ArtifactSchema,
   type MachineConfigLike,
 } from './verify.js';
 import {
@@ -141,6 +142,7 @@ import {
   verifierSupportFiles,
 } from './verify-support.js';
 import {
+  checkSourceForm,
   checkSourceGearsContract,
   checkSourceRoles,
   checkSourceReturnContracts,
@@ -861,11 +863,7 @@ async function runCompletion(
         if (findings.length === 0) {
           findings = await isolatedCheck(
             'linked',
-            [
-              linked,
-              fsm.path,
-              await entryRequirements(gears.path, 'when-present'),
-            ],
+            [linked, fsm.path, await entryRequirements(gears.path)],
             deps.signal,
           );
         }
@@ -1180,7 +1178,7 @@ async function resolveVerificationSchema(
     runtimeDeclaration?: PlaybookRuntimeDeclaration;
   },
 ): Promise<{
-  artifactSchema?: 1 | 3;
+  artifactSchema?: ArtifactSchema;
   findings: string[];
   controller: boolean;
 }> {
@@ -1286,8 +1284,8 @@ interface PhaseStep {
   controllerEvidence?: () => string | undefined;
   /** Existing GEARS source findings must precede consumer construction. */
   gearsSourceContract?: MechanicalReview;
-  /** A text-to-GEARS Source's role names must be valid before any agent runs. */
-  sourceRoles?: MechanicalReview;
+  /** What a text-to-GEARS Source alone shows to be wrong, before any agent runs. */
+  sourceForm?: MechanicalReview;
   /** Strict FSM input checks run before constructing a protected-input consumer. */
   fsmSourceTypecheck?: MechanicalReview;
   /** Canonical continuation inputs must be valid before consumer construction. */
@@ -1303,7 +1301,7 @@ interface PhaseStep {
   /** Findings that make {@link checkReference} unusable as that reference. */
   checkReferenceContract?: MechanicalReview;
   /** Present for a gated `playbook` link step (DR-030, phase-execution-53). */
-  linkFidelity?: (fresh?: boolean) => Promise<readonly string[]>;
+  linkFidelity?: MechanicalReview;
   /**
    * A retained link against the entry this run plans. The link's own inputs do
    * not include the role declaration that selects it (self-hosting-23).
@@ -1433,13 +1431,14 @@ function buildCompileSteps(opts: {
         ? () => gearsContractFindings(normalized)
         : undefined;
     // The raw input is the first text that may declare the entry phase's
-    // roles, so a malformed one stops the run before normalization (DR-056).
+    // roles, commands, or milestones, so a malformed one stops the run before
+    // normalization (DR-056, DR-077).
     const rawSource = previous;
-    const sourceRoles =
+    const sourceForm =
       opts.sourceFidelity &&
       entry.source.format === 'text' &&
       entry.target.format === 'gears'
-        ? () => sourceRoleFindings(rawSource)
+        ? () => sourceFormFindings(rawSource)
         : undefined;
     steps.push({
       request: {
@@ -1457,7 +1456,7 @@ function buildCompileSteps(opts: {
       ...(gearsContract === undefined
         ? {}
         : { compileFidelity: gearsContract }),
-      ...(sourceRoles === undefined ? {} : { sourceRoles }),
+      ...(sourceForm === undefined ? {} : { sourceForm }),
     });
     previous = normalized;
   }
@@ -1628,7 +1627,7 @@ function compileStep(
     ...(phase.source.format === 'gears'
       ? { gearsSourceContract: () => gearsContractFindings(source) }
       : {}),
-    ...(gated ? { sourceRoles: () => sourceRoleFindings(source) } : {}),
+    ...(gated ? { sourceForm: () => sourceFormFindings(source) } : {}),
     ...(phase.source.format === 'fsm' && phase.source.ext === '.ts'
       ? { fsmSourceTypecheck: () => checkFsmTypeScript(source, signal) }
       : {}),
@@ -1704,18 +1703,19 @@ async function gearsContractFindings(path: string): Promise<readonly string[]> {
 }
 
 /**
- * The DR-056 boundary over the Source a text-to-GEARS phase, or the
- * normalization ahead of it, reads (phase-execution-69, verification-54). An
+ * The boundary over the Source a text-to-GEARS phase, or the normalization
+ * ahead of it, reads: its role names and the form of its commands and
+ * milestones (phase-execution-69, verification-54, verification-93). An
  * unreadable Source is left to the step that reads it.
  */
-async function sourceRoleFindings(source: string): Promise<readonly string[]> {
+async function sourceFormFindings(source: string): Promise<readonly string[]> {
   let sourceText: string;
   try {
     sourceText = await readFile(source, 'utf8');
   } catch {
     return [];
   }
-  return checkSourceRoles(sourceText);
+  return [...checkSourceRoles(sourceText), ...checkSourceForm(sourceText)];
 }
 
 /**
@@ -1939,14 +1939,11 @@ export async function fsmContinuationFindings(
  */
 async function entryRequirements(
   gearsPath: string,
-  validator: EntryRequirements['validator'],
 ): Promise<EntryRequirements | undefined> {
   const { generation } = inspectGearsRoleContract(
     await readFile(gearsPath, 'utf8'),
   );
-  return generation === 'schema-1'
-    ? undefined
-    : { schema3Factory: true, validator };
+  return generation === 'schema-1' ? undefined : { currentFactory: true };
 }
 
 /**
@@ -1972,23 +1969,16 @@ function linkStep(opts: {
   const fsmObjects = opts.objects.filter((object) =>
     object.endsWith(`.${link.source.format}${link.source.ext}`),
   );
-  // Only a link executed by this run is held to the new-output validator
-  // requirement; a retained one keeps its documented fallback (self-hosting-18).
-  const requirements = async (
-    fresh = true,
-  ): Promise<EntryRequirements | undefined> =>
+  const requirements = async (): Promise<EntryRequirements | undefined> =>
     opts.entryGearsPath === undefined
       ? undefined
-      : entryRequirements(
-          opts.entryGearsPath,
-          fresh ? 'required' : 'when-present',
-        );
+      : entryRequirements(opts.entryGearsPath);
   const gated =
     link.target.format === PLAYBOOK_LINKED_FORMAT && fsmObjects.length === 1
-      ? async (fresh?: boolean) =>
+      ? async () =>
           isolatedCheck(
             'linked',
-            [opts.linked, fsmObjects[0], await requirements(fresh)],
+            [opts.linked, fsmObjects[0], await requirements()],
             opts.signal,
           )
       : undefined;
@@ -2024,7 +2014,7 @@ function linkStep(opts: {
       ? {}
       : {
           retainedEntry: async () => {
-            const entry = await requirements(false);
+            const entry = await requirements();
             return entry === undefined
               ? []
               : isolatedCheck(
@@ -2279,12 +2269,12 @@ async function executeSteps(
       const checks = (
         deps.revalidateReuse
           ? [
-              step.sourceRoles,
+              step.sourceForm,
               step.gearsSourceContract,
               step.fsmSourceTypecheck,
               step.fsmSourceContinuation,
               step.compileFidelity?.bind(undefined, false),
-              step.linkFidelity?.bind(undefined, false),
+              step.linkFidelity,
               step.preparedEntry,
             ]
           : [step.retainedEntry, step.preparedEntry]
@@ -2365,10 +2355,10 @@ async function executeSteps(
         request = { ...request, outputContract };
     }
 
-    // A malformed Source role is the author's to fix: refuse it before any
-    // execution strategy or agent runs (DR-056, phase-execution-69).
-    if (step.sourceRoles !== undefined && step.request.kind === 'compile') {
-      const findings = await step.sourceRoles();
+    // A malformed Source is its author's to fix: refuse it before any
+    // execution strategy or agent runs (DR-056, DR-077, phase-execution-69).
+    if (step.sourceForm !== undefined && step.request.kind === 'compile') {
+      const findings = await step.sourceForm();
       if (findings.length > 0) {
         fail();
         diagnostics.push(

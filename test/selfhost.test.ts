@@ -60,7 +60,6 @@ import { runSlc, type SlcDeps, type SlcResult } from '../src/runner.js';
 import {
   HISTORICAL_DECLARATION,
   openLinked,
-  requiredOptionLinked,
   requiredOptionSchema1Linked,
   rolelessFsm,
   rolelessGears,
@@ -82,7 +81,7 @@ const PLAYBOOK_MODULE =
   'export default function createPlaybookRuntime(_options?: unknown) {\n  return { init: async () => {}, handleBossInput: async () => {}, dispose: async () => {} };\n}\n';
 
 // A linked module with the historical direct-Captain composer surface. The
-// full-link provenance tests use this instead of activating schema-3 entry
+// full-link provenance tests use this instead of activating current entry
 // emission, while still exercising prompt-contract schema plumbing.
 const DIRECT_CAPTAIN_PLAYBOOK_MODULE = `const CONTINUATION_PREAMBLE =
   'You previously paused this task to ask Boss a question; Boss has now replied. Continue the same task using the reply below.';
@@ -106,9 +105,9 @@ export default function createPlaybookRuntime(_options?: unknown) {
 }
 `;
 
-const SCHEMA_3_DIRECT_CAPTAIN_PLAYBOOK_MODULE = `${DIRECT_CAPTAIN_PLAYBOOK_MODULE}
+const CURRENT_DIRECT_CAPTAIN_PLAYBOOK_MODULE = `${DIRECT_CAPTAIN_PLAYBOOK_MODULE}
 Object.defineProperty(createPlaybookRuntime, 'compat', {
-  value: Object.freeze({ artifactSchema: 3, runtimeAbi: 1 }),
+  value: Object.freeze({ artifactSchema: 4, runtimeAbi: 1 }),
   enumerable: true,
   writable: false,
   configurable: false,
@@ -232,18 +231,18 @@ export const machine = setup({
 });
 `;
 
-// The Playbook 10 (schema-3) form of the same workflow: the source declares
+// The Playbook 10 (current) form of the same workflow: the source declares
 // canonical `Roles:`, the machine invokes the `player` actor with the canonical
 // lowercase local role id, and the delegated state repeats that id in
 // `state.meta.playbook.role` (DR-024). A bare `playbook` run links against the
-// installed `@sublang/playbook`, whose engine declares schema 3 (DR-028), so
+// installed `@sublang/playbook`, whose engine declares schema 4 (DR-028), so
 // only this pair lets the emitted verification settle on one artifact schema.
 const DIRECT_CAPTAIN_GEARS_ARTIFACT = GEARS_ARTIFACT.replace(
   'Players:\n\n- Writer\n\n',
   '',
 ).replace('Captain shall prompt Writer:', 'Captain shall do:');
 
-const SCHEMA_3_GEARS_ARTIFACT = `# Flow
+const CURRENT_GEARS_ARTIFACT = `# Flow
 
 Roles:
 
@@ -257,7 +256,7 @@ When Boss starts the flow, Captain shall prompt Writer:
 > Do the work.
 `;
 
-const SCHEMA_3_FSM_ARTIFACT = `import { assign, fromPromise, setup } from 'xstate';
+const CURRENT_FSM_ARTIFACT = `import { assign, fromPromise, setup } from 'xstate';
 
 // The workflow declares no parallel group, so the cohort declaration is empty.
 export const concurrentRoleSets: readonly (readonly string[])[] = [];
@@ -347,10 +346,10 @@ export const machine = setup({
 });
 `;
 
-// The schema-3 linked artifact a Playbook 10 link emits: a shared factory
+// The current linked artifact a Playbook 10 link emits: a shared factory
 // carrying the exact immutable compatibility record (DR-024).
-const SCHEMA_3_PLAYBOOK_MODULE = `${PLAYBOOK_MODULE.replace('createPlaybookRuntime(_options?: unknown)', 'createPlaybookRuntime(_input: {configuredOptions: Record<string, never>; hostCapabilities: unknown})')}
-createPlaybookRuntime.compat = Object.freeze({ artifactSchema: 3 as const, runtimeAbi: 1 as const });
+const CURRENT_PLAYBOOK_MODULE = `${PLAYBOOK_MODULE.replace('createPlaybookRuntime(_options?: unknown)', 'createPlaybookRuntime(_options: Record<string, never>)')}
+createPlaybookRuntime.compat = Object.freeze({ artifactSchema: 4 as const, runtimeAbi: 1 as const });
 export function validateOptions(value: unknown): Record<string, never> {
   const options = value === undefined ? {} : value;
   if (options === null || typeof options !== 'object' || Array.isArray(options) || Object.keys(options).length !== 0) throw new TypeError('no options are declared');
@@ -358,7 +357,7 @@ export function validateOptions(value: unknown): Record<string, never> {
 }
 
 Object.defineProperty(createPlaybookRuntime, 'compat', {
-  value: Object.freeze({ artifactSchema: 3, runtimeAbi: 1 }),
+  value: Object.freeze({ artifactSchema: 4, runtimeAbi: 1 }),
   enumerable: true,
   writable: false,
   configurable: false,
@@ -383,11 +382,11 @@ const writingAgent = (
     if (match) {
       const target = match[1].trim();
       const content = target.endsWith('.playbook.ts')
-        ? (opts.playbook ?? SCHEMA_3_PLAYBOOK_MODULE)
+        ? (opts.playbook ?? CURRENT_PLAYBOOK_MODULE)
         : target.endsWith('.fsm.ts')
-          ? (opts.fsm ?? SCHEMA_3_FSM_ARTIFACT)
+          ? (opts.fsm ?? CURRENT_FSM_ARTIFACT)
           : target.endsWith('.md')
-            ? (opts.gears ?? SCHEMA_3_GEARS_ARTIFACT)
+            ? (opts.gears ?? CURRENT_GEARS_ARTIFACT)
             : 'export default 1;\n';
       await writeFile(target, content);
     }
@@ -822,7 +821,7 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
       const executor = createInterpretedExecutor({
         agent: writingAgent({
           prompts,
-          playbook: `import './managed-helper.ts';\n${SCHEMA_3_PLAYBOOK_MODULE}`,
+          playbook: `import './managed-helper.ts';\n${CURRENT_PLAYBOOK_MODULE}`,
         }),
       });
       const selected = { ...deps(), executor };
@@ -897,12 +896,10 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
   it('runs the bare playbook invocation as a full-link against the default runtime target (self-hosting-13)', async () => {
     const result = await runSlc(['playbook', source], deps());
     expect(result.ok, result.diagnostics.join('\n')).toBe(true);
-    // The discovered optimize and prefix passes run by default: the producing
-    // phase writes the `.raw` intermediate, the first pass the `.opt1`
-    // intermediate, and the last pass the canonical gears (DR-014,
+    // The discovered prefix pass runs by default: the producing phase writes
+    // the `.raw` intermediate and the last pass the canonical gears (DR-014,
     // pipeline-35).
     expect(await exists(join(artDir, 'code.gears.raw.md'))).toBe(true);
-    expect(await exists(join(artDir, 'code.gears.opt1.md'))).toBe(true);
     expect(await exists(join(artDir, 'code.gears.md'))).toBe(true);
     expect(await exists(join(artDir, 'code.fsm.ts'))).toBe(true);
     // No `--link`: the run continues into the link phase against the installed
@@ -1488,7 +1485,7 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
     );
     const acceptedEntry = await readFile(join(work, 'code.mjs'), 'utf8');
     await writeFile(source, `${await readFile(source, 'utf8')}\nChanged.\n`);
-    const collidingGears = SCHEMA_3_GEARS_ARTIFACT.replace(
+    const collidingGears = CURRENT_GEARS_ARTIFACT.replace(
       '- Writer\n',
       '- Writer\n- writer\n',
     );
@@ -1529,7 +1526,7 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
       cwd: work,
     });
 
-    expect(retry.ok).toBe(true);
+    expect(retry.ok, retry.diagnostics.join('\n')).toBe(true);
     expect(retryPrompts.length).toBeGreaterThan(0);
     expect(await exists(join(artDir, '.slc', 'latest'))).toBe(true);
   });
@@ -1702,16 +1699,16 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
   it('runs generated verification in a project with no SLC installation', async () => {
     // A Playbook 10 compile: canonical `Roles:`, an `invoke.input.role`
     // binding, and a shared-factory linked module, all agreeing with the
-    // schema-3 declaration of the default installed `@sublang/playbook` link
+    // current declaration of the default installed `@sublang/playbook` link
     // target, so the emitted schema reconciliation reports no finding
     // (DR-024, DR-028).
     const result = await runSlc(['playbook', source], {
       resolver: withReservedPipelines(() => []),
       executor: createInterpretedExecutor({
         agent: writingAgent({
-          gears: SCHEMA_3_GEARS_ARTIFACT,
-          fsm: SCHEMA_3_FSM_ARTIFACT,
-          playbook: SCHEMA_3_PLAYBOOK_MODULE,
+          gears: CURRENT_GEARS_ARTIFACT,
+          fsm: CURRENT_FSM_ARTIFACT,
+          playbook: CURRENT_PLAYBOOK_MODULE,
         }),
       }),
       cwd: work,
@@ -1739,12 +1736,12 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
       expect(sourceText).not.toContain('@sublang/slc/verify');
     }
     // Provenance, FSM role bindings, and factory compatibility all witness
-    // schema 3, so conformance pins that schema with the declared cohorts and
+    // schema 4, so conformance pins that schema with the declared cohorts and
     // the prompt contract pins the canonical role rather than a player
     // (DR-024).
     expect(
       await readFile(join(artDir, 'code.gears-fsm.test.ts'), 'utf8'),
-    ).toContain('artifactSchema: 3');
+    ).toContain('artifactSchema: 4');
     expect(
       await readFile(join(artDir, 'code.prompt-contract.test.ts'), 'utf8'),
     ).toContain('"role": "writer"');
@@ -1822,15 +1819,14 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
 
   it.each([
     ['4.0.0', 1],
-    ['10.0.0', 3],
-    ['12.0.0', 3],
+    ['22.0.0', 4],
   ] as const)(
     'bakes the concrete Playbook %s link target as schema %s',
     async (version, artifactSchema) => {
-      // 4.0.0 and 10.0.0 are recorded in the exact historical map, so their
-      // fixture packages carry no engine; a later release is schema evidence
+      // 4.0.0 is recorded in the exact historical map, so its fixture package
+      // carries no engine; a later release is schema evidence
       // only through its installed engine's declaration (DR-028).
-      const declaring = version === '12.0.0';
+      const declaring = version === '22.0.0';
       const packageRoot = join(root, `playbook-${version}`);
       const linkTarget = join(packageRoot, 'src', 'runtime.ts');
       await mkdir(join(packageRoot, 'src'), { recursive: true });
@@ -1851,7 +1847,7 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
       if (declaring) {
         await writeFile(
           join(packageRoot, 'src', 'xstate-runtime.js'),
-          'export const RUNTIME_ABI = 1;\nexport const SUPPORTED_ARTIFACT_SCHEMAS = Object.freeze([3]);\n',
+          'export const RUNTIME_ABI = 1;\nexport const SUPPORTED_ARTIFACT_SCHEMAS = Object.freeze([4]);\n',
         );
       }
       const directCaptainFsm = FSM_ARTIFACT.replaceAll(
@@ -1859,7 +1855,7 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
         '',
       );
       const selectedCaptainFsm =
-        artifactSchema === 3
+        artifactSchema === 4
           ? directCaptainFsm
               .replace(
                 'asker?: { kind: string; roleId: string }',
@@ -1882,7 +1878,7 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
             gears: DIRECT_CAPTAIN_GEARS_ARTIFACT,
             fsm:
               selectedCaptainFsm +
-              (artifactSchema === 3
+              (artifactSchema === 4
                 ? '\nexport const concurrentRoleSets = [];\n'
                 : ''),
             playbook: DIRECT_CAPTAIN_PLAYBOOK_MODULE,
@@ -1907,7 +1903,7 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
 
   it('does not use the compiled FSM phase pin as full-link artifact provenance', async () => {
     // The compiling phases run from the repository's own pinned bundles, whose
-    // link-target provenance is the exact schema-3 Playbook release the
+    // link-target provenance is the exact current Playbook release the
     // dependency lock resolves (DR-028). This run's artifact links against a
     // reviewed Playbook 4.0.0 package (schema 1), and verification must pin
     // the artifact's own link target, not the compiler's phase pin (DR-024).
@@ -1949,7 +1945,7 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
     });
 
     expect(result.ok, result.diagnostics.join('\n')).toBe(true);
-    // Every compiled phase this run selected carries the schema-3 pin ...
+    // Every compiled phase this run selected carries the current pin ...
     expect(new Set(selectedProvenances)).toEqual(
       new Set([`@sublang/playbook@${lockedPlaybook}`]),
     );
@@ -1962,7 +1958,7 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
     ]) {
       const emitted = await readFile(join(verificationDir, test), 'utf8');
       expect(emitted).toContain('artifactSchema: 1');
-      expect(emitted).not.toContain('artifactSchema: 3');
+      expect(emitted).not.toContain('artifactSchema: 4');
     }
   });
 
@@ -1986,7 +1982,7 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
         agent: writingAgent({
           gears: DIRECT_CAPTAIN_GEARS_ARTIFACT,
           fsm: directCaptainFsm,
-          playbook: SCHEMA_3_DIRECT_CAPTAIN_PLAYBOOK_MODULE,
+          playbook: CURRENT_DIRECT_CAPTAIN_PLAYBOOK_MODULE,
         }),
       }),
       cwd: work,
@@ -2009,7 +2005,7 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
     await mkdir(verificationDir, { recursive: true });
     await writeFile(
       join(verificationDir, 'code.playbook.ts'),
-      SCHEMA_3_DIRECT_CAPTAIN_PLAYBOOK_MODULE,
+      CURRENT_DIRECT_CAPTAIN_PLAYBOOK_MODULE,
     );
     const directCaptainFsm = FSM_ARTIFACT.replaceAll(
       "          player: 'Writer',\n",
@@ -2033,7 +2029,7 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
       'code.prompt-contract.test.ts',
     ]) {
       expect(await readFile(join(verificationDir, test), 'utf8')).toContain(
-        'artifactSchema: 3',
+        'artifactSchema: 4',
       );
     }
   });
@@ -2086,17 +2082,17 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
       ).toHaveLength(1);
       const entry = (await import(join(work, 'flow.mjs'))).default;
       expect(entry).toMatchObject({
-        artifactSchema: 3,
+        artifactSchema: 4,
         runtimeProfile: {
           kind: 'shared-factory',
-          compat: { artifactSchema: 3, runtimeAbi: 1 },
+          compat: { artifactSchema: 4, runtimeAbi: 1 },
         },
         concurrentRoleSets: [],
         requiredRoleIds: [],
       });
       const statuses = await runRolelessEntry(entry, work);
       expect(statuses).toContain('Executed script for probe (exit 0).');
-      expect(statuses).toContain('◇ /flow finished');
+      expect(statuses.at(-1)).toBe('terminal');
     },
     60_000,
   );
@@ -2174,9 +2170,9 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
       'validateOptions export must be a function',
     ],
     [
-      'reuses a compatible factory without a public validator',
+      'refuses to reuse a compatible factory without a public validator',
       withPrivateValidator(openLinked),
-      undefined,
+      'export public validateOptions',
     ],
   ] as const)(
     '%s once the source stops declaring Players (self-hosting-24)',
@@ -2217,15 +2213,9 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
       prompts.length = 0;
 
       const second = await run('');
-      if (finding === undefined) {
-        expect(second.ok, second.diagnostics.join('\n')).toBe(true);
-        expect((await import(entry)).default.artifactSchema).toBe(3);
-        await expect(validateArtifactManifest(entry)).resolves.toBeDefined();
-      } else {
-        expect(second.ok).toBe(false);
-        expect(second.diagnostics.join('\n')).toContain(finding);
-        expect(await state()).toEqual(before);
-      }
+      expect(second.ok).toBe(false);
+      expect(second.diagnostics.join('\n')).toContain(finding);
+      expect(await state()).toEqual(before);
       // The declaration change reaches the FSM producer but not the linker.
       const written = prompts.map(
         (prompt) => /artifact to write: (.+)/.exec(prompt)?.[1],
@@ -2240,7 +2230,7 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
     ['explicit', 'Roles:\n\n'],
     ['no', ''],
   ] as const)(
-    'reuses a retained link without a public validator under %s Roles, and still checks one it exports (self-hosting-19)',
+    'refuses a retained link whose validator or compat was lost under %s Roles (self-hosting-19)',
     async (_case, declaration) => {
       const roleless = join(work, 'flow.md');
       const linked = join(work, 'flow.playbook', 'flow.playbook.ts');
@@ -2262,15 +2252,8 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
       expect(first.ok, first.diagnostics.join('\n')).toBe(true);
       prompts.length = 0;
 
-      await writeFile(linked, withPrivateValidator(rolelessLinked));
-      const reused = await run();
-      expect(reused.ok, reused.diagnostics.join('\n')).toBe(true);
-      expect(reused.outcome).toBe('up-to-date');
-      const entry = join(work, 'flow.mjs');
-      expect(await readFile(entry, 'utf8')).toContain('ALLOWED_OPTION_KEYS');
-      await expect(validateArtifactManifest(entry)).resolves.toBeDefined();
-
       for (const [retained, finding] of [
+        [withPrivateValidator(rolelessLinked), 'export public validateOptions'],
         [
           withUncallableValidator(rolelessLinked),
           'validateOptions export must be a function',
@@ -2313,63 +2296,6 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
     expect(files).not.toContain('.slc-verify');
     expect(files).not.toContain('build-manifest.json');
   });
-
-  it.each([
-    ['explicit', 'Roles:\n\n'],
-    ['no', ''],
-  ] as const)(
-    'refuses a retained link whose private validator leaves an unfit entry fallback, under %s Roles, and changes no derived file (self-hosting-24)',
-    async (_case, declaration) => {
-      const source = join(work, 'flow.md');
-      const dir = join(work, 'flow.playbook');
-      const linked = join(dir, 'flow.playbook.ts');
-      await writeFile(source, rolelessSource(declaration));
-      const prompts: string[] = [];
-      const run = () =>
-        runSlc(['playbook', source], {
-          ...deps(),
-          executor: createInterpretedExecutor({
-            agent: writingAgent({
-              prompts,
-              gears: rolelessGears(declaration),
-              fsm: rolelessFsm,
-              playbook: requiredOptionLinked,
-            }),
-          }),
-        });
-      const first = await run();
-      expect(first.ok, first.diagnostics.join('\n')).toBe(true);
-      const derived = [
-        join(work, 'flow.mjs'),
-        ...(await readdir(dir))
-          .filter((file) => file.endsWith('.test.ts'))
-          .map((file) => join(dir, file)),
-        ...(await readdir(join(dir, '.slc-verify'))).map((file) =>
-          join(dir, '.slc-verify', file),
-        ),
-      ];
-      const state = () =>
-        Promise.all(
-          derived.map(async (file) => [
-            file,
-            (await stat(file)).mtimeMs,
-            await readFile(file, 'utf8'),
-          ]),
-        );
-      const before = await state();
-      expect(before.length).toBeGreaterThan(5);
-      prompts.length = 0;
-
-      await writeFile(linked, withPrivateValidator(requiredOptionLinked));
-      const refused = await run();
-      expect(refused.ok).toBe(false);
-      expect(refused.diagnostics.join('\n')).toContain('entry type contract:');
-      expect(refused.diagnostics.join('\n')).toContain('TS2741');
-      expect(prompts).toEqual([]);
-      expect(await state()).toEqual(before);
-    },
-    60_000,
-  );
 
   it('reports an unfit entry as the link failure of a rebuild, with resume guidance and no repair (self-hosting-24)', async () => {
     const source = join(work, 'flow.md');
@@ -2509,14 +2435,14 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
           await writeFile(
             join(artDir, 'code.playbook.ts'),
             links === 1
-              ? SCHEMA_3_PLAYBOOK_MODULE.replace(
+              ? CURRENT_PLAYBOOK_MODULE.replace(
                   'export function validateOptions',
                   'function validateOptions',
                 ).replace(
                   'function validateOptions',
                   'export function privateValidateOptions',
                 )
-              : SCHEMA_3_PLAYBOOK_MODULE,
+              : CURRENT_PLAYBOOK_MODULE,
           );
           return {
             status: 'success',
@@ -2647,7 +2573,7 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
         {
           text,
           gears: 'Roles:\n- Planner\n',
-          linked: SCHEMA_3_DIRECT_CAPTAIN_PLAYBOOK_MODULE,
+          linked: CURRENT_DIRECT_CAPTAIN_PLAYBOOK_MODULE,
         },
         async (entryPath, module) => {
           expect(module).toContain(`intent: '${intent}'`);
@@ -2685,7 +2611,7 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
   });
 
   it('declares a Roles source by canonical role id and hands it to callPlayer unchanged (self-hosting-16, DR-024)', async () => {
-    // A schema-3 machine delegates by the canonical lowercase local role id,
+    // A current machine delegates by the canonical lowercase local role id,
     // and the Playbook host binds its configured roles by the very ids
     // `requiredRoleIds` names — so a display-named `Roles:` source must
     // declare `coder`, not `Coder`, and the entry must not translate the port.
@@ -2696,6 +2622,7 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
       '',
       'export const inputs: unknown[] = [];',
       'export const runtimes: unknown[] = [];',
+      'export const validateOptions = (value: unknown) => value ?? {};',
       '',
       'export function createPlaybookRuntime(input: unknown) {',
       '  inputs.push(input);',
@@ -2720,7 +2647,7 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
       // profile must carry that very record, so the stub exposes it the same
       // way rather than letting the emitted reference resolve to undefined.
       "Object.defineProperty(createPlaybookRuntime, 'compat', {",
-      '  value: Object.freeze({ artifactSchema: 3, runtimeAbi: 1 }),',
+      '  value: Object.freeze({ artifactSchema: 4, runtimeAbi: 1 }),',
       '  enumerable: true,',
       '});',
       '',
@@ -2730,56 +2657,44 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
     await withEmittedEntry(
       { gears: 'Roles:\n\n- Coder\n- `Reviewer`\n\n## Behaviors\n', linked },
       async (entryPath, module) => {
-        expect(module).toContain(
-          "const REQUIRED_ROLE_IDS = ['coder', 'reviewer']",
-        );
-        expect(module).toContain('artifactSchema: 3');
+        expect(module).toContain('artifactSchema: 4');
         // The host reads `runtimeProfile` as the implementation declaration
         // it must validate, not as a marker string: a shared-factory entry
         // declares exactly `kind` and the linked factory's own `compat`.
         expect(module).toContain(
-          [
-            '    runtimeProfile: Object.freeze({',
-            "        kind: 'shared-factory',",
-            '        compat: createPlaybookRuntime.compat,',
-            '    }),',
-          ].join('\n'),
+          "runtimeProfile: Object.freeze({ kind: 'shared-factory', compat: createPlaybookRuntime.compat }),",
         );
-        expect(module).not.toContain("runtimeProfile: 'composed-v3'");
-        // The schema-3 entry keeps no role-binding boundary at all.
+        expect(module).not.toContain("runtimeProfile: 'current'");
+        // The current entry keeps no role-binding boundary at all.
         expect(module).not.toContain('withRoleBinding');
         const entry = (await import(entryPath)).default as {
           requiredRoleIds: string[];
           runtimeProfile: { kind: string; compat: unknown };
-          createRuntime(
-            configuredOptions: unknown,
-            hostCapabilities: unknown,
-          ): {
+          createRuntime(options: unknown): {
             init(session: unknown): Promise<void>;
             handleBossInput(): Promise<unknown>;
           };
         };
         expect(entry.requiredRoleIds).toEqual(['coder', 'reviewer']);
-        const capabilities = { authority: {} };
-        const runtime = entry.createRuntime({}, capabilities);
+        const options = { label: 'x' };
+        const runtime = entry.createRuntime(options);
         const linkedModule = (await import(
           join(dirname(entryPath), 'flow.playbook', 'flow.playbook.ts')
         )) as {
-          inputs: { hostCapabilities?: unknown }[];
+          inputs: unknown[];
           runtimes: unknown[];
           createPlaybookRuntime: { compat: unknown };
         };
         expect(entry.runtimeProfile).toEqual({
           kind: 'shared-factory',
-          compat: { artifactSchema: 3, runtimeAbi: 1 },
+          compat: { artifactSchema: 4, runtimeAbi: 1 },
         });
         expect(entry.runtimeProfile.compat).toBe(
           linkedModule.createPlaybookRuntime.compat,
         );
-        // The factory is called once with the composed argument and its
+        // The factory is called once with the configured options alone and its
         // runtime is returned unchanged — no wrapper stands between them.
-        expect(linkedModule.inputs).toHaveLength(1);
-        expect(linkedModule.inputs[0].hostCapabilities).toBe(capabilities);
+        expect(linkedModule.inputs).toEqual([options]);
         expect(runtime).toBe(linkedModule.runtimes[0]);
         const seen: string[] = [];
         await runtime.init({

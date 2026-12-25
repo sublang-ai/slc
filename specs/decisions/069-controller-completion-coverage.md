@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai> -->
 
-# DR-069: Schema-3 controller completion contract
+# DR-069: Controller completion contract
 
 ## Status
 

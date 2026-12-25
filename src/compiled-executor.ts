@@ -13,11 +13,11 @@
  * non-interactive turn (`init` -> `handleBossInput` -> `dispose`), and maps a
  * structured result when present or the bounded legacy host-observable outcome
  * otherwise. The pin-selected contract profile chooses the exact legacy,
- * traced-session, composed-session, or roleless schema-3 construction and init
+ * traced-session, composed-session, or roleless `current` construction and init
  * shape without a retry heuristic (DR-010, DR-011, DR-024). The host-only
  * `drainDiagnostics` stays host-side; human status and non-trace operational
  * telemetry become diagnostics. Older compiled profiles may write through
- * `callPlayer`; roleless schema-3 rejects that port and uses direct Captain
+ * `callPlayer`; the roleless `current` profile rejects that port and uses direct Captain
  * work. Every profile relies on the DR-003 generic checks, which defend the
  * protected inputs (not the full write scope); `slc` adds no host-side
  * write-scope enforcement.
@@ -29,22 +29,17 @@
  * result is derived in {@link drivePhase} from the structured runtime boundary
  * or, for a void-result legacy runtime, the host-observable output delta.
  *
- * A schema-3 artifact whose options contract requires the single option
+ * A current artifact whose options contract requires the single option
  * `definition` receives the exact text of the definition file the request
  * names through its configured options ({@link constructRuntime}; DR-028) —
  * the one channel that keeps the definition out of the seeded Boss turn a
- * classifier judge reads. The live capabilities beside those options are the
- * installed engine's own fail-closed host capabilities (DR-046), because the
- * roleless phase host runs no governed state. See
- * specs/packages/phase-execution.md.
+ * classifier judge reads. See specs/packages/phase-execution.md.
  */
 
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-
-import { createFailClosedHostCapabilities } from '@sublang/playbook/host-capabilities';
 
 import { messageOf } from './errors.js';
 import type { LegacyPlaybookPorts } from './playbook-contract.js';
@@ -69,8 +64,7 @@ import {
   type CompatiblePlaybookRunResult,
   isPlaybookRunResult,
   type ComposedPlaybookPorts,
-  type ComposedV3ConfiguredOptions,
-  type ComposedV3FactoryInput,
+  type CurrentConfiguredOptions,
   type CompatiblePlaybookPorts,
   type CompatiblePlaybookRuntime,
   type CompatiblePlaybookRuntimeFactory,
@@ -81,6 +75,7 @@ import {
   type SessionV1PlaybookPorts,
 } from './playbook-contract.js';
 import { createPlaybookPorts, type PlayerTransport } from './playbook-ports.js';
+import { ARTIFACT_SCHEMA } from './verify.js';
 
 /**
  * Imports a compiled `playbook` module and returns its runtime factory
@@ -103,12 +98,11 @@ export async function loadPlaybookRuntime(
   return create as CompatiblePlaybookRuntimeFactory;
 }
 
-const COMPOSED_V3_COMPAT_ERROR =
-  'compiled composed-v3 factory requires immutable compatibility { artifactSchema: 3, runtimeAbi: 1 }';
+const CURRENT_COMPAT_ERROR = `compiled current factory requires immutable compatibility { artifactSchema: ${ARTIFACT_SCHEMA}, runtimeAbi: 1 }`;
 
 /**
- * Constructs exactly the profile the pin selected (DR-024, DR-028). Only the
- * roleless schema-3 profile takes configured options, and the host lets the
+ * Constructs exactly the profile the pin selected (DR-024, DR-028). The factory
+ * takes the configured options alone (DR-077). Only the `current` profile takes configured options, and the host lets the
  * artifact's own options validation — the factory binds its options before it
  * builds any actor — decide between at most two constructions
  * (phase-execution-49):
@@ -129,19 +123,15 @@ function constructRuntime(
   contract: RuntimeContractProfile,
   definition: string | undefined,
 ): CompatiblePlaybookRuntime {
-  if (contract !== 'composed-v3') return factory({});
-  requireComposedV3Compatibility(factory);
+  if (contract !== 'current') return factory({});
+  requireCurrentCompatibility(factory);
   if (definition === undefined) {
     throw new Error(
-      'compiled composed-v3 phase host requires the definition text before construction',
+      'compiled current phase host requires the definition text before construction',
     );
   }
-  const construct = (
-    configuredOptions: ComposedV3ConfiguredOptions,
-  ): CompatiblePlaybookRuntime =>
-    (factory as CompatiblePlaybookRuntimeFactory<ComposedV3FactoryInput>)(
-      composedV3FactoryInput(configuredOptions),
-    );
+  const construct =
+    factory as CompatiblePlaybookRuntimeFactory<CurrentConfiguredOptions>;
   let definitionRejection: unknown;
   try {
     return construct({ definition });
@@ -163,7 +153,7 @@ function constructRuntime(
 }
 
 /** Fails closed without reading a compatibility accessor or invoking a factory. */
-function requireComposedV3Compatibility(
+function requireCurrentCompatibility(
   factory: CompatiblePlaybookRuntimeFactory,
 ): void {
   let valid = false;
@@ -196,7 +186,7 @@ function requireComposedV3Compatibility(
           artifactSchema !== undefined &&
           artifactSchema.enumerable === true &&
           Object.prototype.hasOwnProperty.call(artifactSchema, 'value') &&
-          artifactSchema.value === 3 &&
+          artifactSchema.value === ARTIFACT_SCHEMA &&
           runtimeAbi !== undefined &&
           runtimeAbi.enumerable === true &&
           Object.prototype.hasOwnProperty.call(runtimeAbi, 'value') &&
@@ -206,25 +196,7 @@ function requireComposedV3Compatibility(
   } catch {
     // A hostile proxy is an invalid declaration, not a control-plane error.
   }
-  if (!valid) throw new TypeError(COMPOSED_V3_COMPAT_ERROR);
-}
-
-/**
- * The exact schema-3 factory input the compiled host supplies: the given
- * configured options — the single `definition` option (DR-028), or the exact
- * empty record — plus the installed engine's fresh fail-closed live host
- * capabilities, whose repository and effect-ledger write seams reject and
- * whose ledger snapshot is the canonical empty ledger (DR-024, DR-046).
- * Exported so verification drives the same construction the host performs
- * rather than a divergent copy.
- */
-export function composedV3FactoryInput(
-  configuredOptions: ComposedV3ConfiguredOptions = {},
-): ComposedV3FactoryInput {
-  return {
-    configuredOptions,
-    hostCapabilities: createFailClosedHostCapabilities(),
-  };
+  if (!valid) throw new TypeError(CURRENT_COMPAT_ERROR);
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -314,12 +286,12 @@ export function createCompiledExecutor(opts: {
       };
       const input = phaseInput(request, opts.runRoot);
       const runtimeContract = opts.runtimeContract ?? 'legacy';
-      // The roleless schema-3 host may have to supply the definition the
+      // The roleless current host may have to supply the definition the
       // request names as the compiled phase's single configured option, so
       // its exact bytes are read — unnormalized — before the artifact loads
       // (phase-execution-49; DR-028).
       let definition: string | undefined;
-      if (runtimeContract === 'composed-v3') {
+      if (runtimeContract === 'current') {
         try {
           definition = await readFile(
             resolve(opts.runRoot, request.definitionPath),
@@ -401,6 +373,7 @@ export function createCompiledExecutor(opts: {
       const driven = await drivePhase(
         load,
         opts.artifactPath,
+        resolve(opts.runRoot),
         ports,
         input,
         signal,
@@ -470,6 +443,7 @@ function mapVoidContractFailedState(
 async function drivePhase(
   load: (artifactPath: string) => Promise<CompatiblePlaybookRuntimeFactory>,
   artifactPath: string,
+  cwd: string,
   ports: CompatiblePlaybookPorts,
   input: PhaseInput,
   signal: AbortSignal,
@@ -495,7 +469,7 @@ async function drivePhase(
   // mistaken for fresh output the turn produced.
   const outputPath = input.kind === 'compile' ? input.target : input.linked;
   const before = await outputState(outputPath);
-  const initValue = runtimeInitValue(runtimeContract, identity, ports);
+  const initValue = runtimeInitValue(runtimeContract, identity, cwd, ports);
   let runResult: unknown;
 
   try {
@@ -576,7 +550,7 @@ async function disposeRuntime(
 function rootSession(
   identity: { sessionId: string; playbookId: string },
   ports: CompatiblePlaybookPorts,
-  contract: 'composed-v2' | 'composed-v3',
+  contract: 'composed-v2' | 'current',
 ): PlaybookSession {
   return {
     sessionId: identity.sessionId,
@@ -615,14 +589,14 @@ function sessionV1Ports(
 
 function composedPorts(
   ports: CompatiblePlaybookPorts,
-  contract: 'composed-v2' | 'composed-v3',
+  contract: 'composed-v2' | 'current',
 ): ComposedPlaybookPorts {
   return {
     callPlayer: (playerId, prompt, signal, options) => {
-      if (contract === 'composed-v3') {
+      if (contract === 'current') {
         return Promise.reject(
           new Error(
-            'compiled composed-v3 phase host does not support delegated role calls',
+            'compiled current phase host does not support delegated role calls',
           ),
         );
       }
@@ -666,7 +640,7 @@ function composedPorts(
  * nullish rejection a stable Error identity before it crosses the boundary.
  */
 async function preserveControlPlaneRejection<T>(
-  contract: 'composed-v2' | 'composed-v3',
+  contract: 'composed-v2' | 'current',
   port: keyof ComposedPlaybookPorts,
   signal: AbortSignal | undefined,
   call: () => Promise<T>,
@@ -709,6 +683,7 @@ function requirePlayerCallOptions(value: unknown): PlayerCallOptions {
 function runtimeInitValue(
   contract: RuntimeContractProfile,
   identity: { sessionId: string; playbookId: string },
+  cwd: string,
   ports: CompatiblePlaybookPorts,
 ): LegacyPlaybookPorts | PlaybookSessionV1 | PlaybookSession {
   switch (contract) {
@@ -722,8 +697,9 @@ function runtimeInitValue(
       };
     case 'composed-v2':
       return rootSession(identity, ports, contract);
-    case 'composed-v3':
-      return rootSession(identity, ports, contract);
+    case 'current':
+      // Every script step runs in the session's directory (DR-077).
+      return { ...rootSession(identity, ports, contract), cwd };
   }
 }
 
@@ -852,17 +828,12 @@ function structuredOutputResult(
           `compiled runtime suspended for unsupported nested playbook call ${result.pendingCall.callId}`,
         ],
       };
-    case 'unresolved-effect':
-      return {
-        status: 'error',
-        diagnostics: ['compiled runtime stopped with an unresolved effect'],
-      };
   }
 }
 
 /**
  * Names the state an outputless turn reached — its id, plus the authored
- * terminal meaning when the schema-3 result carries one — so a compiled phase
+ * terminal meaning when the current result carries one — so a compiled phase
  * that stopped in an authored final state says which one (phase-execution-24).
  */
 function reachedState(result: CompatiblePlaybookRunResult): string {

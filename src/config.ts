@@ -43,7 +43,8 @@ import type { RuntimeContractProfile } from './playbook-contract.js';
 import { createReviewingAgent } from './reviewing-agent.js';
 import type { CompiledSelection } from './runner.js';
 import {
-  declaresComposedV3,
+  ARTIFACT_SCHEMA,
+  declaresCurrentContract,
   describeRuntimeDeclaration,
   PLAYBOOK_PACKAGE,
   readPlaybookRuntimeDeclaration,
@@ -378,7 +379,7 @@ export function createConfiguredAgentClient(
  * pinned `playbook` artifact — resolved against its pipeline directory —
  * through the compiled executor, backing the runtime's player ports with one
  * agent transport per player id and its Captain/judge ports with one shared
- * transport; the roleless composed-v3 path rejects its player port before that
+ * transport; the roleless `current` path rejects its player port before that
  * lazy player transport is constructed (phase-execution-25). The factory
  * applies the selected model as the default per-player model
  * (phase-execution-13). A rejected selection rejects the returned promise
@@ -486,14 +487,15 @@ export function historicalRuntimeContract(
 /**
  * Selects the runtime contract profile a current pin runs under
  * (phase-execution-30; DR-010, DR-028). The historical exact maps decide
- * `legacy` and `composed-v2`; every other provenance selects `composed-v3`
+ * `legacy` and `composed-v2`; every other provenance selects `current`
  * exactly when the pin's link target resolves inside an installed
  * `@sublang/playbook` whose engine declares `RUNTIME_ABI` `1` and
- * `SUPPORTED_ARTIFACT_SCHEMAS` containing `3`, whatever its release version.
+ * `SUPPORTED_ARTIFACT_SCHEMAS` containing SLC's own schema, whatever its
+ * release version (DR-077).
  *
  * @throws naming the declaration — or its absence — when the link target
  *   lies outside such a package, its engine cannot be read, or it declares
- *   another ABI or no schema 3; no profile is inferred from callable members
+ *   another ABI or not SLC's schema; no profile is inferred from callable members
  *   and no other profile is retried.
  */
 export async function runtimeContractForPin(
@@ -521,10 +523,10 @@ export async function runtimeContractForPin(
       `link target ${locator} is not inside an installed ${PLAYBOOK_PACKAGE} package`,
     );
   }
-  if (!declaresComposedV3(declaration)) {
+  if (!declaresCurrentContract(declaration)) {
     return reject(
-      `${describeRuntimeDeclaration(declaration)}; composed-v3 requires RUNTIME_ABI 1 and artifact schema 3`,
+      `${describeRuntimeDeclaration(declaration)}; the current profile requires RUNTIME_ABI 1 and artifact schema ${ARTIFACT_SCHEMA}`,
     );
   }
-  return 'composed-v3';
+  return 'current';
 }

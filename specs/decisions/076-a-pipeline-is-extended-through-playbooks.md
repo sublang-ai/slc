@@ -6,6 +6,7 @@
 ## Status
 
 Accepted (2026-12-24); revised (2026-12-24).
+Amended by [DR-077](077-playbook-schema-4-adoption.md).
 
 ## Context
 
@@ -26,7 +27,7 @@ Four designs were weighed for another way.
 | Publish a phase others may call as a playbook | A playbook is already a kind of entry, hosts already run and call it, and this compiler already compiles it. |
 
 A compiled phase artifact is already a playbook ([DR-005](005-slc-self-hosting-meta-pipeline.md)).
-SLC runs it as a non-interactive root phase host with no nested calls, and a schema-3 phase has no roles ([DR-011](011-playbook-1-0-captain-contract-adoption.md), [DR-024](024-playbook-10-schema-3-adoption.md)).
+SLC runs it as a non-interactive root phase host with no nested calls, and a current phase has no roles ([DR-011](011-playbook-1-0-captain-contract-adoption.md), [DR-024](024-playbook-10-schema-3-adoption.md)).
 That artifact has no registry entry, so no Playbook host runs it.
 The pipeline as a whole is not a playbook: SLC orders the phases, schedules the passes and runs the checks between them.
 
@@ -51,7 +52,7 @@ Such a name is a legal entry source today [[pipeline-6](../packages/pipeline.md#
 - A wrapping playbook is the way where the extension needs players, questions to Boss, recovery or calls to other playbooks.
   It is not required of a step that a script can do.
 - **A script judges an extension by what it produced.**
-  A successful `playbook run` establishes that its turn settled and its reply was presented [[4]].
+  A successful `playbook run` establishes that its turn settled and its reply was presented [[3]].
   SLC asks Playbook for no exit status or structured output that says whether the work succeeded.
   The caller checks the product it requires.
   Where the extension must tell its caller more, its author defines how the caller receives it.
@@ -79,8 +80,8 @@ Such a name is a legal entry source today [[pipeline-6](../packages/pipeline.md#
 - A playbook extension runs in a Playbook host, so each run pays that host's control calls beside the compiler's own.
 - A step that calls `slc` by name runs whichever version the machine finds.
   The compiler is an npm tool, so no spec-package dependency fixes its version.
-- A script step exists only where Playbook's optimize pass derives one from the source's wording [[2]].
-  Its output reaches no later step of the run, and the playbook branches on its exit status alone [[3]].
+- A script step exists only where the source states its command, and a later step may use the output it keeps [[2]].
+  The playbook still branches on its exit status alone, so a step that must choose by the output reads it in a further command.
 - A phase published as a playbook runs without SLC's checks between phases, and its caller passes the file paths in the call's text.
 - The entry module SLC writes is not the registry module a package needs: it points at a build record that folder capture leaves out [[1]].
   Today the IDE writes that module when it compiles a playbook, and an author at the command line writes it by hand.
@@ -108,6 +109,5 @@ Such a name is a legal entry source today [[pipeline-6](../packages/pipeline.md#
 ## References
 
 [1]: https://github.com/sublang-ai/spex/blob/ae07cf12a648638324ec6c952efcda355931e2b3/specs/packages/environments.md#environments-1 "Spex release layout and entry kinds"
-[2]: https://github.com/sublang-ai/playbook/blob/196f5ffff10f8399777cf115128df8debf9dd4a0/specs/decisions/016-script-actors-and-optimize-pass.md "Playbook: script actors and the optimize pass"
-[3]: https://github.com/sublang-ai/playbook/blob/196f5ffff10f8399777cf115128df8debf9dd4a0/specs/decisions/106-a-script-step-records-its-output.md "Playbook: a script step records its output"
-[4]: https://github.com/sublang-ai/playbook/blob/196f5ffff10f8399777cf115128df8debf9dd4a0/specs/packages/playbook-cli.md#playbook-cli-18 "Playbook: the non-interactive run"
+[2]: https://github.com/sublang-ai/playbook/blob/main/slc/text2gears.md#script-behaviors "Playbook: script behaviors"
+[3]: https://github.com/sublang-ai/playbook/blob/196f5ffff10f8399777cf115128df8debf9dd4a0/specs/packages/playbook-cli.md#playbook-cli-18 "Playbook: the non-interactive run"

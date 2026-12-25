@@ -11,7 +11,7 @@
  * walks from a link target to the `@sublang/playbook` package that owns it,
  * resolves that package's own engine subpath, imports it, and returns the raw
  * declaration together with the package's `name@version` provenance, so the
- * schema-3 generation is selected by what the installed engine declares rather
+ * current generation is selected by what the installed engine declares rather
  * than by an exact release number. The historical exact provenance maps stay
  * with their callers; this module never infers a contract from a version. The
  * declaration shape and its predicates live in `verify.ts`, whose
@@ -27,7 +27,8 @@ import { isAbsentPathError, messageOf } from './errors.js';
 import type { PlaybookRuntimeDeclaration } from './verify.js';
 
 export {
-  declaresComposedV3,
+  ARTIFACT_SCHEMA,
+  declaresCurrentContract,
   describeRuntimeDeclaration,
   type PlaybookRuntimeDeclaration,
 } from './verify.js';

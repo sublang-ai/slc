@@ -17,7 +17,6 @@ import {
 import type {
   CompatiblePlaybookRuntimeFactory,
   ComposedPlaybookPorts,
-  ComposedV3FactoryInput,
   SessionPlaybookRuntime,
 } from '../src/playbook-contract.js';
 
@@ -175,12 +174,10 @@ describe('definition reference origin across execution strategies (phase-executi
           constructions.push(options);
           const configuredDefinition =
             strategy === 'compiled-captain'
-              ? (options as ComposedV3FactoryInput).configuredOptions.definition
+              ? (options as { definition: string }).definition
               : definition;
           if (strategy === 'compiled-captain') {
-            expect(
-              (options as ComposedV3FactoryInput).configuredOptions,
-            ).toEqual({ definition });
+            expect(options).toEqual({ definition });
           } else {
             expect(options).toEqual({});
           }
@@ -231,7 +228,7 @@ describe('definition reference origin across execution strategies (phase-executi
           return runtime;
         };
         Object.defineProperty(factory, 'compat', {
-          value: Object.freeze({ artifactSchema: 3, runtimeAbi: 1 }),
+          value: Object.freeze({ artifactSchema: 4, runtimeAbi: 1 }),
           enumerable: true,
           writable: false,
           configurable: false,
@@ -246,9 +243,7 @@ describe('definition reference origin across execution strategies (phase-executi
                 artifactPath: join(root, 'fixture.playbook.mjs'),
                 runRoot: workspace,
                 runtimeContract:
-                  strategy === 'compiled-player'
-                    ? 'composed-v2'
-                    : 'composed-v3',
+                  strategy === 'compiled-player' ? 'composed-v2' : 'current',
                 player: agent,
                 judge: agent,
                 cwd,

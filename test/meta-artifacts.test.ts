@@ -7,8 +7,8 @@
 // `createXStatePlaybookRuntime` engine (DR-028; Playbook DR-047): each bundle's
 // GEARS is the one direct-Captain item its definition's `## Compiled execution`
 // section states, whose prompt relays the definition through the single
-// configured option `definition`. The linked factory takes exactly
-// `configuredOptions` and `hostCapabilities`, `init` takes a root
+// configured option `definition`. The linked factory takes the
+// configured options alone, `init` takes a root
 // `PlaybookSession`, `handleBossInput` returns a structured `PlaybookRunResult`,
 // and the one working state performs direct Captain work (`callCaptain`,
 // visible) adjudicated through `callJudge` into `compiled` or `rejected` —
@@ -36,10 +36,7 @@ import createLink from '../pipelines/playbook/link.slc/link.playbook.js';
 import createText2Gears from '../pipelines/playbook/text2gears.slc/text2gears.playbook.js';
 
 import { checkCompiledExecutionFidelity } from '../src/compiled-execution.js';
-import {
-  composedV3FactoryInput,
-  createCompiledExecutor,
-} from '../src/compiled-executor.js';
+import { createCompiledExecutor } from '../src/compiled-executor.js';
 import type { ExecuteRequest } from '../src/execution.js';
 import type { AgentClient } from '../src/interpreter.js';
 import type { CompatiblePlaybookRuntimeFactory } from '../src/playbook-contract.js';
@@ -138,15 +135,10 @@ function onceAborted(signal: AbortSignal): Promise<void> {
 
 const createArtifact = {
   text2gears: (): PlaybookRuntime =>
-    createText2Gears(
-      composedV3FactoryInput({ definition: DEFINITIONS.text2gears }),
-    ),
+    createText2Gears({ definition: DEFINITIONS.text2gears }),
   gears2fsm: (): PlaybookRuntime =>
-    createGears2Fsm(
-      composedV3FactoryInput({ definition: DEFINITIONS.gears2fsm }),
-    ),
-  link: (): PlaybookRuntime =>
-    createLink(composedV3FactoryInput({ definition: DEFINITIONS.link })),
+    createGears2Fsm({ definition: DEFINITIONS.gears2fsm }),
+  link: (): PlaybookRuntime => createLink({ definition: DEFINITIONS.link }),
 } as const;
 
 interface ArtifactCase {
@@ -613,7 +605,7 @@ describe('compiled meta-phase SLC boundary (phase-execution-26, phase-execution-
 
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'slc-meta-workspace-'));
-    // The composed-v3 host reads each request's definition before the
+    // The current host reads each request's definition before the
     // artifact loads and binds its exact bytes as the `definition` option
     // every compiled-execution bundle declares (DR-028).
     for (const name of ['text2gears.md', 'gears2fsm.md', 'link.md']) {
@@ -730,7 +722,7 @@ describe('compiled meta-phase SLC boundary (phase-execution-26, phase-execution-
         runRoot: root,
         player: idlePlayer,
         judge: rejectingJudge,
-        runtimeContract: 'composed-v3',
+        runtimeContract: 'current',
         loadFactory: async () => createLink as CompatiblePlaybookRuntimeFactory,
       });
 
@@ -748,7 +740,7 @@ describe('compiled meta-phase SLC boundary (phase-execution-26, phase-execution-
 
       expect(result.status).toBe('error');
       expect(result.diagnostics).toContain(
-        'compiled run failed: compiled composed-v3 callJudge port rejected without an error',
+        'compiled run failed: compiled current callJudge port rejected without an error',
       );
     },
   );
@@ -787,7 +779,7 @@ describe('compiled meta-phase SLC boundary (phase-execution-26, phase-execution-
         runRoot: root,
         player: idlePlayer,
         judge,
-        runtimeContract: 'composed-v3',
+        runtimeContract: 'current',
         loadFactory: async () => factory,
       });
 

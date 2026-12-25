@@ -13,6 +13,7 @@ import {
   checkPreparedTypeScript,
 } from './verify-typescript.js';
 import {
+  ARTIFACT_SCHEMA,
   loadFsmModule,
   loadLinkedModuleForVerification,
   resolveArtifactSchemaForVerification,
@@ -20,10 +21,8 @@ import {
 
 /** What a linked module must supply to the entry its source gets. */
 export interface EntryRequirements {
-  /** The entry is schema-3, so its factory must be compatible (self-hosting-23). */
-  schema3Factory: boolean;
-  /** Fresh output must export the validator; retained output may omit it. */
-  validator: 'required' | 'when-present';
+  /** The entry is current, so its factory must be compatible (self-hosting-23). */
+  currentFactory: boolean;
 }
 
 export const ENTRY_OPTIONS_CONTRACT = [
@@ -31,7 +30,7 @@ export const ENTRY_OPTIONS_CONTRACT = [
   '- export a public synchronous pure validateOptions(value: unknown): PlaybookRuntimeOptions function;',
   '- reuse that validator as the linked runtime spec snapshotOptions callback; normalize only absent undefined to an empty option slice, reject undeclared or invalid JSON options, and return the validated JSON snapshot;',
   '- preserve real source-required startup options; a required generated type alone does not establish that Boss-entry text is required before the first turn;',
-  '- validation must not construct or initialize the runtime or require live host capabilities.',
+  '- validation must not construct or initialize the runtime.',
 ].join('\n');
 
 async function loadLinked(opts: {
@@ -46,7 +45,7 @@ async function loadLinked(opts: {
 }
 
 /**
- * Refuses a linked factory a schema-3 entry cannot advertise (self-hosting-23).
+ * Refuses a linked factory a current entry cannot advertise (self-hosting-23).
  * The factory is the only evidence offered to the shared schema decision, so a
  * factory without `compat`, which that decision may read as historical, is
  * refused here.
@@ -62,18 +61,19 @@ export async function checkEntryFactory(opts: {
   } catch (error) {
     return [`entry compatibility contract: ${messageOf(error)}`];
   }
-  return resolveArtifactSchemaForVerification({ linked }).artifactSchema === 3
+  return resolveArtifactSchemaForVerification({ linked }).artifactSchema ===
+    ARTIFACT_SCHEMA
     ? []
     : [
-        'entry compatibility contract: the linked default factory must carry its own immutable compat record of exactly artifactSchema 3 and runtimeAbi 1; without it a host refuses the schema-3 entry this source gets',
+        `entry compatibility contract: the linked default factory must carry its own immutable compat record of exactly artifactSchema ${ARTIFACT_SCHEMA} and runtimeAbi 1; without it a host refuses the entry this source gets`,
       ];
 }
 
 /**
  * Type-checks an entry's prepared content at its intended path against the
  * actual linked factory, before anything is written there (self-hosting-25).
- * The option fallback of an entry without a linked validator is written for any
- * factory, so only this check shows whether the factory accepts it.
+ * A historical entry's own option allowlist is written for any factory, so only
+ * this check shows whether the factory accepts it.
  */
 export async function checkPreparedEntry(opts: {
   entryPath: string;
@@ -95,7 +95,7 @@ export async function checkPreparedEntry(opts: {
 }
 
 /** Capability detection, not a version, date, arity or option-schema inference. */
-export async function linkedOptionsValidator(opts: {
+async function linkedOptionsValidator(opts: {
   linkedPath: string;
   fsmPath: string;
 }): Promise<unknown> {
@@ -146,8 +146,6 @@ function plainJson(value: unknown, active = new Set<object>()): boolean {
 export async function checkEntryOptions(opts: {
   linkedPath: string;
   fsmPath: string;
-  /** Defaults to the fresh-output requirement. */
-  validator?: EntryRequirements['validator'];
   signal?: AbortSignal;
 }): Promise<string[]> {
   if (!existsSync(opts.linkedPath)) return []; // The generic target check owns absence.
@@ -159,11 +157,9 @@ export async function checkEntryOptions(opts: {
     return [`entry options contract: ${messageOf(error)}`];
   }
   if (candidate === undefined)
-    return opts.validator === 'when-present'
-      ? []
-      : [
-          'entry options contract: export public validateOptions(value: unknown), reusing the runtime option-snapshot validator',
-        ];
+    return [
+      'entry options contract: export public validateOptions(value: unknown), reusing the runtime option-snapshot validator',
+    ];
   const validate = candidate as (value: unknown) => unknown;
   const findings = new Set<string>();
   for (const value of [undefined, {}, null, [], true, 1, 'invalid']) {
@@ -199,7 +195,7 @@ export async function checkEntryOptions(opts: {
     const witness = join(dir, 'entry-options.ts');
     await writeFile(
       witness,
-      `import factory, { validateOptions } from ${JSON.stringify(resolve(opts.linkedPath))};\ntype Input = NonNullable<Parameters<typeof factory>[0]>;\nexport const validate: (value: unknown) => Input['configuredOptions'] = validateOptions;\n`,
+      `import factory, { validateOptions } from ${JSON.stringify(resolve(opts.linkedPath))};\ntype Input = NonNullable<Parameters<typeof factory>[0]>;\nexport const validate: (value: unknown) => Input = validateOptions;\n`,
     );
     const typed = await checkFsmTypeScript(witness, opts.signal, [
       opts.linkedPath,

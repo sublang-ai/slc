@@ -123,6 +123,20 @@ describe('local coverage on authored workflow declarations (verification-44)', (
   } },`;
   const states = opening + actorState('captain', "'#done'") + standardStates;
 
+  it('names the schema each disagreeing signal stands for', async () => {
+    const current = actorState('player', resultArm('approved'));
+    const historical = current
+      .replaceAll("'work'", "'again'")
+      .replace('work:', 'again:')
+      .replaceAll("role: 'writer'", "player: 'writer'");
+    const { findings } = await inspect(
+      machineSource('work', `${current}${historical}${standardStates}`),
+    );
+    expect(findings).toContain(
+      'artifact schema signals disagree (canonical role at work: 4, historical player at again: 1)',
+    );
+  });
+
   it('accepts nested eventless work without inventing an entry path or an interrupt surface', async () => {
     const { findings, information } = await inspect(
       machineSource('open', states, tracked),
@@ -513,6 +527,7 @@ function scriptSource(
   result: Record<string, string> = scripts,
   actualCommand = command,
   actor = 'script',
+  input = 'values: {}',
 ) {
   return machineSource(
     'script',
@@ -522,7 +537,7 @@ function scriptSource(
       meta: { playbook: { stateId: 'script' } },
       invoke: {
         src: ${JSON.stringify(actor)},
-        input: () => ({ stateId: 'script', sourceItem: 'TASK-1', command: ${JSON.stringify(actualCommand)}, result: ${JSON.stringify(result)} }),
+        input: () => ({ stateId: 'script', sourceItem: 'TASK-1', command: ${JSON.stringify(actualCommand)}, ${input}, result: ${JSON.stringify(result)} }),
         onDone: [${arms}],
         onError: 'failed',
       },
@@ -621,6 +636,40 @@ describe('closed script outcomes (verification-16 and verification-17)', () => {
       });
     },
   );
+
+  it('requires a kept output as a string and knows none where none is kept', async () => {
+    const stored = arm(
+      "event.output.guard === 'ok' && event.output.exitStatus === 0 && typeof event.output.stdout === 'string'",
+      'done',
+    );
+    const missing = arm("typeof event.output.stdout !== 'string'", 'failed');
+    const result = {
+      ok: `${scripts.ok} Output shall include \`log: <standard output>\`.`,
+      failed: scripts.failed,
+    };
+    const kept = (arms: string) =>
+      inspect(
+        scriptSource(
+          arms,
+          result,
+          command,
+          'script',
+          'values: {}, keepStdout: true',
+        ),
+        scriptGears.replace(scripts.ok, result.ok),
+      );
+    expect(await kept(`${stored}, ${nonzero}`)).toEqual({
+      findings: [],
+      information: [],
+    });
+    expect((await kept(`${missing}, ${stored}, ${nonzero}`)).findings).toEqual([
+      expect.stringMatching(/onDone arm 1 .*impossible/i),
+    ]);
+    expect(
+      (await inspect(scriptSource(`${stored}, ${nonzero}`), scriptGears))
+        .findings,
+    ).toContainEqual(expect.stringMatching(/result "ok".*no accepting/i));
+  });
 
   it('accepts a closed script outcome reached behind a context-dependent opening', async () => {
     const sourceText = scriptSource(`${zero}, ${special}, ${nonzero}`)

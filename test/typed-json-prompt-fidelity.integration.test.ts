@@ -157,7 +157,7 @@ export const _internal = {
 };
 function factory() { throw Error('Contract inspection must not construct a runtime'); }
 Object.defineProperty(factory, 'compat', {
-  value: Object.freeze({ artifactSchema: 3, runtimeAbi: 1 }),
+  value: Object.freeze({ artifactSchema: 4, runtimeAbi: 1 }),
   enumerable: true, writable: false, configurable: false,
 });
 export default factory;
@@ -224,7 +224,7 @@ function numericSources(lowFirst: boolean) {
         return composePlayerContinuation(input, text, resuming);
       }};
       function factory() { throw Error('Must not construct'); }
-      Object.defineProperty(factory, 'compat', { value: Object.freeze({ artifactSchema: 3, runtimeAbi: 1 }), enumerable: true });
+      Object.defineProperty(factory, 'compat', { value: Object.freeze({ artifactSchema: 4, runtimeAbi: 1 }), enumerable: true });
       export default factory;
     `,
   };
@@ -397,7 +397,7 @@ describe('typed JSON prompt fidelity through public artifact boundaries', () => 
       });
       const emittedSource = await readFile(emitted.path, 'utf8');
       expect(emittedSource).toContain('checkPromptComposition');
-      expect(emittedSource).toContain('artifactSchema: 3');
+      expect(emittedSource).toContain('artifactSchema: 4');
       expect(emittedSource).toContain('composePlayerPrompt');
       const valid = fault === '' || fault === 'unused-accessor';
       if (valid) expect(emitted.diagnostics).toEqual([]);

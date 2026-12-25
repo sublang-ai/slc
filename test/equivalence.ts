@@ -23,7 +23,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 import {
-  declaresComposedV3,
+  declaresCurrentContract,
   type PlaybookRuntimeDeclaration,
 } from '../src/runtime-contract.js';
 import {
@@ -146,8 +146,8 @@ export interface InterposedSchema3LinkedModule {
 }
 
 /** Reported when a schema-3 registry lacks schema-3 link-target evidence. */
-export const COMPOSED_V3_EVIDENCE_FINDING =
-  'composed-v3 requires schema-3 link-target evidence: an exact reviewed schema-3 provenance or an installed engine declaring RUNTIME_ABI 1 with artifact schema 3';
+export const CURRENT_EVIDENCE_FINDING =
+  'current requires schema-3 link-target evidence: an exact reviewed schema-3 provenance or an installed engine declaring RUNTIME_ABI 1 with artifact schema 3';
 const execFileAsync = promisify(execFile);
 const linkedFactoryCalls = new WeakMap<
   (...args: unknown[]) => unknown,
@@ -535,9 +535,9 @@ async function inspectRuntimeProfile(
   if (schemaResolution.findings.length > 0) {
     return { profile: null, findings };
   }
-  if (marker === 'composed-v3' && schemaResolution.artifactSchema !== 3) {
+  if (marker === 'current' && schemaResolution.artifactSchema !== 3) {
     findings.push(
-      `composed-v3 runtime marker conflicts with selected artifact schema ${schemaResolution.artifactSchema ?? 'unclassified'}`,
+      `current runtime marker conflicts with selected artifact schema ${schemaResolution.artifactSchema ?? 'unclassified'}`,
     );
     return { profile: null, findings };
   }
@@ -548,7 +548,7 @@ async function inspectRuntimeProfile(
     return { profile: null, findings };
   }
   if (schemaResolution.artifactSchema === 3) {
-    return inspectComposedV3Profile(linked, marker, options, findings);
+    return inspectCurrentProfile(linked, marker, options, findings);
   }
 
   if (typeof factory !== 'function') {
@@ -603,7 +603,7 @@ async function inspectRuntimeProfile(
   return { profile: null, findings };
 }
 
-async function inspectComposedV3Profile(
+async function inspectCurrentProfile(
   linked: Record<string, unknown>,
   marker: RuntimeContractProfile | undefined,
   options: RuntimeProfileOptions,
@@ -614,15 +614,15 @@ async function inspectComposedV3Profile(
   // RUNTIME_ABI 1 with artifact schema 3 whatever its release (DR-028).
   const declared =
     options.runtimeDeclaration !== undefined &&
-    declaresComposedV3(options.runtimeDeclaration);
+    declaresCurrentContract(options.runtimeDeclaration);
   if (
     artifactSchemaForPlaybookProvenance(options.provenance) !== 3 &&
     !declared
   ) {
-    findings.push(COMPOSED_V3_EVIDENCE_FINDING);
+    findings.push(CURRENT_EVIDENCE_FINDING);
     return { profile: null, findings };
   }
-  if (marker !== undefined && marker !== 'composed-v3') {
+  if (marker !== undefined && marker !== 'current') {
     findings.push(
       `${marker} runtime marker conflicts with schema-3 registry construction`,
     );
@@ -695,14 +695,14 @@ async function inspectComposedV3Profile(
     };
   }
 
-  const reason = await probeComposedV3Runtime(
+  const reason = await probeCurrentRuntime(
     registry.entry,
     registry.implementation,
     validatedOptions,
     linkedFactoryCalls.get(factory as (...args: unknown[]) => unknown),
   );
   if (reason !== '') {
-    findings.push(`composed-v3 runtime probe failed: ${reason}`);
+    findings.push(`current runtime probe failed: ${reason}`);
     return {
       profile: null,
       implementation: registry.implementation,
@@ -711,7 +711,7 @@ async function inspectComposedV3Profile(
     };
   }
   return {
-    profile: 'composed-v3',
+    profile: 'current',
     implementation: registry.implementation,
     validatedOptions,
     findings,
@@ -932,7 +932,7 @@ function schema3ConcurrentRoleSets(
   return sets;
 }
 
-async function probeComposedV3Runtime(
+async function probeCurrentRuntime(
   entry: Schema3Registry,
   implementation: 'shared-factory' | 'bespoke',
   validatedOptions: unknown,
@@ -943,7 +943,7 @@ async function probeComposedV3Runtime(
     await execFileAsync('git', ['init', '--quiet', root]);
     const worktree = await realpath(root);
     const gitDir = await realpath(join(root, '.git'));
-    return await driveComposedV3Runtime(
+    return await driveCurrentRuntime(
       entry,
       implementation,
       validatedOptions,
@@ -958,7 +958,7 @@ async function probeComposedV3Runtime(
   }
 }
 
-async function driveComposedV3Runtime(
+async function driveCurrentRuntime(
   entry: Schema3Registry,
   implementation: 'shared-factory' | 'bespoke',
   validatedOptions: unknown,
@@ -1048,7 +1048,7 @@ async function driveComposedV3Runtime(
     const handle = callable(runtime.handleBossInput, 'handleBossInput');
     callable(runtime.resumePlaybookCall, 'resumePlaybookCall');
     callable(runtime.dispose, 'dispose');
-    reason = inspectComposedV3OptionalSurface(runtime);
+    reason = inspectCurrentOptionalSurface(runtime);
     if (reason !== '') return reason;
 
     const ports = probePorts(true, () => {
@@ -1067,7 +1067,7 @@ async function driveComposedV3Runtime(
         text: 'SLC runtime contract profile probe',
         signal: new AbortController().signal,
       });
-      if (!isPlaybookRunResult(result, 'composed-v3')) {
+      if (!isPlaybookRunResult(result, 'current')) {
         reason = 'turn did not return a valid schema-3 structured result';
       }
     }
@@ -1185,7 +1185,7 @@ function observedOwnDataRecord(
   return record;
 }
 
-function inspectComposedV3OptionalSurface(
+function inspectCurrentOptionalSurface(
   runtime: Record<string, unknown>,
 ): string {
   const paired = (first: string, second: string): string => {
@@ -1620,7 +1620,7 @@ function isRuntimeContractProfile(
     value === 'legacy' ||
     value === 'session-v1' ||
     value === 'composed-v2' ||
-    value === 'composed-v3'
+    value === 'current'
   );
 }
 
@@ -1697,7 +1697,7 @@ export function playerLineSets(gears: string): Map<string, Set<string>> {
           ? `playbook-context:${item.playbookIdContext}:${item.textContext ?? ''}`
           : item.actor === 'captain'
             ? 'Captain'
-            : roleContract.generation === 'schema-3'
+            : roleContract.generation === 'current'
               ? `role:${canonicalRoleId(item.player)}`
               : item.player;
     let lines = sets.get(participant);
@@ -1799,7 +1799,7 @@ export async function checkPlaybookIntegrity(
   findings.push(...runtime.findings.map((finding) => `${label}: ${finding}`));
 
   if (
-    runtime.profile === 'composed-v3' &&
+    runtime.profile === 'current' &&
     typeof compiled.playbook === 'object' &&
     compiled.playbook !== null
   ) {
@@ -1829,7 +1829,7 @@ function schema3ClosureFindings(
   const source = inspectGearsRoleContract(compiled.gears);
   if (source.generation === 'schema-1') {
     findings.push(
-      'composed-v3 registry cannot close over a historical schema-1 Players declaration',
+      'current registry cannot close over a historical schema-1 Players declaration',
     );
   } else if (
     source.generation === 'unspecified' &&
@@ -1925,7 +1925,7 @@ function comparedRoleContract(
   profile: RuntimeCapabilityProfile | null,
 ): GearsRoleContract {
   const contract = inspectGearsRoleContract(gears);
-  return profile === 'composed-v3' && contract.generation === 'unspecified'
+  return profile === 'current' && contract.generation === 'unspecified'
     ? { ...contract, generation: 'schema-3' }
     : contract;
 }
@@ -1987,7 +1987,7 @@ export async function checkReferenceEquivalence(opts: {
       `runtime contract profiles differ: produced ${producedProfile ?? 'unrecognized'} vs reference ${referenceProfile ?? 'unrecognized'}`,
     );
   }
-  if (producedProfile === 'composed-v3' && referenceProfile === 'composed-v3') {
+  if (producedProfile === 'current' && referenceProfile === 'current') {
     if (producedRuntime.implementation !== referenceRuntime.implementation) {
       findings.push(
         `schema-3 runtime implementations differ: produced ${producedRuntime.implementation} vs reference ${referenceRuntime.implementation}`,
@@ -2018,7 +2018,7 @@ export async function checkReferenceEquivalence(opts: {
       `source contract generations differ: produced ${producedRoles.generation} vs reference ${referenceRoles.generation}`,
     );
   } else if (
-    producedRoles.generation === 'schema-3' &&
+    producedRoles.generation === 'current' &&
     (canonicalJson(producedRoles.roleIds) !==
       canonicalJson(referenceRoles.roleIds) ||
       canonicalJson(producedRoles.concurrentRoleSets) !==

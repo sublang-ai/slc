@@ -24,7 +24,7 @@ import {
 
 import { emitEntryModule } from '../src/entry-module.js';
 import {
-  declaresComposedV3,
+  declaresCurrentContract,
   type PlaybookRuntimeDeclaration,
 } from '../src/runtime-contract.js';
 import {
@@ -34,7 +34,7 @@ import {
   loadLinkedModuleForVerification,
 } from '../src/verify.js';
 import {
-  COMPOSED_V3_EVIDENCE_FINDING,
+  CURRENT_EVIDENCE_FINDING,
   checkPlaybookIntegrity,
   checkReferenceEquivalence,
   hasBossReplySurface,
@@ -81,7 +81,7 @@ const installedRuntimeDeclaration: PlaybookRuntimeDeclaration = {
 };
 const installedArtifactSchema =
   artifactSchemaForPlaybookProvenance(installedPlaybookProvenance) ??
-  (declaresComposedV3(installedRuntimeDeclaration) ? 3 : undefined);
+  (declaresCurrentContract(installedRuntimeDeclaration) ? 3 : undefined);
 
 /** Loads the immutable Playbook-4 schema-1 reference fixture. */
 async function loadReference(): Promise<CompiledPlaybook> {
@@ -1106,7 +1106,7 @@ describe('reference equivalence harness (verification-9)', () => {
         runtimeDeclaration: installedRuntimeDeclaration,
         registry: reference.registry,
       }),
-    ).toBe('composed-v3');
+    ).toBe('current');
     expect(await runtimeCapabilityProfile(reference.playbook)).toBeNull();
   });
 
@@ -1163,7 +1163,7 @@ describe('reference equivalence harness (verification-9)', () => {
     },
   );
 
-  it('recognizes shared and bespoke composed-v3 registries', async () => {
+  it('recognizes shared and bespoke current registries', async () => {
     for (const kind of ['shared-factory', 'bespoke'] as const) {
       const fixture = schema3Fixture({ kind });
 
@@ -1172,7 +1172,7 @@ describe('reference equivalence harness (verification-9)', () => {
           fixture.playbook,
           schema3ProfileOptions(fixture),
         ),
-      ).toBe('composed-v3');
+      ).toBe('current');
       expect(fixture.observations).toEqual({ turns: 1, disposals: 1 });
     }
   });
@@ -1198,7 +1198,7 @@ describe('reference equivalence harness (verification-9)', () => {
         artifactSchema: 3,
         registry: loaded.registry,
       }),
-    ).toBe('composed-v3');
+    ).toBe('current');
   });
 
   it('does not probe an unaccompanied exact schema-3 factory as composed-v2', async () => {
@@ -1231,7 +1231,7 @@ describe('reference equivalence harness (verification-9)', () => {
     };
 
     expect(await checkPlaybookIntegrity('unaccompanied', compiled)).toContain(
-      `unaccompanied: ${COMPOSED_V3_EVIDENCE_FINDING}`,
+      `unaccompanied: ${CURRENT_EVIDENCE_FINDING}`,
     );
   });
 
@@ -1278,7 +1278,7 @@ describe('reference equivalence harness (verification-9)', () => {
     });
 
     expect(findings).toContain(
-      'runtime contract profiles differ: produced unrecognized vs reference composed-v3',
+      'runtime contract profiles differ: produced unrecognized vs reference current',
     );
   });
 
@@ -1297,7 +1297,7 @@ describe('reference equivalence harness (verification-9)', () => {
         fixture.playbook,
         schema3ProfileOptions(fixture),
       ),
-    ).toBe('composed-v3');
+    ).toBe('current');
   });
 
   it('accepts a host-supported optional schema-3 registry summary policy', async () => {
@@ -1313,7 +1313,7 @@ describe('reference equivalence harness (verification-9)', () => {
         fixture.playbook,
         schema3ProfileOptions(fixture),
       ),
-    ).toBe('composed-v3');
+    ).toBe('current');
   });
 
   it('accepts the session host’s two repository entry modes', async () => {
@@ -1327,7 +1327,7 @@ describe('reference equivalence harness (verification-9)', () => {
         fixture.playbook,
         schema3ProfileOptions(fixture),
       ),
-    ).toBe('composed-v3');
+    ).toBe('current');
   });
 
   it.each([
@@ -1419,7 +1419,7 @@ describe('reference equivalence harness (verification-9)', () => {
     expect(fixture.observations).toEqual({ turns: 0, disposals: 0 });
   });
 
-  it('initializes but does not drive a role-bearing composed-v3 registry', async () => {
+  it('initializes but does not drive a role-bearing current registry', async () => {
     const fixture = schema3Fixture({
       kind: 'shared-factory',
       roles: ['worker'],
@@ -1430,7 +1430,7 @@ describe('reference equivalence harness (verification-9)', () => {
         fixture.playbook,
         schema3ProfileOptions(fixture),
       ),
-    ).toBe('composed-v3');
+    ).toBe('current');
     expect(fixture.observations).toEqual({ turns: 0, disposals: 1 });
   });
 
@@ -1489,7 +1489,7 @@ describe('reference equivalence harness (verification-9)', () => {
           'wiring',
           withSchema3Runtime(syntheticSchema3Compilation(), fixture),
         ),
-      ).toContain(`wiring: composed-v3 runtime probe failed: ${diagnostic}`);
+      ).toContain(`wiring: current runtime probe failed: ${diagnostic}`);
       expect(fixture.observations).toEqual({ turns: 0, disposals: 0 });
     },
   );
@@ -1518,7 +1518,7 @@ describe('reference equivalence harness (verification-9)', () => {
         provenance: playbook10Provenance,
         registry: fixture.registry,
       }),
-    ).toBe('composed-v3');
+    ).toBe('current');
     expect(fixture.observations).toEqual({ turns: 1, disposals: 1 });
   });
 
@@ -1707,7 +1707,7 @@ describe('reference equivalence harness (verification-9)', () => {
     );
   });
 
-  it('rejects a composed-v3 registry mixed with the historical schema-1 closure', async () => {
+  it('rejects a current registry mixed with the historical schema-1 closure', async () => {
     const historical = historicalSchema1Compilation();
     const fixture = schema3Fixture({
       kind: 'shared-factory',
@@ -1760,7 +1760,7 @@ describe('reference equivalence harness (verification-9)', () => {
       ),
     ),
   )(
-    'rejects a composed-v3 %s versus historical %s profile pair',
+    'rejects a current %s versus historical %s profile pair',
     async (kind, historicalProfile) => {
       const reference = historicalSchema1Compilation();
       const schema3 = syntheticSchema3Compilation();
@@ -1774,7 +1774,7 @@ describe('reference equivalence harness (verification-9)', () => {
       });
 
       expect(findings).toContain(
-        `runtime contract profiles differ: produced composed-v3 vs reference ${historicalProfile}`,
+        `runtime contract profiles differ: produced current vs reference ${historicalProfile}`,
       );
     },
   );
@@ -1795,7 +1795,7 @@ describe('reference equivalence harness (verification-9)', () => {
         fixture.playbook,
         schema3ProfileOptions(fixture, configuredOptions),
       ),
-    ).toBe('composed-v3');
+    ).toBe('current');
     expect(configuredOptions).toEqual({ mode: 'strict' });
   });
 
@@ -1850,7 +1850,7 @@ describe('reference equivalence harness (verification-9)', () => {
         },
         registry: fixture.registry,
       }),
-    ).toBe('composed-v3');
+    ).toBe('current');
     // ... but not through a declaration of another ABI or without schema 3.
     expect(
       await runtimeCapabilityProfile(fixture.playbook, {
@@ -2026,7 +2026,7 @@ describe('reference equivalence harness (verification-9)', () => {
           withSchema3Runtime(syntheticSchema3Compilation(true), fixture),
         ),
       ).toContain(
-        'drifted: composed-v3 runtime probe failed: linked factory did not receive live host capabilities by exact identity',
+        'drifted: current runtime probe failed: linked factory did not receive live host capabilities by exact identity',
       );
       expect(fixture.observations).toEqual({ turns: 0, disposals: 0 });
     },
@@ -2054,7 +2054,7 @@ describe('reference equivalence harness (verification-9)', () => {
         { configuredOptions: { mode: 'strict' } },
       ),
     ).toContain(
-      'drifted: composed-v3 runtime probe failed: linked factory did not receive validated options by exact identity',
+      'drifted: current runtime probe failed: linked factory did not receive validated options by exact identity',
     );
     expect(fixture.observations).toEqual({ turns: 0, disposals: 0 });
   });
@@ -2126,7 +2126,7 @@ describe('reference equivalence harness (verification-9)', () => {
         fixture.playbook,
         schema3ProfileOptions(fixture),
       ),
-    ).toBe('composed-v3');
+    ).toBe('current');
     expect(adoptionCalls).toBe(0);
     expect(controlCalls).toBe(0);
     expect(unresolvedInspections).toBe(1);
@@ -2211,7 +2211,7 @@ describe('reference equivalence harness (verification-9)', () => {
         fixture.playbook,
         schema3ProfileOptions(fixture),
       ),
-    ).toBe('composed-v3');
+    ).toBe('current');
   });
 
   it('recognizes a branch-local structured Boss-reply wait surface', () => {
@@ -2340,7 +2340,7 @@ Captain shall prompt Reviewer:
     'reads whole script commands apart from the role declaration %j',
     (declaration) => {
       const gears = `${declaration}### FLOW-1\n\nCaptain shall run:\n> printf 'a\n>\n>   \\<b\\>'\n`;
-      expect(scriptCommands(gears)).toEqual(["printf 'a\n\n  \\<b\\>'"]);
+      expect(scriptCommands(gears)).toEqual(["printf 'a\n\n  <b>'"]);
       expect([...playerLineSets(gears)]).toEqual([]);
     },
   );
@@ -2380,7 +2380,7 @@ Captain shall prompt Reviewer:
     ])
       expect(await differences(produced, reference)).toHaveLength(1);
     expect(
-      await differences(withScripts('cat \\<in\\>'), withScripts('cat <in>')),
+      await differences(withScripts('test a \\> b'), withScripts('test a > b')),
     ).toHaveLength(1);
   });
 

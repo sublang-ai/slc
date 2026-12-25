@@ -96,7 +96,7 @@ describe('Source-fidelity conservation check (verification-25, verification-26)'
     },
   );
 
-  it.each(['code', 'review', 'decide', 'dev', 'branch', 'pr'])(
+  it.each(['code', 'review', 'decide', 'dev', 'branch'])(
     'reports no finding for the maintained %s pair',
     (name) => {
       const { source, gears } = maintained(name);
@@ -104,7 +104,23 @@ describe('Source-fidelity conservation check (verification-25, verification-26)'
     },
   );
 
-  it('reports no finding for a plain-prose Source that authors no fragment', () => {
+  it('refuses the scripts an optimize pass derived, and nothing else, in the maintained pr pair', () => {
+    // Its Source quotes the commands without marking them, so each is a prompt
+    // the package dropped as well as a script the Source never stated.
+    const { source, gears } = maintained('pr');
+    expect(checkSourceGearsContract(source, gears)).toEqual([
+      ...[2, 4, 5, 6, 7].map(
+        (item) =>
+          `pr-${item}: is a script item, but the source marks no such command`,
+      ),
+      ...[68, 463, 327, 678, 899].map(
+        (line) =>
+          `source prompt fragment at line ${line} was dropped or changed`,
+      ),
+    ]);
+  });
+
+  it('refuses only the derived script of a plain-prose Source that authors no fragment', () => {
     const source = read(join(repoRoot, 'demo', 'workflow.txt'));
     const gears = read(
       join(
@@ -118,7 +134,9 @@ describe('Source-fidelity conservation check (verification-25, verification-26)'
 
     expect(sourcePromptFragments(source)).toEqual([]);
     expect(parseGearsContract(gears).length).toBeGreaterThan(0);
-    expect(checkSourceGearsContract(source, gears)).toEqual([]);
+    expect(checkSourceGearsContract(source, gears)).toEqual([
+      'WORKFLOW-1: is a script item, but the source marks no such command',
+    ]);
   });
 
   it.each([
@@ -650,12 +668,12 @@ When a fabricated condition holds, Captain shall prompt Coder:
         ]);
       });
 
-      it('holds a script item to Source order', () => {
+      it('holds a script item to its command, never to a prompt layout', () => {
         // Shell text the pass never moves: its `>`-leading line truncates the
         // report the next line appends to, so the order is the behavior.
         const source = [
           ...FLOW_HEAD,
-          'When step 1 starts, Captain shall run exactly the following commands:',
+          'When step 1 starts, Captain runs (`$`):',
           '',
           '> > report.txt',
           '>',
@@ -672,12 +690,9 @@ When a fabricated condition holds, Captain shall prompt Coder:
         expect(parseGearsContract(script(commands))[0].script).toBe(true);
         expect(checkSourceGearsContract(source, script(commands))).toEqual([]);
         expect(checkSourceGearsContract(source, script(reordered))).toEqual([
-          'source prompt fragment at line 9 was dropped or changed',
+          'source command at line 9 is not the whole blockquote of a `Captain shall run:` item',
+          'FLOW-1: is a script item, but the source marks no such command',
         ]);
-        // The same layout in a prompted item is a prefix-first prompt.
-        expect(checkSourceGearsContract(source, oneItem(reordered))).toEqual(
-          [],
-        );
       });
 
       it("holds an instruction's interior blank lines exact and accepts the pass's one where a block stood", () => {
@@ -1166,8 +1181,8 @@ When a fabricated condition holds, Captain shall prompt Coder:
     const gears = (acting: string, lines: string) =>
       `### PR-3\n\nWhen the checks fail, Captain shall call playbook \`code\`:\n\n> > Pull request: <pull-request-url>\n\n### PR-4\n\n${acting}\n\n${lines}\n\n${results}\n`;
 
-    // Before the optimize pass the item is Captain's own work; after it, a
-    // script. Both carry the Source's line, so neither owes a quote marker.
+    // Unmarked, the command is Captain's own work: the item carries the
+    // Source's line, so it owes no quote marker.
     expect(
       checkSourceGearsContract(
         source,
@@ -1177,13 +1192,6 @@ When a fabricated condition holds, Captain shall prompt Coder:
         ),
       ),
     ).toEqual([]);
-    expect(
-      checkSourceGearsContract(
-        source,
-        gears('When `code` succeeds, Captain shall run:', command),
-      ),
-    ).toEqual([]);
-
     // A line the compiler composed still owes the marker.
     expect(
       checkSourceGearsContract(
@@ -1198,7 +1206,7 @@ When a fabricated condition holds, Captain shall prompt Coder:
       'PR-4: relayed player field pullRequestUrl lacks a literal quote marker',
     ]);
 
-    const fragmentFree = `${gears('When `code` succeeds, Captain shall run:', command)}\n### PR-99\n\nWhen publication finishes, Captain shall prompt Coder:\n\n> Report the result for <pull-request-url>.\n`;
+    const fragmentFree = `${gears('When `code` succeeds, Captain shall publish the fix by running exactly the following command:', command)}\n### PR-99\n\nWhen publication finishes, Captain shall prompt Coder:\n\n> Report the result for <pull-request-url>.\n`;
     expect(checkSourceGearsContract(source, fragmentFree)).toEqual([
       'PR-99: relayed player field pullRequestUrl lacks a literal quote marker',
     ]);

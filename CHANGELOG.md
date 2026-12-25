@@ -21,8 +21,25 @@ and this project adheres to
   it names the pass's own source, and where the run of a pass checked
   against another file fails, the failure report names that file.
 
+- A Source's stated commands and delivery milestones are checked from end to
+  end. A command is a blockquote whose paragraph is marked (`$`); the marked
+  paragraph may name a placeholder for what the command prints. A malformed
+  command or milestone marker is refused with its Source line before any
+  agent runs.
+
 ### Changed
 
+- A script step comes only from a command the Source states. A script item
+  derived from prose, as the optimize pass wrote it, is refused, and so is an
+  FSM script state that does not hand over its command's placeholders as
+  `values`: compile such an artifact again.
+- Compiled playbooks carry Playbook artifact schema 4 in place of 3. Their
+  factory takes the configured options alone, a script step runs in the
+  session's working directory, and an emitted entry accepts no `cwd` option of
+  its own. Every linked module of a source that declares `Roles:` or no roles
+  exports `validateOptions`; a retained one that does not is refused.
+  Artifacts of schema 3 must be compiled again. To keep them, stay on SLC
+  0.25 with Playbook 21.
 - Releases start from a dispatched workflow instead of a pushed tag. The tag
   is created only after the full checks pass, and npm receives the package
   they checked.

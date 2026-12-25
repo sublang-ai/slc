@@ -904,8 +904,8 @@ for (const title of [
   'accepts each matching exact runtime contract profile',
   'distinguishes unmarked legacy and session-v1 init boundaries',
   'supplies the exact six-port composed-v2 probe boundary',
-  'recognizes shared and bespoke composed-v3 registries',
-  'initializes but does not drive a role-bearing composed-v3 registry',
+  'recognizes shared and bespoke current registries',
+  'initializes but does not drive a role-bearing current registry',
   'compares matching nonempty validated schema-3 option slices',
 ]) {
   requireTestCase(equivalenceSource, 'runtime-profile fixture', title);
@@ -914,9 +914,9 @@ for (const title of [
   'maps nested parallel captain work and a playbook actor',
   'adds recursive topology and playbook bindings only for a structured machine',
   'captures prompt contracts from nested parallel leaves',
-  'validates schema-3 Roles and concurrent role sets',
+  'validates current Roles and concurrent role sets',
   'accepts a controller decision state without needsBossReply',
-  'resolves schema-3 prompt identity through the canonical role',
+  'resolves current prompt identity through the canonical role',
 ]) {
   requireTestCase(verificationSource, 'structured-verification fixture', title);
 }
@@ -946,8 +946,8 @@ requireTestCase(
 );
 requireTestCase(
   compiledExecutorSource,
-  'composed-v3 phase-host fixture',
-  'constructs and drives the exact roleless composed-v3 phase-host boundary',
+  'current phase-host fixture',
+  'constructs and drives the exact roleless current phase-host boundary',
 );
 
 // One locked Playbook set (continuous-integration-4): the exact release the

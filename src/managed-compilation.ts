@@ -28,6 +28,7 @@ import { artifactDir, parseSource } from './artifacts.js';
 import { parseInvocation } from './invocation.js';
 import { loadPipeline, resolvePipeline } from './pipeline.js';
 import { defaultPlaybookLinkTarget } from './resolver.js';
+import { ARTIFACT_SCHEMA } from './verify.js';
 import { isolatedCheck } from './isolated-check.js';
 import { compilationAudit, auditEvent } from './compilation-audit.js';
 import {
@@ -389,7 +390,7 @@ export async function managedCompilation(
                   playbook: environment.playbook,
                   xstate: environment.xstate,
                   runtimeAbi: environment.runtimeAbi,
-                  artifactSchema: 3,
+                  artifactSchema: ARTIFACT_SCHEMA,
                 },
                 inputs,
                 files,

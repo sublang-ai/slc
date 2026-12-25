@@ -33,7 +33,6 @@ import { relayFsm, relayGears } from './fixtures/local-relay-artifact.js';
 import {
   HISTORICAL_DECLARATION,
   type RolelessDeclaration,
-  requiredOptionLinked,
   rolelessFsm,
   rolelessGears,
   rolelessLinked,
@@ -274,7 +273,7 @@ export function validateOptions(options: unknown) {
 }
 export default createXStatePlaybookRuntime(relayMachine, {
   label: 'Review relays',
-  compat: { artifactSchema: 3, runtimeAbi: 1 },
+  compat: { artifactSchema: 4, runtimeAbi: 1 },
   snapshotOptions: validateOptions,
   machineInput: () => ({}),
   entryEvent: { type: 'CALL_DYNAMIC', textField: 'receipt' },
@@ -394,17 +393,17 @@ export default createXStatePlaybookRuntime(relayMachine, {
       const actual = (await import(entry)).default;
       expect(actual).toMatchObject({
         intent: 'Probe — Run the probe command, then finish.',
-        artifactSchema: 3,
+        artifactSchema: 4,
         runtimeProfile: {
           kind: 'shared-factory',
-          compat: { artifactSchema: 3, runtimeAbi: 1 },
+          compat: { artifactSchema: 4, runtimeAbi: 1 },
         },
         concurrentRoleSets: [],
         requiredRoleIds: [],
       });
       const statuses = await runRolelessEntry(actual, cwd);
       expect(statuses).toContain('Executed script for probe (exit 0).');
-      expect(statuses).toContain('◇ /flow finished');
+      expect(statuses.at(-1)).toBe('terminal');
     }
     await expect(
       access(join(root, 'config', 'slc', 'config.yaml')),
@@ -453,7 +452,7 @@ export default createXStatePlaybookRuntime(relayMachine, {
     ),
     ['a schema-1 factory', '', schema1Linked] as const,
   ])(
-    'refuses %s for a schema-3 entry before derived writes under %j (completion-7)',
+    'refuses %s for a current entry before derived writes under %j (completion-7)',
     async (_case, declaration, linked) => {
       const inputsKept = await rolelessFixture(declaration, linked);
       const result = await invoke();
@@ -465,48 +464,40 @@ export default createXStatePlaybookRuntime(relayMachine, {
     },
   );
 
-  it.each([
-    ['no', ''],
-    ['an empty', 'Roles:\n\n'],
-  ] as const)(
-    'refuses an option fallback its factory cannot take, under %s role declaration, and changes no derived file (completion-7)',
-    async (_case, declaration) => {
-      await rolelessFixture(declaration, requiredOptionLinked);
-      const completed = await invoke();
-      expect(completed.ok, completed.stderr).toBe(true);
-      const support = join(bundle, '.slc-verify');
-      const derived = [
-        join(cwd, 'flow.mjs'),
-        ...(await readdir(bundle))
-          .filter((file) => file.endsWith('.test.ts'))
-          .map((file) => join(bundle, file)),
-        ...(await readdir(support)).map((file) => join(support, file)),
-      ];
-      const state = () =>
-        Promise.all(
-          derived.map(async (file) => [
-            file,
-            (await stat(file)).mtimeMs,
-            await readFile(file, 'utf8'),
-          ]),
-        );
-      const before = await state();
-      expect(before.length).toBeGreaterThan(5);
-      const linked = withPrivateValidator(requiredOptionLinked);
-      await writeFile(join(bundle, 'flow.playbook.ts'), linked);
-
-      const result = await invoke();
-      expect(result.ok, result.stderr).toBe(false);
-      expect(result.stdout).toBe('');
-      expect(result.stderr).toContain('entry type contract:');
-      expect(result.stderr).toContain('TS2741');
-      expect(await state()).toEqual(before);
-      expect(await readFile(join(bundle, 'flow.playbook.ts'), 'utf8')).toBe(
-        linked,
+  it('refuses a retained link without a public validator, and changes no derived file (completion-7)', async () => {
+    await rolelessFixture('', rolelessLinked);
+    const completed = await invoke();
+    expect(completed.ok, completed.stderr).toBe(true);
+    const support = join(bundle, '.slc-verify');
+    const derived = [
+      join(cwd, 'flow.mjs'),
+      ...(await readdir(bundle))
+        .filter((file) => file.endsWith('.test.ts'))
+        .map((file) => join(bundle, file)),
+      ...(await readdir(support)).map((file) => join(support, file)),
+    ];
+    const state = () =>
+      Promise.all(
+        derived.map(async (file) => [
+          file,
+          (await stat(file)).mtimeMs,
+          await readFile(file, 'utf8'),
+        ]),
       );
-    },
-    60_000,
-  );
+    const before = await state();
+    expect(before.length).toBeGreaterThan(5);
+    const linked = withPrivateValidator(rolelessLinked);
+    await writeFile(join(bundle, 'flow.playbook.ts'), linked);
+
+    const result = await invoke();
+    expect(result.ok, result.stderr).toBe(false);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('export public validateOptions');
+    expect(await state()).toEqual(before);
+    expect(await readFile(join(bundle, 'flow.playbook.ts'), 'utf8')).toBe(
+      linked,
+    );
+  }, 60_000);
 
   it('refuses declared players that collide by case as an artifact failure (completion-7, compiler-10)', async () => {
     const inputsKept = await rolelessFixture(
@@ -542,22 +533,6 @@ export default createXStatePlaybookRuntime(relayMachine, {
     const entry = (await import(join(cwd, 'flow.mjs'))).default;
     expect(entry.requiredRoleIds).toEqual(['Writer']);
     expect(entry).not.toHaveProperty('artifactSchema');
-    await inputsKept();
-  });
-
-  it('keeps the option fallback of a compatible roleless bundle without a public validator (completion-6)', async () => {
-    const inputsKept = await rolelessFixture(
-      '',
-      withPrivateValidator(rolelessLinked),
-    );
-    const result = await invoke();
-    expect(result.ok, result.stderr).toBe(true);
-    const entry = (await import(join(cwd, 'flow.mjs'))).default;
-    expect(entry.artifactSchema).toBe(3);
-    expect(entry.validateOptions({ cwd })).toEqual({ cwd });
-    expect(() => entry.validateOptions({ other: 'x' })).toThrow(
-      'unknown option',
-    );
     await inputsKept();
   });
 
@@ -685,7 +660,7 @@ export function validateOptions(options: unknown) {
 }
 export default createXStatePlaybookRuntime(captainMachine, {
   label: 'Captain',
-  compat: { artifactSchema: 3, runtimeAbi: 1 },
+  compat: { artifactSchema: 4, runtimeAbi: 1 },
   snapshotOptions: validateOptions,
   machineInput: () => ({ enabledPlaybooks: [] }),
   entryEvent: { type: 'BOSS_TURN', textField: 'bossText' },
@@ -1047,8 +1022,8 @@ export default createXStatePlaybookRuntime(captainMachine, {
       await writeFile(
         linked,
         (await readFile(linked, 'utf8')).replace(
-          'artifactSchema: 3, runtimeAbi: RUNTIME_ABI',
-          'artifactSchema: 3, runtimeAbi: 999',
+          'artifactSchema: 4, runtimeAbi: RUNTIME_ABI',
+          'artifactSchema: 4, runtimeAbi: 999',
         ),
       );
     const result = await invoke();

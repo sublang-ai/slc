@@ -23,9 +23,9 @@ through it. Why compile prose instead of prompting with it:
   read and edit: the normalized text, one testable "shall" item per
   behavior, the state machine itself. The compiler also emits tests
   binding its output back to the spec.
-- **Cheaper and safer by optimization.** Steps that need no judgment are
-  rewritten at compile time into plain shell commands — no LLM call, no
-  hallucination.
+- **Cheaper and safer where no judgment is needed.** A command your workflow
+  states, in a blockquote its paragraph marks with (`$`), runs as a plain
+  shell step — no LLM call, no hallucination.
 - **Your agents, per role.** Compilation and execution run through the
   agent CLIs you already use — Claude Code, Codex, and OpenCode —
   selectable per role, with an optional
