@@ -145,7 +145,6 @@ import {
   checkSourceForm,
   checkSourceGearsContract,
   checkSourceRoles,
-  checkSourceReturnContracts,
 } from './verify-source.js';
 import { checkFsmTypeScript } from './verify-typescript.js';
 import { isolatedCheck } from './isolated-check.js';
@@ -1742,17 +1741,13 @@ async function sourceFidelityFindings(
     return [];
   }
   try {
-    const findings = [
-      ...checkSourceGearsContract(sourceText, gearsText),
-      ...checkSourceReturnContracts(sourceText, gearsText),
-    ];
+    const findings = checkSourceGearsContract(sourceText, gearsText);
     await auditEvent('source-gears-check', {
       source,
       target,
       sourceDigest: hashBytes(Buffer.from(sourceText)),
       targetDigest: hashBytes(Buffer.from(gearsText)),
-      method:
-        'deterministic authored fragments and explicit terminal-return spans',
+      method: 'deterministic authored fragments',
       findings,
     });
     return findings;

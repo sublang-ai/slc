@@ -23,7 +23,7 @@ Until then the repository's own schema-3 artifacts cannot run on that engine, an
 ## Tasks
 
 1. [ ] Decide in a record of its own whether SLC runs the Source checker a pipeline supplies, and how the reading of [DR-055](../decisions/055-mixed-source-prompt-fidelity.md) and the standalone checks carry over.
-2. [ ] Raise the dependency and the peer, copy the definitions and their published inputs byte for byte, and remove `pipelines/playbook/optimize.md` [[self-hosting-11](../packages/self-hosting.md#self-hosting-11)].
+2. [ ] Raise the dependency and the peer, copy the definitions and their published inputs byte for byte, and remove what that release no longer carries: `pipelines/playbook/optimize.md`, and `pipelines/playbook/workflow-contracts.json`, which also leaves every closure in `slc.pin-inputs.json` and `slc.pins.json` [[self-hosting-11](../packages/self-hosting.md#self-hosting-11)].
 3. [ ] Compile the three phase bundles from those definitions through agents, since each links against the former factory, and regenerate the pins.
 4. [ ] Recompile both demo references and bring `demo/` to the configured options alone.
 5. [ ] Move what models the whole host: `test/equivalence.ts` with its acceptance test, `test/schema-3-consumer.test.ts` with its fixtures, `test/controller-contract-producer.test.ts`, `test/controller-contract-emission.test.ts`, `test/demo-onboarding.test.mjs`, `scripts/workflow-acceptance/`, `scripts/verify-ci-workflow.mjs` and `scripts/test-package.mjs`.

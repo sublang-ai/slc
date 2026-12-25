@@ -448,15 +448,6 @@ Where a new or changed registry entry has passed typing and import checks, when 
 - report a concrete constructor, initializer or disposal failure as an artifact finding, and unavailable required fixture data or unsupported safe initialization as unverified rather than silently omitting the probe or declaring Source invalid;
 - retain the current entry/runtime identity, options provenance, ordered lifecycle observations and final result, allowing a previous pass only while those checked identities remain unchanged ([DR-068](../decisions/068-standalone-compilation-environment.md)).
 
-### verification-81
-
-Where Source requires terminal returns, when SLC accepts text2gears output, it shall require a Source-aware return-contract check before any GEARS consumer:
-
-- correlate each Source-required returned value and its condition with a GEARS workflow-output obligation and, where it consumes an acting result, a declared producer field with the correct value ownership;
-- check actual Source and GEARS bytes, preserve source spans and item references in findings, and mechanically validate the resulting field declarations and bindings rather than accepting a Coder's success statement alone;
-- return the concrete omission to the producer through bounded correction, or stop at that producer boundary with an artifact finding; ambiguity or an unsupported semantic determination remains clarification or unverified evidence, never a claim of complete mechanical understanding of arbitrary natural language;
-- record the check operation and whether evidence came from deterministic parsing or Source-aware judgment, retaining the existing bounded correction policy [[phase-execution-56](phase-execution.md#phase-execution-56)].
-
 ### verification-83
 
 Where a planned invocation will execute an Agent-backed phase, when SLC prepares that invocation, it shall preflight the compiler-owned TypeScript/Node checking tools, selected runtime environment, and actual Coder and configured Reviewer SDK/native-runtime readiness through the compiler's own Cligent before the first phase call ([DR-072](../decisions/072-cligent-host-dependencies.md)):
@@ -483,17 +474,6 @@ When a verification caller supplies `machineInput` independently of the artifact
 ### verification-80
 
 Where the installed compiler receives entries that import successfully but fail in construction, initialization or disposal, plus entries with optional and genuinely required startup options, when full compilation, completion and unchanged reuse run, the integration suite shall verify mandatory current-identity lifecycle acceptance, no success after a failed or omitted probe, no invented required value, distinct unverified fixture absence, no business execution, and fresh checking after artifact or runtime changes [[verification-79](#verification-79)].
-
-### verification-82
-
-Where an explicit-return workflow fixture and its produced GEARS are supplied through the installed compiler, when the producer boundary is exercised with complete and deliberately omitted contracts, the integration suite shall verify these outcomes [[verification-81](#verification-81)]:
-
-| Candidate | Outcome |
-| --- | --- |
-| Source requires a success message and a failure reason under distinct conditions; GEARS preserves both obligations and producer fields | Producer acceptance, with no added acting step or invented result field. |
-| GEARS omits the terminal-return obligation, its consumed producer field, or one Source-required return condition | Finding at text2gears, followed by bounded producer correction or failure before optimize, gears2fsm or link; a downstream link failure alone does not satisfy this test. |
-| Coder says verification passed while the explicit fixture's actual contract is incomplete | No producer acceptance based on that assertion. |
-| The checker cannot establish a Source-to-GEARS correspondence | Honest clarification or unverified result, with no arbitrary-natural-language completeness claim. |
 
 ### Reference acceptance
 

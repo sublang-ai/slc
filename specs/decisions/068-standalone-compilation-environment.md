@@ -5,7 +5,7 @@
 
 ## Status
 
-Accepted (2026-11-17).
+Accepted (2026-11-17); revised (2026-12-25).
 Amends [DR-009](009-slc-playbook-pipeline-compilation.md), [DR-014](014-cwd-output-invocation-defaults-entry-emission.md), [DR-039](039-strict-fsm-boundary.md), [DR-061](061-consumer-supplied-playbook.md).
 Amended by [DR-071](071-fsm-coverage-scope.md), [DR-072](072-cligent-host-dependencies.md).
 
@@ -24,7 +24,7 @@ Agent-selected verification commands have treated missing ambient declarations a
 - Record that pair, compiler and source identities, compatibility, module formats, and entry location in a versioned build manifest; environment changes invalidate unchecked reuse.
 - Emit a real JavaScript `.mjs` entry for new workflows; preserve historical `.ts` artifact consumption without introducing another compilation mode.
 - Extend compiler-owned strict verification from FSM roots to linked and emitted entry modules; check changed revisions in fresh execution contexts and require safe entry initialization/disposal before acceptance.
-- Distinguish environment failure, established artifact defects, and missing evidence. Required load and initialization checks still need evidence before acceptance. Coverage gaps remain informational under [DR-071](071-fsm-coverage-scope.md). Check known return-contract omissions at the producing GEARS boundary.
+- Distinguish environment failure, established artifact defects, and missing evidence. Required load and initialization checks still need evidence before acceptance. Coverage gaps remain informational under [DR-071](071-fsm-coverage-scope.md).
 - Keep phase commands, input/output identities, timing, exit status, reuse decisions, and final gate evidence inspectable, without making compiler archives required for runtime loading.
 - Locate managed manifests through explicit entry metadata, reject a lost managed manifest without legacy downgrade, preserve the existing already-in-artifact layout, and add no blanket `-o` directory restriction.
 - Verify packed global installations with separate real Codex and Claude cold-generation samples and an independent reuse check; retain each sampled outcome without claiming all natural-language generation is stable.
@@ -61,3 +61,4 @@ The compiler's own TypeScript, Node typings, and Agent SDKs remain distinct from
 The new entry extension requires coordinated SLC entry emission and Playbook loading support; adaptation or release gates for the separate `spex-playbook` Skill are outside this change.
 Runtime links are machine-local and can require compatible repair or recompilation after global upgrades; portable dependency bundles are outside this change.
 Extra local checks add bounded work and may expose real defects earlier, but neither SDK inclusion nor deterministic checking guarantees AI generation success or business-result quality.
+Under [DR-003](003-slc-phase-execution.md), SLC does not infer a workflow's returns from its Source's prose, so a dropped return obligation is no longer caught at the text-to-GEARS boundary.

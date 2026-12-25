@@ -40,6 +40,9 @@ and this project adheres to
   exports `validateOptions`; a retained one that does not is refused.
   Artifacts of schema 3 must be compiled again. To keep them, stay on SLC
   0.25 with Playbook 21.
+- SLC no longer reads "return" followed by a word in a Source, in English or
+  Chinese, as a promised terminal return. Such findings stopped compiles over
+  prose that promised none.
 - Releases start from a dispatched workflow instead of a pushed tag. The tag
   is created only after the full checks pass, and npm receives the package
   they checked.
