@@ -1476,13 +1476,9 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
     }
   });
 
-  it('retains the last accepted build after conformance failure and retries the changed source', async () => {
+  it('keeps the accepted bundle after conformance failure and retries the changed source from its first phase', async () => {
     const initial = await runSlc(['playbook', source], deps());
     expect(initial.ok).toBe(true);
-    const acceptedHistory = await readFile(
-      join(artDir, '.slc', 'latest'),
-      'utf8',
-    );
     const acceptedEntry = await readFile(join(work, 'code.mjs'), 'utf8');
     await writeFile(source, `${await readFile(source, 'utf8')}\nChanged.\n`);
     const collidingGears = CURRENT_GEARS_ARTIFACT.replace(
@@ -1502,9 +1498,9 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
     expect(failed.ok).toBe(false);
     expect(failedPrompts.length).toBeGreaterThan(0);
     expect(failed.diagnostics.join('\n')).toMatch(/collide as canonical role/);
-    expect(await readFile(join(artDir, '.slc', 'latest'), 'utf8')).toBe(
-      acceptedHistory,
-    );
+    // The live phase outputs are now the failed run's, so no later run reuses
+    // them as the accepted build's (incremental-compilation-6).
+    expect(await exists(join(artDir, '.slc', 'latest'))).toBe(false);
     expect(await readFile(join(work, 'code.mjs'), 'utf8')).toBe(acceptedEntry);
     expect(
       await validateArtifactManifest(join(work, 'code.mjs')),
@@ -1531,7 +1527,7 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
     expect(await exists(join(artDir, '.slc', 'latest'))).toBe(true);
   });
 
-  it('restores the accepted runtime files, manifest, history and links after cancellation during a rewritten FSM', async () => {
+  it('restores the accepted runtime files, manifest and links, and leaves history inactive, after cancellation during a rewritten FSM (incremental-compilation-6)', async () => {
     expect((await runSlc(['playbook', source], deps())).ok).toBe(true);
     const entry = join(work, 'code.mjs'),
       manifestPath = join(artDir, 'build-manifest.json');
@@ -1539,7 +1535,6 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
     expect(manifest).toBeDefined();
     const paths = [
       manifestPath,
-      join(artDir, '.slc/latest'),
       ...manifest!.files
         .filter((f) =>
           ['entry', 'fsm', 'linked', 'runtime-support'].includes(f.kind),
@@ -1591,6 +1586,7 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
     expect(result.ok).toBe(false);
     for (const [path, bytes] of saved)
       expect(await readFile(path)).toEqual(bytes);
+    expect(await exists(join(artDir, '.slc', 'latest'))).toBe(false);
     expect(await Promise.all(links.map((path) => readlink(path)))).toEqual(
       targets,
     );

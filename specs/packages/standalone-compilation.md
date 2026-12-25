@@ -49,7 +49,7 @@ Where a canonical registry entry is produced, when accepting its managed bundle,
 - Playbook and XState package names, versions, canonical physical roots and runtime-content digests, runtime ABI and artifact schema;
 - relative paths, module formats and content digests, distinguishing runtime-required FSM/linked/entry/support files from Source, GEARS and checker provenance, excluding a manifest self-digest and not making archived compiler evidence a runtime dependency;
 - compiler-owned gate results, including entry initialization and disposal before success [[verification-79](verification.md#verification-79)], and links to the invocation evidence [[standalone-compilation-8](#standalone-compilation-8)];
-- atomic publication only after every required gate passes, preserving the prior successful build record on failure [[incremental-compilation-1](incremental-compilation.md#incremental-compilation-1)].
+- atomic publication only after every required gate passes, preserving the prior successful `build-manifest.json` on failure [[incremental-compilation-1](incremental-compilation.md#incremental-compilation-1)].
 
 ### standalone-compilation-6
 

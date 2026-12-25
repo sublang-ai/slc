@@ -163,8 +163,6 @@ export async function managedCompilation(
             if (file.kind === 'fsm') savedFsm = path;
           }
           saved.set(manifestPath, await readFile(manifestPath));
-          const latest = await bytes(join(dir, '.slc', 'latest'));
-          if (latest) saved.set(join(dir, '.slc', 'latest'), latest);
         }
       } catch {
         /* A changed retained bundle must be revalidated, never silently reused. */

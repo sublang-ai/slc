@@ -60,6 +60,9 @@ and this project adheres to
 
 ### Fixed
 
+- After a failed compile of a changed source, the next run starts from the
+  first phase. It used to take a phase output the failed run had written as
+  the accepted one, and could fail the same way again.
 - A full run with `--link` is refused before its first phase when the
   compile chain's exit format or extension differs from the object source
   `link.md` declares. Such a run used to pass the exit artifact to the link
