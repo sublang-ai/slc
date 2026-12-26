@@ -99,7 +99,7 @@ Such a name is a legal entry source today [[pipeline-6](../packages/pipeline.md#
 - A copy named `playbook` also takes the place of the reserved definitions SLC compiles its own phases from, and two search roots that each hold one are refused.
 - A copy of the installed definitions runs interpreted until its author adds pins: they ship without any.
 - The author of a copy brings it in step with each release of the original.
-- One use of the playbook route waits on Playbook and is decided there: a player of the extension that leaves changes Git sees uncommitted, or works where there is no Git, needs a playbook that makes no repository claims.
+- From artifact schema 4 on, a player of the extension may leave changes Git sees uncommitted, or work where there is no Git: Playbook looks at no repository, and a playbook that needs Git checks it in its own steps ([DR-077](077-playbook-schema-4-adoption.md)).
 - A successful `playbook run` does not establish that the extension completed or that its product meets the caller's requirements.
   A caller checks that the product belongs to this run where a stale one could survive a failed attempt.
   Where the extension has effects outside its files, its author owns how they are identified and checked before work is repeated.
