@@ -11,6 +11,12 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-26
+
+SLC now needs Playbook 23. Playbooks compiled by earlier versions do not run
+on Playbook 23: compile them again with this version. To keep running them as
+they are, stay on SLC 0.25 with Playbook 21.
+
 ### Added
 
 - `slc <pipeline>.<pass> <source>` accepts `--upstream <path>` to name the
@@ -26,6 +32,9 @@ and this project adheres to
   paragraph may name a placeholder for what the command prints. A malformed
   command or milestone marker is refused with its Source line before any
   agent runs.
+  For a raw input such as a `.txt` file, the text SLC normalizes it into must
+  state the same commands: one that adds, drops or changes a command is
+  refused.
 
 ### Changed
 
@@ -38,8 +47,16 @@ and this project adheres to
   session's working directory, and an emitted entry accepts no `cwd` option of
   its own. Every linked module of a source that declares `Roles:` or no roles
   exports `validateOptions`; a retained one that does not is refused.
-  Artifacts of schema 3 must be compiled again. To keep them, stay on SLC
-  0.25 with Playbook 21.
+- Require Playbook `^23.0.0` in place of `^21.0.0`. The compiler uses the
+  published 23.0.0 definitions, with its compiled phase bundles and both demo
+  references compiled again for schema 4. The `playbook` pipeline no longer
+  has an optimize pass, which guessed commands from prose: state a command in
+  the Source instead. Its remaining pass moves each prompt's changing values
+  after its instructions, and `--no-optimize` still skips it.
+- The demo Sources state their Git command, name their two roles and say how
+  each ending is reported.
+- `@sublang/slc/verify` exports `declaresCurrentContract` in place of
+  `declaresComposedV3`, and names the current profile `current`.
 - SLC no longer reads "return" followed by a word in a Source, in English or
   Chinese, as a promised terminal return. Such findings stopped compiles over
   prose that promised none.
@@ -90,28 +107,23 @@ and this project adheres to
   example, now fails at the pass in a full run. `--complete` already
   rejected such a bundle.
 - A Source that declares no roles compiles, and completes with `--complete`,
-  to an entry a current Playbook host runs: the schema-3 entry an empty
-  `Roles:` already gave. It used to get the historical schema-1 entry, which
-  the installed Playbook refuses. As for a Source with roles, a newly executed
-  link in a full run that emits the entry must export the public options
-  validator, and `--complete` checks that validator when the retained module
-  exports one. A `Players:` source is unchanged.
-- A linked module whose factory lacks the exact schema-3 compatibility record
-  is refused before the schema-3 entry that would import it, the generated
-  verification suites and their support files are written, in a full run,
-  including one that reuses the module, and under `--complete`. Such a run could end successfully with an
+  to an entry a current Playbook host runs: the one an empty `Roles:` already
+  gave. It used to get the historical schema-1 entry, which the installed
+  Playbook refuses. A `Players:` source is unchanged.
+- A linked module whose factory lacks the exact compatibility record is refused
+  before the entry that would import it, the generated verification suites and
+  their support files are written, in a full run, including one that reuses the
+  module, and under `--complete`. Such a run could end successfully with an
   entry the installed Playbook refuses. A run that emits no such entry, because
   the Source declares `Players:`, `-o` moves the module, or the entry would
   overwrite the Source, is unchanged.
-- Repeating a full run that executes no phase no longer fails because the
-  retained linked module exports no options validator. The entry keeps its
-  documented fallback, as under `--complete`, where the linked factory accepts
-  the options that fallback supplies.
-- An entry that does not type-check against its linked factory, for example
-  because the factory needs an option the entry's fallback does not supply, is
-  refused before the entry, the generated verification suites and their support
+- An entry that does not type-check against its linked factory is refused
+  before the entry, the generated verification suites and their support
   files are written, in a full run and under `--complete`. Such a failure could
   leave replacements of them behind.
+- The generated introspection test pins each script step with its command and
+  the steps that follow either exit status. It used to list the step without
+  them, so a changed route went unnoticed.
 
 ## [0.25.0] - 2026-12-17
 
@@ -1337,7 +1349,8 @@ and this project adheres to
 - Made demo repository-root initialization safe inside a containing checkout.
 - Rejected unrelated shared-engine imports as pinned runtime factories.
 
-[Unreleased]: https://github.com/sublang-ai/slc/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/sublang-ai/slc/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/sublang-ai/slc/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/sublang-ai/slc/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/sublang-ai/slc/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/sublang-ai/slc/compare/v0.23.0-rc.13...v0.23.0
