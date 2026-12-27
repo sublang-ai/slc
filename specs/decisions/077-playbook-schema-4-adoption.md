@@ -43,7 +43,7 @@ Three facts bear on how:
 
 - **What the Source alone shows to be wrong is refused before any agent runs**, where role names are checked [[phase-execution-69](../packages/phase-execution.md#phase-execution-69)].
   The finding names the line.
-- Input normalization carries blockquotes, fenced blocks and parenthesized code markers unchanged, so that a stated command stays one.
+- Input normalization carries blockquotes, fenced blocks and parenthesized code markers unchanged, and SLC refuses a normalized text whose stated commands differ from the raw Source's [[phase-execution-79](../packages/phase-execution.md#phase-execution-79)].
 - SLC repeats the rules of a Source's form, which are Playbook's, in its own checker.
 
 ### The host side
@@ -64,15 +64,16 @@ Three facts bear on how:
 - A malformed command or milestone costs no agent call.
 - A script item an optimize pass derived is refused.
 - SLC still discovers and schedules passes from the pipeline's directory, and Playbook's one remaining pass is the prompt-prefix pass.
-- A marker an agent loses while normalizing a raw Source is not detected: its blockquote then reads as a prompt.
+- A milestone marker or a prompt an agent loses, adds or changes while normalizing a raw Source is not detected: from there on the normalized text is the Source the checks hold to.
 - The machine's milestones are compared by what they declare.
   Only a run shows that a script's milestone stands on the arm of its zero exit.
 - A marker is read wherever it stands in prose, so a Source that only writes about markers is refused unless it writes them in a fenced block.
+- A script state's `values` are checked by name and type.
+  That each value is the one its producer kept shows only in a run, where Playbook refuses a missing value.
+- A GEARS file given to `gears2fsm` alone is not checked for where a command's placeholders stand: that rule is read from the Source.
+- The command rules hold for every artifact SLC checks, a historical `Players:` one included.
+  No Playbook this version supports runs such an artifact.
 - A change of a Source's form is made twice, in Playbook's checker and in SLC's.
-  The two already differ:
-  - SLC reads a code fence by its character and length, where Playbook's checker toggles at every line that opens with three backticks and takes a marker inside another fence for a real one.
-  - SLC refuses a milestone that names one value twice from the Source alone, where Playbook's checker refuses only the package made from it.
-  - SLC reads a milestone's meaning to the closing mark of its own quotes and refuses one that holds a `"`, where Playbook's checker ends it at the first closing mark of any kind.
 
 ## References
 

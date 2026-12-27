@@ -142,6 +142,7 @@ import {
   verifierSupportFiles,
 } from './verify-support.js';
 import {
+  checkNormalizedCommands,
   checkSourceForm,
   checkSourceGearsContract,
   checkSourceRoles,
@@ -1439,6 +1440,13 @@ function buildCompileSteps(opts: {
       entry.target.format === 'gears'
         ? () => sourceFormFindings(rawSource)
         : undefined;
+    // An agent rewrites that input, so what it states as commands is compared
+    // with the text every later check reads (phase-execution-79).
+    const review =
+      gearsContract ??
+      (sourceForm === undefined
+        ? undefined
+        : () => normalizedCommandFindings(rawSource, normalized));
     steps.push({
       request: {
         kind: 'compile',
@@ -1446,15 +1454,11 @@ function buildCompileSteps(opts: {
         source: previous,
         target: normalized,
         references: [phaseDefinition(pipeline, entry.name)],
-        ...(gearsContract === undefined
-          ? {}
-          : { mechanicalReview: gearsContract }),
+        ...(review === undefined ? {} : { mechanicalReview: review }),
       },
       phase: 'normalize',
       targetExt: entry.source.ext,
-      ...(gearsContract === undefined
-        ? {}
-        : { compileFidelity: gearsContract }),
+      ...(review === undefined ? {} : { compileFidelity: review }),
       ...(sourceForm === undefined ? {} : { sourceForm }),
     });
     previous = normalized;
@@ -1715,6 +1719,25 @@ async function sourceFormFindings(source: string): Promise<readonly string[]> {
     return [];
   }
   return [...checkSourceRoles(sourceText), ...checkSourceForm(sourceText)];
+}
+
+/**
+ * What normalization changed in the raw Source's stated commands
+ * (phase-execution-79). A text that cannot be read is left to the generic checks.
+ */
+async function normalizedCommandFindings(
+  raw: string,
+  normalized: string,
+): Promise<readonly string[]> {
+  try {
+    const [rawText, normalizedText] = await Promise.all([
+      readFile(raw, 'utf8'),
+      readFile(normalized, 'utf8'),
+    ]);
+    return checkNormalizedCommands(rawText, normalizedText);
+  } catch {
+    return [];
+  }
 }
 
 /**

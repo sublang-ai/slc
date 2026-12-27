@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
 
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
 import {
+  checkNormalizedCommands,
   checkSourceForm,
   checkSourceGearsContract,
   sourcePromptFragments,
@@ -484,5 +487,51 @@ describe('the results of an agent (verification-97)', () => {
     expect(checkSourceGearsContract(SOURCE, text)).toEqual([
       "observe-3: only a script item's output is <standard output>",
     ]);
+  });
+});
+
+describe('commands across normalization (phase-execution-79)', () => {
+  const RAW =
+    '# Flow\n\nCaptain prepares the folder (`$`):\n\n> mkdir -p notes\n\nCoder is told:\n\n> Write it down.\n';
+
+  it('accepts a text that states the same commands elsewhere', () => {
+    expect(checkNormalizedCommands(RAW, `# Title\n\n${RAW}`)).toEqual([]);
+    expect(checkNormalizedCommands('Do it.\n', 'Coder does it.\n')).toEqual([]);
+  });
+
+  it.each([
+    [
+      'an added command',
+      `${RAW}\nCaptain cleans up (\`$\`):\n\n> rm -r notes\n`,
+      'normalized text states a command at line 13 that the raw Source does not state: write that step as prose without the command marker',
+    ],
+    [
+      'a prompt turned into a command',
+      RAW.replace('Coder is told:', () => 'Coder is told (`$`):'),
+      'normalized text states a command at line 9 that the raw Source does not state: write that step as prose without the command marker',
+    ],
+    [
+      'a lost marker',
+      RAW.replace(' (`$`)', ''),
+      "normalized text does not state the raw Source's command at line 5: copy its marked paragraph's marker and its blockquote unchanged",
+    ],
+    [
+      'a changed line',
+      RAW.replace('mkdir -p notes', 'mkdir notes'),
+      "normalized command at line 5 differs from the raw Source's command at line 5: copy the blockquote unchanged",
+    ],
+  ])('reports %s', (_label, normalized, finding) => {
+    expect(checkNormalizedCommands(RAW, normalized)).toEqual([finding]);
+  });
+
+  it.each(['', '.zh'])('accepts the committed demo%s pair', (suffix) => {
+    const read = (path: string) =>
+      readFileSync(new URL(`../demo/${path}`, import.meta.url), 'utf8');
+    expect(
+      checkNormalizedCommands(
+        read(`workflow${suffix}.txt`),
+        read(`reference/workflow${suffix}.playbook/workflow${suffix}.text.md`),
+      ),
+    ).toEqual([]);
   });
 });

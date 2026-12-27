@@ -516,6 +516,47 @@ export function checkSourceForm(sourceText: string): string[] {
   return findings;
 }
 
+/** What a normalized text changes in the commands its raw Source states (phase-execution-79). */
+export function checkNormalizedCommands(
+  rawText: string,
+  normalizedText: string,
+): string[] {
+  const commands = (text: string) =>
+    sourcePromptFragments(text).filter(({ kind }) => kind === 'command');
+  let raw: SourceFragment[];
+  let normalized: SourceFragment[];
+  try {
+    raw = commands(rawText);
+  } catch {
+    // The Source-form check has already refused this input.
+    return [];
+  }
+  try {
+    normalized = commands(normalizedText);
+  } catch (error) {
+    return [`normalized text: ${(error as Error).message}`];
+  }
+  const findings: string[] = [];
+  for (let i = 0; i < Math.max(raw.length, normalized.length); i += 1) {
+    const stated = raw.at(i);
+    const kept = normalized.at(i);
+    if (stated === undefined && kept !== undefined) {
+      findings.push(
+        `normalized text states a command at line ${kept.start + 1} that the raw Source does not state: write that step as prose without the command marker`,
+      );
+    } else if (stated !== undefined && kept === undefined) {
+      findings.push(
+        `normalized text does not state the raw Source's command at line ${stated.start + 1}: copy its marked paragraph's marker and its blockquote unchanged`,
+      );
+    } else if (stated?.lines.join('\n') !== kept?.lines.join('\n')) {
+      findings.push(
+        `normalized command at line ${kept!.start + 1} differs from the raw Source's command at line ${stated!.start + 1}: copy the blockquote unchanged`,
+      );
+    }
+  }
+  return findings;
+}
+
 /**
  * The prompt fragments and commands authored explicitly in one free-form
  * Source: fenced `markdown` instruction blocks and blockquotes, in Source order.

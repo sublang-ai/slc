@@ -212,6 +212,10 @@ Where a compile phase consuming the declared `gears` format is selected for exec
 
 Where a compile phase transforms a `text` source into a `gears` target outside the reserved `slc` meta-pipeline [[self-hosting-2](self-hosting.md#self-hosting-2)], when that phase, or the input normalization preceding it as the pipeline's entry phase, is selected for execution, the slc command shall check the role names [[verification-54](verification.md#verification-54)] and the form of the stated commands and milestones [[verification-93](verification.md#verification-93)] of the Source that step reads and, on any finding, fail before selecting its execution strategy or invoking any executor, reporting the Source path and every finding with the failed phase and target [[phase-execution-9](#phase-execution-9)], so no agent call and no later phase runs ([DR-056](../decisions/056-source-role-names.md), [DR-077](../decisions/077-playbook-schema-4-adoption.md)).
 
+#### phase-execution-79
+
+Where input normalization precedes, as the pipeline's entry step, a compile phase that transforms a `text` source into a `gears` target outside the reserved `slc` meta-pipeline [[self-hosting-2](self-hosting.md#self-hosting-2)], when the normalization's performing agent returns successful work without a clarification request [[clarification-6](clarification.md#clarification-6)], the slc command shall require the normalized text to state exactly the commands the raw Source states, as many, in the same order and each with the same lines, read as the Source-form check reads a stated command [[verification-93](verification.md#verification-93)], report each command added, dropped or changed with its line, apply the mechanical-check disposition [[phase-execution-56](#phase-execution-56)], and recheck before accepting the target, leaving an absent target to the generic checks [[phase-execution-4](#phase-execution-4)] ([DR-077](../decisions/077-playbook-schema-4-adoption.md)).
+
 ### Compiled execution
 
 #### phase-execution-23
@@ -438,6 +442,10 @@ Where real XState fixtures expose a locally refutable ordered transition, a disa
 #### phase-execution-70
 
 Where the two-word-role fixture, and a fixture whose stated command and milestone are malformed, is the Source of a `text`-to-`gears` pipeline, when the slc command compiles it as an entry-form Source and, through normalization, as a raw Source, the suite shall verify that each run fails at its first step naming the Source path and each finding, invokes no executor, and writes no target, while the same run with the Source corrected reaches the executor [[phase-execution-69](#phase-execution-69)].
+
+#### phase-execution-80
+
+Where a raw fixture Source states one command and a fixture normalizer returns a faithful text, a text that adds a marked command, one that drops the marker and one that changes a command line, when the slc command compiles each through normalization, the suite shall verify that the faithful run reaches the text-to-GEARS executor, that each other run relays its one finding as a correction and proceeds once the normalizer returns the faithful text, and that a normalizer repeating its fault fails the run at normalization with that finding and no text-to-GEARS call [[phase-execution-79](#phase-execution-79)].
 
 ### Native skill isolation acceptance
 

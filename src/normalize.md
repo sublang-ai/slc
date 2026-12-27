@@ -60,6 +60,8 @@ setup step that establishes the precondition when absent.
 E.g., a procedure that writes its reports into a folder assumes that the
 folder exists; normalization may add a setup step that creates the folder when
 it is missing.
+Write an added step as prose: add no blockquote and no parenthesized code
+marker for it.
 Surface only preconditions the described actions directly require; do not
 speculate about the wider environment.
 
