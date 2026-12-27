@@ -27,6 +27,15 @@ const manifest = JSON.parse(
 );
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'slc-package-')));
 
+/** Requires the build record's entry lifecycle check to have passed. */
+function passedLifecycle(build) {
+  const lifecycle = build.verification.checks.find(
+    ({ name }) => name === 'entry-initialize-dispose',
+  );
+  assert.equal(lifecycle?.status, 'passed');
+  return lifecycle;
+}
+
 function verifyFreshGlobalCompilation(installArgs) {
   const prefix = join(scratch, 'global');
   execFileSync('npm', [...installArgs, '--global', '--prefix', prefix], {
@@ -49,32 +58,19 @@ function verifyFreshGlobalCompilation(installArgs) {
   const cwd = join(scratch, 'fresh workflow');
   const source = join(cwd, 'workflow.text.md');
   const artifactDir = join(cwd, 'workflow.playbook');
-  const linked = join(scratch, 'fresh-workflow.playbook.ts');
-  const gears = join(fixture, 'workflow.gears.raw.md');
   const fixtures = {
-    text2gears: ['workflow.gears.raw.md', gears],
-    optimize: ['workflow.gears.opt1.md', gears],
+    text2gears: [
+      'workflow.gears.raw.md',
+      join(fixture, 'workflow.gears.raw.md'),
+    ],
     prefix: ['workflow.gears.md', join(fixture, 'workflow.gears.md')],
     gears2fsm: ['workflow.fsm.ts', join(fixture, 'workflow.fsm.ts')],
-    link: ['workflow.playbook.ts', linked],
+    link: ['workflow.playbook.ts', join(fixture, 'workflow.playbook.ts')],
   };
   const adapterHook = join(scratch, 'fixture-adapter.mjs');
   const calls = join(scratch, 'fixture-agent-calls.jsonl');
   mkdirSync(cwd);
   cpSync(join(fixture, 'workflow.text.md'), source);
-  // The retained demo predates artifact-owned entry options. Give this new
-  // linked output the current public validator backed by its snapshot helper.
-  const legacyNullCheck = 'value === undefined || value === null';
-  const demoLinked = readFileSync(
-    join(fixture, 'workflow.playbook.ts'),
-    'utf8',
-  );
-  assert.ok(demoLinked.includes(legacyNullCheck));
-  writeFileSync(
-    linked,
-    demoLinked.replace(legacyNullCheck, 'value === undefined') +
-      '\nexport { snapshotOptions as validateOptions };\n',
-  );
 
   // Keep the installed built-in adapters and their actual readiness probes;
   // replace only run(), so no provider can be called. Verifier workers still
@@ -187,10 +183,7 @@ for (const Adapter of [CodexAdapter, ClaudeCodeAdapter]) {
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.schema, 'sublang.slc.build.v1');
   assert.equal(manifest.entry.format, 'esm-javascript');
-  const lifecycle = manifest.verification.checks.find(
-    ({ name }) => name === 'entry-initialize-dispose',
-  );
-  assert.equal(lifecycle?.status, 'passed');
+  const lifecycle = passedLifecycle(manifest);
   const events = readFileSync(join(artifactDir, lifecycle.evidence), 'utf8')
     .trimEnd()
     .split('\n')
@@ -494,25 +487,27 @@ try {
       },
     },
   );
+  const completedManifest = join(
+    consumer,
+    'workflow.playbook',
+    'build-manifest.json',
+  );
+  const emitted = completed.trim().split('\n');
   if (
-    !completed.trim().split('\n').includes(join(consumer, 'workflow.mjs')) ||
+    !emitted.includes(join(consumer, 'workflow.mjs')) ||
+    !emitted.includes(completedManifest) ||
     existsSync(join(configHome, 'slc', 'config.yaml'))
   ) {
     throw new Error(
       'installed completion did not emit its entry without seeding configuration',
     );
   }
-  // Exercise the quiescent current consumer lifecycle from the installed
-  // project (release-18): import the freshly emitted entry through its
-  // artifact-local dependencies, construct its runtime once with validated
-  // configured options and exact live host capabilities, initialize one
-  // causal-root session, and dispose it. No compiled Boss turn runs here —
-  // SLC does not substitute for Playbook's governed repository and
-  // effect-ledger protocol (DR-024); compiled-turn execution belongs to the
-  // opt-in acceptance gate. This still proves the *published* dependency
-  // closure resolves the shared engine beside the artifact, loads the
-  // emitted entry, and honors the exact two-argument current boundary.
-  mkdirSync(join(consumer, 'work'));
+  // The completion's own lifecycle check initialized and disposed the entry on
+  // the consumer's engine. No turn runs here: that belongs to the opt-in
+  // acceptance gate.
+  passedLifecycle(JSON.parse(readFileSync(completedManifest, 'utf8')));
+  // The published dependency closure resolves one shared engine for the
+  // consumer, the compiler and the artifact, and the emitted entry loads.
   writeFileSync(
     join(consumer, 'smoke.mjs'),
     [
@@ -539,70 +534,6 @@ try {
       ');',
       "const entry = (await import('./workflow.mjs')).default;",
       "if (entry.id !== 'workflow') throw new Error('external entry did not load');",
-      "const factory = (await import('./workflow.playbook/workflow.playbook.ts')).default;",
-      'const profile = entry.runtimeProfile;',
-      'if (',
-      '  entry.artifactSchema !== 3 ||',
-      "  profile?.kind !== 'shared-factory' ||",
-      '  profile.compat !== factory.compat ||',
-      '  profile.compat?.artifactSchema !== 3',
-      ') {',
-      "  throw new Error('installed entry does not advertise the shared-factory current runtime profile');",
-      '}',
-      'if (entry.createRuntime.length !== 2) {',
-      "  throw new Error('installed entry does not separate configured options from host capabilities');",
-      '}',
-      "const workdir = join(process.cwd(), 'work');",
-      'const governedUses = [];',
-      'const failGoverned = (name) => async () => {',
-      '  governedUses.push(name);',
-      '  throw new Error(`${name} must not be used without a Boss turn`);',
-      '};',
-      'const runtime = entry.createRuntime(',
-      '  { cwd: workdir },',
-      '  {',
-      '    repository: {',
-      "      runExclusive: failGoverned('repository.runExclusive'),",
-      "      runDeferred: failGoverned('repository.runDeferred'),",
-      '    },',
-      '    effectLedger: {',
-      '      snapshot: () => ({',
-      '        schemaVersion: 1,',
-      '        revision: 0,',
-      '        boundaries: [],',
-      '        logicalOperations: [],',
-      '      }),',
-      "      writeAhead: failGoverned('effectLedger.writeAhead'),",
-      '    },',
-      '  },',
-      ');',
-      "if (typeof runtime.handleBossInput !== 'function' || typeof runtime.dispose !== 'function') {",
-      "  throw new Error('constructed runtime is missing its required surface');",
-      '}',
-      'const callPortUses = [];',
-      'const failCallPort = (name) => async () => {',
-      '  callPortUses.push(name);',
-      '  throw new Error(`${name} must not be used without a Boss turn`);',
-      '};',
-      "const sessionId = 'package-smoke';",
-      'await runtime.init({',
-      '  sessionId,',
-      '  playbookId: entry.id,',
-      '  rootSessionId: sessionId,',
-      '  depth: 0,',
-      '  ports: {',
-      "    callPlayer: failCallPort('callPlayer'),",
-      "    callCaptain: failCallPort('callCaptain'),",
-      "    callJudge: failCallPort('callJudge'),",
-      "    callPlaybook: failCallPort('callPlaybook'),",
-      '    emitStatus: async () => {},',
-      '    emitTelemetry: async () => {},',
-      '  },',
-      '});',
-      'await runtime.dispose();',
-      'if (callPortUses.length > 0 || governedUses.length > 0) {',
-      "  throw new Error(`quiescent lifecycle used ${[...callPortUses, ...governedUses].join(', ')}`);",
-      '}',
     ].join('\n'),
   );
   execFileSync(process.execPath, ['smoke.mjs'], {

@@ -48,13 +48,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { createRequire } from 'node:module';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { stringify } from 'yaml';
 
-import { assertSuccessfulWorkflow } from './acceptance-result.mjs';
 import { verifyInstalledSdks } from './verify-installed-sdks.mjs';
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -89,11 +87,19 @@ const runCompile = !args.has('--run-only');
 const runUpdate = runCompile && !args.has('--skip-update');
 const runWorkflow = !args.has('--compile-only');
 
-/** The smallest workflow that still exercises normalize → GEARS → FSM → link. */
-const MINIMAL_WORKFLOW = `Before work begins, ensure the current directory is the root of its own Git repository; if .git is absent there, initialize a repository there.
-Before delegating to the agent, if the repository has no commit, use scripted Git commands to record all existing files in one initial baseline commit.
-Use one agent to carry out the input task.
+/**
+ * The smallest workflow that still exercises normalize → GEARS → FSM → link.
+ * It states the command that prepares the repository, so the run stage starts
+ * from a folder without one.
+ */
+const MINIMAL_WORKFLOW = `One agent carries out the input task.
+
+Before work begins, make sure the current directory is the root of its own Git repository, with the files it starts from committed (\`$\`):
+
+> [ -e .git ] || { git init && git add --all && git commit -m 'Record the starting files'; }
+
 The agent modifies the code in the current directory as the task requires and commits the result to Git.
+Then finish successfully.
 `;
 
 const RUN_TASK =
@@ -144,9 +150,14 @@ function agentBlock(spec) {
     ...(model === '' ? {} : { model }),
     ...(effort === '' ? {} : { effort }),
     // cligent's protected auto mode, the posture the Playbook host's seeded
-    // template gives every agent: the run stage's edit-and-commit work then
-    // needs no interactive grant, which a headless scratch run cannot give.
-    permissions: { mode: 'auto' },
+    // configuration gives every agent, with the Git metadata a Codex agent's
+    // sandbox would otherwise keep read-only: the run stage's edit-and-commit
+    // work then needs no interactive grant, which a headless scratch run
+    // cannot give.
+    permissions: {
+      mode: 'auto',
+      ...(adapter === 'codex' ? { writablePaths: ['.git'] } : {}),
+    },
   };
 }
 
@@ -511,7 +522,7 @@ function referenceSource() {
   return {
     label: 'committed reference',
     basename: 'workflow',
-    entry: join(repoRoot, 'demo', 'reference', 'workflow.ts'),
+    entry: join(repoRoot, 'demo', 'reference', 'workflow.mjs'),
     bundle: join(repoRoot, 'demo', 'reference', 'workflow.playbook'),
   };
 }
@@ -523,14 +534,14 @@ function referenceSource() {
  * (the default, so the gate proves this compiler's own output executes), or
  * the committed reference set when `--run-only` skips the compile.
  *
- * Playbook 10 removed the positional registry-module argument from
- * `playbook run` (DR-024): the gate enables the entry in a scratch
- * configuration under `playbooks.<id>.from`, binds every declared role to its
- * own explicitly configured player plus the Captain, points the installed
- * host's configuration root and session state home at the scratch tree, and
- * invokes the entry's effective slash command (release-17).
+ * The gate enables the entry in a scratch configuration under
+ * `playbooks.<id>.from`, binds every declared role to its own explicitly
+ * configured player plus the Captain, points the installed host's configuration
+ * root and session state home at the scratch tree, and invokes the entry's
+ * slash command. It then judges the run by what the run produced (DR-076): the
+ * host's exit status says only that the turn settled.
  */
-async function runStage(consumer, scratch, source) {
+function runStage(consumer, scratch, source) {
   step(`run the ${source.label} playbook with real agents`);
   const playbook = installedBin(consumer, '@sublang/playbook', 'playbook');
 
@@ -543,9 +554,8 @@ async function runStage(consumer, scratch, source) {
   });
   cpSync(join(repoRoot, 'demo', 'sample.c'), join(work, 'sample.c'));
 
-  // The reference workflow only initializes Git. Give run-only mode a clean
-  // baseline; the compiled fixture authors its own scripted baseline setup.
-  // A governed player must not consume pre-existing untracked fixture files.
+  // The reference workflow only initializes Git. Give run-only mode its
+  // baseline; the compiled fixture's own command records one.
   if (!runCompile) {
     for (const args of [
       ['init'],
@@ -580,15 +590,13 @@ async function runStage(consumer, scratch, source) {
 
   // Every home the installed host resolves points inside the scratch tree, so
   // the gate reads, writes, and relocates nothing of the maintainer's and is
-  // the same on every machine: the shared configuration lives under the Spex
-  // root at `${SPEX_HOME:-~/.spex}/playbook/playbook.config.yaml` (Playbook
-  // DR-043), the session store under `${XDG_STATE_HOME:-~/.local/state}`, and
-  // the pre-DR-043 `${XDG_CONFIG_HOME:-~/.config}` path is isolated too
-  // because the host relocates a config found there into the Spex root — that
-  // relocation is exactly how an earlier run moved the gate's scratch config
-  // into the maintainer's home. (The overrides reach spawned agent CLIs too;
-  // the supported adapters keep their auth under HOME-based paths, so sign-in
-  // state is unaffected.)
+  // the same on every machine: the shared configuration at
+  // `${SPEX_HOME:-~/.spex}/config/playbook.config.yaml` with the sessions
+  // beside it, the machine identity under `${XDG_STATE_HOME:-~/.local/state}`,
+  // and the former `${XDG_CONFIG_HOME:-~/.config}` path, from which the host
+  // still moves a configuration into the Spex root. (The overrides reach
+  // spawned agent CLIs too; the supported adapters keep their auth under
+  // HOME-based paths, so sign-in state is unaffected.)
   const hostHomes = {
     SPEX_HOME: join(scratch, 'spex-home'),
     XDG_STATE_HOME: join(scratch, 'state-home'),
@@ -606,7 +614,7 @@ async function runStage(consumer, scratch, source) {
   });
   const configPath = join(
     hostHomes.SPEX_HOME,
-    'playbook',
+    'config',
     'playbook.config.yaml',
   );
   mkdirSync(dirname(configPath), { recursive: true });
@@ -616,7 +624,7 @@ async function runStage(consumer, scratch, source) {
       captain: agentBlock(captainSpec()),
       players,
       playbooks: {
-        [described.command]: {
+        [described.id]: {
           from: entryPath,
           roles: bindings,
         },
@@ -629,13 +637,12 @@ async function runStage(consumer, scratch, source) {
   );
 
   const started = Date.now();
-  const stdout = execFileSync(
+  execFileSync(
     process.execPath,
-    [playbook, 'run', '--json', `/${described.command} ${RUN_TASK}`],
+    [playbook, 'run', `/${described.command} ${RUN_TASK}`],
     {
       cwd: work,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'inherit'],
+      stdio: ['ignore', 'inherit', 'inherit'],
       env: { ...process.env, ...hostHomes },
     },
   );
@@ -643,35 +650,6 @@ async function runStage(consumer, scratch, source) {
     'playbook run exited zero',
     `${Math.round((Date.now() - started) / 1000)}s`,
   );
-
-  // CLI success means the Boss turn settled, including parked failures.
-  // Read the installed host's own durable state and root terminal trace.
-  const envelope = JSON.parse(stdout.slice(stdout.lastIndexOf('\n{') + 1));
-  if (
-    typeof envelope.sessionId !== 'string' ||
-    envelope.sessionId === '' ||
-    typeof envelope.reply !== 'string' ||
-    envelope.reply === ''
-  ) {
-    fail(
-      'playbook run did not print the sessionId/reply envelope',
-      stdout.slice(0, 200),
-    );
-  }
-  ok('Captain replied', envelope.reply.slice(0, 80).replaceAll('\n', ' '));
-
-  const requireConsumer = createRequire(join(consumer, 'package.json'));
-  const { createSessionStore } = await import(
-    pathToFileURL(requireConsumer.resolve('@sublang/playbook/session-store'))
-      .href
-  );
-  const store = createSessionStore({ env: { ...process.env, ...hostHomes } });
-  assertSuccessfulWorkflow(
-    await store.read(envelope.sessionId),
-    await store.readStream(envelope.sessionId),
-    described.id,
-  );
-  ok('root workflow reached successful terminal with settled effects');
 
   if (!existsSync(join(work, '.git'))) {
     fail('the scripted step did not initialize a repository');
@@ -686,7 +664,7 @@ async function runStage(consumer, scratch, source) {
     cwd: work,
     encoding: 'utf8',
   }).trim();
-  if (Number(commits) < 2) fail('the loop landed no commit after the baseline');
+  if (Number(commits) < 2) fail('the run landed no commit after the baseline');
   const baseline = execFileSync(
     'git',
     ['rev-list', '--max-parents=0', 'HEAD'],
@@ -705,8 +683,13 @@ async function runStage(consumer, scratch, source) {
   }
   ok('baseline preserved and agent commits landed', `${commits} commit(s)`);
 
-  // Behavioral proof the loop actually fixed the bug, mirroring the demo
-  // checker's median driver rather than trusting the agents' own report.
+  // Behavioral proof the run committed a fix, rather than trusting the agents'
+  // own report or an uncommitted edit.
+  const committed = join(consumer, 'committed-sample.c');
+  writeFileSync(
+    committed,
+    execFileSync('git', ['show', 'HEAD:sample.c'], { cwd: work }),
+  );
   const driver = join(consumer, 'driver.c');
   writeFileSync(
     driver,
@@ -725,14 +708,17 @@ async function runStage(consumer, scratch, source) {
   );
   const binary = join(consumer, 'median-check');
   try {
-    execFileSync('cc', ['-o', binary, driver, join(work, 'sample.c')], {
+    execFileSync('cc', ['-o', binary, driver, committed], {
       stdio: 'pipe',
     });
   } catch (error) {
-    fail('the repaired sample.c does not compile', String(error).slice(0, 200));
+    fail(
+      'the committed sample.c does not compile',
+      String(error).slice(0, 200),
+    );
   }
   execFileSync(binary, [], { stdio: 'pipe' });
-  ok('median is actually fixed');
+  ok('the committed median is actually fixed');
 }
 
 const scratch = mkdtempSync(join(tmpdir(), 'slc-acceptance-'));
@@ -745,7 +731,7 @@ try {
   const compiled = runCompile ? compileStage(consumer) : referenceSource();
   if (runCompile) await upToDateStage(consumer, compiled);
   if (runUpdate) await updateStage(consumer, compiled);
-  if (runWorkflow) await runStage(consumer, scratch, compiled);
+  if (runWorkflow) runStage(consumer, scratch, compiled);
   console.log(
     `\nacceptance passed (${[
       runCompile ? 'compile + reuse' : null,

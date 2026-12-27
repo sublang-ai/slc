@@ -5,16 +5,16 @@
 
 ## Status
 
-Accepted (2026-12-25).
+Accepted (2026-12-25); revised (2026-12-26).
 Amends [DR-005](005-slc-self-hosting-meta-pipeline.md), [DR-013](013-normalize-and-pass-phases.md), [DR-014](014-cwd-output-invocation-defaults-entry-emission.md), [DR-024](024-playbook-10-schema-3-adoption.md), [DR-027](027-complete-playbook-10-activation.md), [DR-028](028-contract-based-adoption-without-recompilation.md), [DR-029](029-source-fidelity-gate.md), [DR-044](044-artifact-owned-entry-options.md), [DR-052](052-prefixed-prompt-acceptance.md), [DR-056](056-source-role-names.md), [DR-071](071-fsm-coverage-scope.md), [DR-075](075-format-checks-follow-the-format.md), [DR-076](076-a-pipeline-is-extended-through-playbooks.md).
 
 ## Context
 
-Playbook's next major release takes the repository out of its runtime [[1]].
+Playbook 23.0.0 takes the repository out of its runtime [[1]].
 A player's step declares no repository outcome, and a playbook that needs Git does that work in its own script steps.
 Its definitions gain two forms a Source can state: a command to run, whose output the workflow may keep [[2]], and a delivery milestone [[3]].
 They lose the optimize pass, which guessed commands from prose.
-Artifacts carry schema 4, and the engine of that release refuses schema 3.
+Artifacts carry schema 4, and its engine refuses schema 3.
 Their factory takes the configured options alone, and their session names the working directory [[4]].
 
 SLC checks what a compile produces, so it must read the new forms.
@@ -60,7 +60,7 @@ Three facts bear on how:
 
 - An artifact compiled by an earlier SLC is compiled again.
   Whoever needs schema 3 stays on SLC 0.25 with Playbook 21.
-- SLC's own bundled phase artifacts are of schema 3, so SLC is not released before they move with their pins, the vendored definitions and the demo references.
+- SLC's phase bundles and demo references are compiled again to schema 4, and are released together with their pins and the vendored definitions.
 - A malformed command or milestone costs no agent call.
 - A script item an optimize pass derived is refused.
 - SLC still discovers and schedules passes from the pipeline's directory, and Playbook's one remaining pass is the prompt-prefix pass.
@@ -73,11 +73,10 @@ Three facts bear on how:
   - SLC reads a code fence by its character and length, where Playbook's checker toggles at every line that opens with three backticks and takes a marker inside another fence for a real one.
   - SLC refuses a milestone that names one value twice from the Source alone, where Playbook's checker refuses only the package made from it.
   - SLC reads a milestone's meaning to the closing mark of its own quotes and refuses one that holds a `"`, where Playbook's checker ends it at the first closing mark of any kind.
-  Whether SLC runs the checker a pipeline supplies is left to a decision of its own.
 
 ## References
 
-[1]: https://github.com/sublang-ai/playbook/blob/main/specs/decisions/128-git-belongs-to-the-playbooks-that-need-it.md "Playbook: Git belongs to the playbooks that need it"
-[2]: https://github.com/sublang-ai/playbook/blob/main/slc/text2gears.md#script-behaviors "Playbook: script behaviors"
-[3]: https://github.com/sublang-ai/playbook/blob/main/slc/text2gears.md#delivery-milestones "Playbook: delivery milestones"
-[4]: https://github.com/sublang-ai/playbook/blob/main/slc/link.md "Playbook: link definition"
+[1]: https://github.com/sublang-ai/playbook/blob/v23.0.0/specs/decisions/128-git-belongs-to-the-playbooks-that-need-it.md "Playbook: Git belongs to the playbooks that need it"
+[2]: https://github.com/sublang-ai/playbook/blob/v23.0.0/slc/text2gears.md#script-behaviors "Playbook: script behaviors"
+[3]: https://github.com/sublang-ai/playbook/blob/v23.0.0/slc/text2gears.md#delivery-milestones "Playbook: delivery milestones"
+[4]: https://github.com/sublang-ai/playbook/blob/v23.0.0/slc/link.md "Playbook: link definition"

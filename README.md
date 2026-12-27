@@ -26,6 +26,9 @@ through it. Why compile prose instead of prompting with it:
 - **Cheaper and safer where no judgment is needed.** A command your workflow
   states, in a blockquote its paragraph marks with (`$`), runs as a plain
   shell step — no LLM call, no hallucination.
+  Playbook's guide gives the rules for
+  [commands](https://github.com/sublang-ai/playbook/blob/v23.0.0/slc/text2gears.md#script-behaviors)
+  and [milestones](https://github.com/sublang-ai/playbook/blob/v23.0.0/slc/text2gears.md#delivery-milestones).
 - **Your agents, per role.** Compilation and execution run through the
   agent CLIs you already use — Claude Code, Codex, and OpenCode —
   selectable per role, with an optional
@@ -39,7 +42,7 @@ a registry entry the `playbook` CLI runs through Captain.
 
 ## See it run
 
-The [demo](demo/README.md) compiles a one-paragraph description into a
+The [demo](demo/README.md) compiles a short description into a
 two-agent code-review loop, then lets it loose on a buggy C file: the
 coder and reviewer commit, review, and debate inside a real Git
 repository until the review comes back clean. Precompiled artifacts are
@@ -56,6 +59,9 @@ slc --version
 For prerelease testing, name the exact published candidate version.
 SLC installs Cligent, the Claude Agent SDK and the Codex SDK directly.
 npm supplies the compatible Playbook runtime through SLC's required peer.
+A separately installed `playbook` command is not upgraded with it: to run what
+this version compiles, it must be Playbook 23
+(`npm install -g @sublang/playbook@^23.0.0`).
 Before compilation, Cligent checks each selected runtime and reports how
 to repair missing or incompatible components in that installation.
 An explicit incompatible Playbook dependency remains an npm peer conflict.

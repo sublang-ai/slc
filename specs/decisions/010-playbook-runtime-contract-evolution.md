@@ -5,7 +5,7 @@
 
 ## Status
 
-Accepted.
+Accepted; revised (2026-12-26).
 Amended by [DR-011](011-playbook-1-0-captain-contract-adoption.md), [DR-028](028-contract-based-adoption-without-recompilation.md).
 
 ## Context
@@ -42,10 +42,6 @@ The configured executor shall select a historical profile only from the current 
 Absent provenance and exact `@sublang/playbook@0.9.0` provenance select `legacy`; every unmapped provenance shall fail closed.
 The direct `session-v1` executor profile is a compatibility and test seam, not permission to infer a production profile from a runtime object's shape.
 SLC shall not retry a failed initialization under another profile.
-
-Artifact equivalence has no pin selection and shall therefore distinguish the method-identical `legacy` and `session-v1` profiles by initializing fresh runtimes through each exact candidate boundary and driving one inert non-empty turn.
-The probe shall require the profile's void or structured result boundary, a callable `resumePlaybookCall` only for `composed-v2`, and deterministic disposal; an optional immutable named export `runtimeContractProfile` may resolve a deliberately multi-shape runtime only when its callable and driven boundaries agree.
-This equivalence probe and marker shall not participate in configured execution selection.
 
 ### Phase-result mapping
 

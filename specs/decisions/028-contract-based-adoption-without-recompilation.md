@@ -5,7 +5,7 @@
 
 ## Status
 
-Accepted.
+Accepted; revised (2026-12-26).
 Amends [DR-010](010-playbook-runtime-contract-evolution.md), [DR-018](018-playbook-3-1-adoption.md), [DR-024](024-playbook-10-schema-3-adoption.md), [DR-027](027-complete-playbook-10-activation.md).
 Amended by [DR-061](061-consumer-supplied-playbook.md), [DR-069](069-controller-completion-coverage.md), [DR-077](077-playbook-schema-4-adoption.md).
 
@@ -26,7 +26,7 @@ Pins keep recording the exact link-target provenance as evidence; it no longer g
 ### Retention by verified equivalence
 
 Across an adoption, each reviewed meta-phase bundle shall be retained when the definition's `## Compiled execution` section is preserved verbatim in the bundle's GEARS and the bundle passes its generated verification and the independent review against the installed engine; only a failed check warrants a rebuild through interpreted real-agent runs.
-Both demo reference sets are retained under the same rule; their checkers re-run against the installed engine rather than recompiling.
+Both demo reference sets are retained under the same rule: each is completed against the installed engine ([DR-054](054-deterministic-bundle-completion.md)) rather than recompiled.
 Regenerated pins record the new closure hashes and provenance for every retained bundle.
 
 ### Run-time definition relay

@@ -106,7 +106,7 @@ describe('Source-fidelity conservation check (verification-25, verification-26)'
     },
   );
 
-  it('refuses only the derived script of a plain-prose Source that authors no fragment', () => {
+  it('accepts the script the demo Source states, and refuses it once the Source states none', () => {
     const source = read(join(repoRoot, 'demo', 'workflow.txt'));
     const gears = read(
       join(
@@ -118,10 +118,17 @@ describe('Source-fidelity conservation check (verification-25, verification-26)'
       ),
     );
 
-    expect(sourcePromptFragments(source)).toEqual([]);
+    expect(sourcePromptFragments(source).map(({ kind }) => kind)).toEqual([
+      'command',
+    ]);
     expect(parseGearsContract(gears).length).toBeGreaterThan(0);
-    expect(checkSourceGearsContract(source, gears)).toEqual([
-      'WORKFLOW-1: is a script item, but the source marks no such command',
+    expect(checkSourceGearsContract(source, gears)).toEqual([]);
+
+    const prose = source.replace(/ \(`\$`\):\n\n> .*\n/, '.\n');
+    expect(prose).not.toBe(source);
+    expect(sourcePromptFragments(prose)).toEqual([]);
+    expect(checkSourceGearsContract(prose, gears)).toEqual([
+      'workflow-text-4: is a script item, but the source marks no such command',
     ]);
   });
 

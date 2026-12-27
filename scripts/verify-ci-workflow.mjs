@@ -9,6 +9,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   rename,
   rm,
   writeFile,
@@ -31,13 +32,6 @@ const [
   lockSource,
   pinsSource,
   vitestSource,
-  equivalenceSource,
-  verificationSource,
-  coverageSource,
-  controllerCoverageSource,
-  consumerSource,
-  configSource,
-  compiledExecutorSource,
 ] = await Promise.all([
   readProjectFile('.github/workflows/ci.yml'),
   readProjectFile('.github/workflows/full-checks.yml'),
@@ -45,13 +39,6 @@ const [
   readProjectFile('package-lock.json'),
   readProjectFile('pipelines/playbook/slc.pins.json'),
   readProjectFile('vitest.config.ts'),
-  readProjectFile('test/equivalence.acceptance.test.ts'),
-  readProjectFile('test/verify.test.ts'),
-  readProjectFile('test/verify-coverage.test.ts'),
-  readProjectFile('test/captain-controller-cases.test.ts'),
-  readProjectFile('test/schema-3-consumer.test.ts'),
-  readProjectFile('test/config.test.ts'),
-  readProjectFile('test/compiled-executor.test.ts'),
 ]);
 
 const workflow = parse(workflowSource);
@@ -284,7 +271,7 @@ try {
             definition: { path: 'synthetic.md' },
             linkTarget: {
               locator: 'engine/runtime.ts',
-              provenance: '@sublang/playbook@10.0.0',
+              provenance: '@sublang/playbook@23.0.0',
             },
           },
         },
@@ -300,10 +287,10 @@ try {
     _internal: { composeCaptainPrompt, composePlayerPrompt },
   };
   const runtimeDeclaration = {
-    provenance: '@sublang/playbook@10.0.0',
+    provenance: '@sublang/playbook@23.0.0',
     packageRoot: join(artifactReviewRoot, 'engine'),
     runtimeAbi: 1,
-    supportedArtifactSchemas: [3],
+    supportedArtifactSchemas: [4],
   };
   const observed = {
     artifactCalls: 0,
@@ -357,7 +344,7 @@ try {
     resolveArtifactSchemaForVerification: (input) => {
       observed.schemaInput = input;
       return {
-        artifactSchema: 3,
+        artifactSchema: 4,
         findings: injectedFindings.schema,
       };
     },
@@ -423,7 +410,7 @@ try {
     join(artifactReviewRoot, 'engine', 'runtime.ts'),
   );
   assert.deepEqual(observed.schemaInput, {
-    provenance: '@sublang/playbook@10.0.0',
+    provenance: '@sublang/playbook@23.0.0',
     runtimeDeclaration,
     config,
     linked,
@@ -440,7 +427,7 @@ try {
   assert.equal(observed.pinPipelineDir, artifactReviewRoot);
   assert.equal(
     observed.pinEvaluation.file.pins.synthetic.linkTarget.provenance,
-    '@sublang/playbook@10.0.0',
+    '@sublang/playbook@23.0.0',
   );
   assert.equal(
     observed.pinEvaluation.file.pins.unrelated.linkTarget.provenance,
@@ -450,20 +437,20 @@ try {
   assert.deepEqual(observed.artifact, {
     gears: 'synthetic gears\n',
     fsm,
-    options: { sourceText: 'synthetic fsm\n', artifactSchema: 3 },
+    options: { sourceText: 'synthetic fsm\n', artifactSchema: 4 },
   });
   assert.deepEqual(observed.composition, [
     {
       config,
       compose: composeCaptainPrompt,
       actor: 'captain',
-      artifactSchema: 3,
+      artifactSchema: 4,
     },
     {
       config,
       compose: composePlayerPrompt,
       actor: 'player',
-      artifactSchema: 3,
+      artifactSchema: 4,
     },
   ]);
   assert.deepEqual(result, {
@@ -562,7 +549,7 @@ try {
   pinVerdict = { status: 'stale', reason: 'artifact bundle changed' };
   verification.resolveArtifactSchemaForVerification = (input) => {
     observed.staleSchemaInput = input;
-    return { artifactSchema: 3, findings: [] };
+    return { artifactSchema: 4, findings: [] };
   };
   const staleResult = await review();
   assert.deepEqual(observed.staleSchemaInput, { config, linked });
@@ -583,7 +570,7 @@ try {
   };
   verification.resolveArtifactSchemaForVerification = (input) => {
     observed.malformedSchemaInput = input;
-    return { artifactSchema: 3, findings: [] };
+    return { artifactSchema: 4, findings: [] };
   };
   const malformedResult = await review();
   assert.deepEqual(observed.malformedSchemaInput, { config, linked });
@@ -622,10 +609,6 @@ const exactScripts = new Map([
     'verify:pins',
     'node scripts/generate-pins.mjs && git diff --exit-code -- pipelines/playbook/slc.pins.json',
   ],
-  [
-    'verify:demo',
-    'node demo/reference/check.mjs en && node demo/reference/check.mjs zh',
-  ],
   ['test:package', 'node scripts/test-package.mjs'],
 ]);
 for (const [name, command] of exactScripts) {
@@ -643,16 +626,10 @@ const generatedTests = bundles.flatMap((bundle) =>
     (suffix) => `pipelines/playbook/${bundle}.slc/${bundle}.${suffix}`,
   ),
 );
-const handwrittenFixtureTests = [
-  'test/equivalence.acceptance.test.ts',
-  'test/verify.test.ts',
-  'test/verify-coverage.test.ts',
-  'test/captain-controller-cases.test.ts',
-  'test/schema-3-consumer.test.ts',
-  'test/config.test.ts',
-  'test/compiled-executor.test.ts',
-];
-const requiredTestFiles = [...generatedTests, ...handwrittenFixtureTests];
+const handwrittenTests = (await readdir(new URL('test/', repoRoot)))
+  .filter((file) => /\.test\.(?:ts|mjs)$/.test(file))
+  .map((file) => `test/${file}`);
+const requiredTestFiles = [...generatedTests, ...handwrittenTests];
 
 const parseTypeScript = (source, filename) =>
   ts.createSourceFile(
@@ -889,66 +866,6 @@ for (let index = 0; index < generatedSources.length; index += 1) {
   assert.ok(calls.length > 0, `${label} has no executable assertion`);
   for (const call of calls) requireActiveTestCall(call, label);
 }
-
-const requireTestCase = (source, label, title) => {
-  const syntax = parseTypeScript(source, label);
-  const matches = testCalls(syntax).filter(
-    (testCall) =>
-      ts.isStringLiteralLike(testCall.arguments[0]) &&
-      testCall.arguments[0].text === title,
-  );
-  assert.equal(matches.length, 1, `${label} must retain active test: ${title}`);
-  requireActiveTestCall(matches[0], label);
-};
-for (const title of [
-  'accepts each matching exact runtime contract profile',
-  'distinguishes unmarked legacy and session-v1 init boundaries',
-  'supplies the exact six-port composed-v2 probe boundary',
-  'recognizes shared and bespoke current registries',
-  'initializes but does not drive a role-bearing current registry',
-  'compares matching nonempty validated schema-3 option slices',
-]) {
-  requireTestCase(equivalenceSource, 'runtime-profile fixture', title);
-}
-for (const title of [
-  'maps nested parallel captain work and a playbook actor',
-  'adds recursive topology and playbook bindings only for a structured machine',
-  'captures prompt contracts from nested parallel leaves',
-  'validates current Roles and concurrent role sets',
-  'accepts a controller decision state without needsBossReply',
-  'resolves current prompt identity through the canonical role',
-]) {
-  requireTestCase(verificationSource, 'structured-verification fixture', title);
-}
-for (const title of [
-  'leaves a context-dependent join unresolved',
-  'rejects a repeated canonical role in a parallel group',
-  'accepts a declared result via fallback and detects its absence',
-]) {
-  requireTestCase(coverageSource, 'local coverage fixture', title);
-}
-requireTestCase(
-  controllerCoverageSource,
-  'controller coverage fixture',
-  'keeps a defensive controller fallback open to malformed completions',
-);
-for (const title of [
-  'exposes schema-3 roles, concurrency, immutable compat, and empty options (release-22)',
-  'initializes and disposes one causal root against exact live capabilities without governed effects (release-22)',
-  'plans Playbook 10 configured-registry slash-command invocation without positional or removed run inputs (DR-024, DR-027)',
-]) {
-  requireTestCase(consumerSource, 'schema-3 consumer fixture', title);
-}
-requireTestCase(
-  configSource,
-  'provenance-selection fixture',
-  'binds compiled execution to the pin-recorded runtime contract',
-);
-requireTestCase(
-  compiledExecutorSource,
-  'current phase-host fixture',
-  'constructs and drives the exact roleless current phase-host boundary',
-);
 
 // One locked Playbook set (continuous-integration-4): the exact release the
 // lock resolves is the exact development release, the published peer declares

@@ -77,7 +77,7 @@ Supersedes the "registry entry" item of [DR-009](009-slc-playbook-pipeline-compi
 - Playbook performs it once the entry is enabled and its roles are bound in Playbook configuration, through its slash command ([DR-024](024-playbook-10-schema-3-adoption.md)).
 - Compiling someone else's source from any other directory leaves its committed bundle untouched — the out-of-tree property.
 - Committed reference bundles regenerate in place only when `slc` is invoked from their own directory; meta-pipeline rebuild flows and docs must anchor their CWD accordingly.
-- Until the optimize pass is pinned, default-on passes add one interpreted agent step to otherwise-pinned playbook runs; `--no-optimize` opts out.
+- Until the `playbook` pipeline's pass is pinned, default-on passes add one interpreted agent step to otherwise-pinned playbook runs; `--no-optimize` opts out.
 - Tests and tooling that pinned [DR-001](001-slc-pipeline-layout-naming-invocation.md)'s beside-source placement re-anchor to the CWD rule.
 
 ## References
