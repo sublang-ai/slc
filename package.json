@@ -1,6 +1,6 @@
 {
   "name": "@sublang/slc",
-  "version": "0.25.0",
+  "version": "0.26.0",
   "description": "SubLang Compiler (slc): runs phase pipelines.",
   "license": "Apache-2.0",
   "repository": {
@@ -56,13 +56,12 @@
     "verify:release": "node scripts/verify-release-workflow.mjs",
     "verify:artifacts": "node scripts/verify-artifacts.mjs pipelines/playbook/text2gears.slc text2gears && node scripts/verify-artifacts.mjs pipelines/playbook/gears2fsm.slc gears2fsm && node scripts/verify-artifacts.mjs pipelines/playbook/link.slc link",
     "verify:pins": "node scripts/generate-pins.mjs && git diff --exit-code -- pipelines/playbook/slc.pins.json",
-    "verify:demo": "node demo/reference/check.mjs en && node demo/reference/check.mjs zh",
-    "release:check": "npm run verify:ci && npm run format:check && npm run lint && npm run build && npm test && npm run verify:definitions && npm run verify:release && npm run verify:artifacts && npm run verify:pins && npm run verify:demo && npm run test:package",
+    "release:check": "npm run verify:ci && npm run format:check && npm run lint && npm run build && npm test && npm run verify:definitions && npm run verify:release && npm run verify:artifacts && npm run verify:pins && npm run test:package",
     "prepublishOnly": "npm run release:check"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@sublang/playbook": "21.0.0",
+    "@sublang/playbook": "23.0.0",
     "@typescript/native": "npm:typescript@^7.0.2",
     "eslint": "^10.10.0",
     "globals": "^17.12.0",
@@ -82,6 +81,6 @@
     "yaml": "^2.9.1"
   },
   "peerDependencies": {
-    "@sublang/playbook": "^21.0.0"
+    "@sublang/playbook": "^23.0.0"
   }
 }

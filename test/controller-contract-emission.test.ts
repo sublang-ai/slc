@@ -3,7 +3,6 @@
 
 import { execFile } from 'node:child_process';
 import {
-  copyFile,
   mkdir,
   mkdtemp,
   readFile,
@@ -34,6 +33,7 @@ import {
   emitVerifierSupport,
   VERIFIER_SUPPORT_MODULE,
 } from '../src/verify-support.js';
+import { readCaptainFixtures } from './captain-controller-fixture.js';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const markedContract = 'sublang.playbook.controller-completion.v1';
@@ -62,32 +62,36 @@ describe('portable controller completion contract', () => {
       ]);
       await emitVerifierSupport(origin);
       const captain = import.meta.resolve('@sublang/playbook/captain/playbook');
-      for (const { basename, selection, captured } of [
+      const [recorded, gears, fsm] = await Promise.all([
+        readCaptainFixtures(),
+        readFile(new URL('./captain.gears.md', captain)),
+        readFile(new URL('./captain.fsm.ts', captain)),
+      ]);
+      const installed = { gears, fsm };
+      for (const { basename, pair, selection, captured } of [
         {
           basename: 'marked',
+          // The recorded Captain has the settlement this contract describes.
+          pair: { gears: recorded.gears, fsm: recorded.reconciled },
           selection: { controllerCompletionContract: markedContract },
           captured: markedContract,
         },
         {
           basename: 'unmarked',
+          pair: installed,
           selection: { controllerCompletionContract: null },
           captured: null,
         },
         {
           basename: 'default',
+          pair: installed,
           selection: {},
           captured: DEFAULT_CONTROLLER_COMPLETION_CONTRACT,
         },
       ] as const) {
         await Promise.all([
-          copyFile(
-            new URL('./captain.gears.md', captain),
-            join(origin, `${basename}.gears.md`),
-          ),
-          copyFile(
-            new URL('./captain.fsm.ts', captain),
-            join(origin, `${basename}.fsm.ts`),
-          ),
+          writeFile(join(origin, `${basename}.gears.md`), pair.gears),
+          writeFile(join(origin, `${basename}.fsm.ts`), pair.fsm),
         ]);
         const options = {
           artifactDir: origin,

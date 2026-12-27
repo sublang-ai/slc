@@ -36,6 +36,8 @@ export declare function createChildInputInspector(
 ) => InspectedChildInput;
 interface CoverageInput {
   result?: Record<string, string>;
+  /** Whether a script keeps its output, where the binding settles it. */
+  keepStdout?: boolean;
   role?: string;
   player?: string;
   delegated?: boolean;

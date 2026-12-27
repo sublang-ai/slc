@@ -10,7 +10,6 @@ import {
   readFile,
   rm,
   symlink,
-  writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -40,23 +39,6 @@ test('the supplied demo home lists both reference registries with explicit agent
       join(scratch, 'package.json'),
     );
     await symlink(join(repo, 'node_modules'), join(scratch, 'node_modules'));
-    await writeFile(join(scratch, '.gitignore'), 'node_modules/\n.spex/\n');
-    const git = (args) => execFileAsync('git', args, { cwd: scratch });
-    await git(['init', '--quiet']);
-    await git(['add', '.']);
-    await git([
-      '-c',
-      'user.name=Demo Participant',
-      '-c',
-      'user.email=demo@example.invalid',
-      '-c',
-      'commit.gpgsign=false',
-      'commit',
-      '-m',
-      'chore: Record demo baseline',
-    ]);
-    const baseline = (await git(['rev-parse', 'HEAD'])).stdout;
-    expect((await git(['status', '--porcelain'])).stdout).toBe('');
     const config = parse(await readFile(primary, 'utf8'));
     expect(config.playbooks.workflow.roles).toEqual({
       coder: 'demo.coder',
@@ -84,19 +66,18 @@ test('the supplied demo home lists both reference registries with explicit agent
         cwd: scratch,
         env: {
           ...process.env,
+          HOME: join(scratch, 'home'),
           SPEX_HOME: spexHome,
           XDG_CONFIG_HOME: join(scratch, 'config'),
           XDG_STATE_HOME: join(scratch, 'state'),
         },
       },
     );
-    expect(stdout).toContain('/workflow  workflow  —  ');
-    expect(stdout).toContain('/workflow.zh  workflow.zh  —  ');
+    expect(stdout).toMatch(/^\/workflow\s+workflow\s/m);
+    expect(stdout).toMatch(/^\/workflow\.zh\s+workflow\.zh\s/m);
     // List validates the real registry/role boundary without creating an
     // agent session or changing the participant's configuration.
     expect(parse(await readFile(primary, 'utf8'))).toEqual(config);
-    expect((await git(['rev-parse', 'HEAD'])).stdout).toBe(baseline);
-    expect((await git(['status', '--porcelain'])).stdout).toBe('');
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

@@ -23,9 +23,12 @@ through it. Why compile prose instead of prompting with it:
   read and edit: the normalized text, one testable "shall" item per
   behavior, the state machine itself. The compiler also emits tests
   binding its output back to the spec.
-- **Cheaper and safer by optimization.** Steps that need no judgment are
-  rewritten at compile time into plain shell commands — no LLM call, no
-  hallucination.
+- **Cheaper and safer where no judgment is needed.** A command your workflow
+  states, in a blockquote its paragraph marks with (`$`), runs as a plain
+  shell step — no LLM call, no hallucination.
+  Playbook's guide gives the rules for
+  [commands](https://github.com/sublang-ai/playbook/blob/v23.0.0/slc/text2gears.md#script-behaviors)
+  and [milestones](https://github.com/sublang-ai/playbook/blob/v23.0.0/slc/text2gears.md#delivery-milestones).
 - **Your agents, per role.** Compilation and execution run through the
   agent CLIs you already use — Claude Code, Codex, and OpenCode —
   selectable per role, with an optional
@@ -39,7 +42,7 @@ a registry entry the `playbook` CLI runs through Captain.
 
 ## See it run
 
-The [demo](demo/README.md) compiles a one-paragraph description into a
+The [demo](demo/README.md) compiles a short description into a
 two-agent code-review loop, then lets it loose on a buggy C file: the
 coder and reviewer commit, review, and debate inside a real Git
 repository until the review comes back clean. Precompiled artifacts are
@@ -56,6 +59,9 @@ slc --version
 For prerelease testing, name the exact published candidate version.
 SLC installs Cligent, the Claude Agent SDK and the Codex SDK directly.
 npm supplies the compatible Playbook runtime through SLC's required peer.
+A separately installed `playbook` command is not upgraded with it: to run what
+this version compiles, it must be Playbook 23
+(`npm install -g @sublang/playbook@^23.0.0`).
 Before compilation, Cligent checks each selected runtime and reports how
 to repair missing or incompatible components in that installation.
 An explicit incompatible Playbook dependency remains an npm peer conflict.
@@ -87,7 +93,7 @@ Genuinely historical entries retain the legacy loader behavior
 ## Quick start
 
 Write a prose workflow as a `.md` or `.txt` file —
-[`demo/workflow.txt`](demo/workflow.txt) is a one-paragraph
+[`demo/workflow.txt`](demo/workflow.txt) is a short
 example — and compile it from any directory:
 
 ```bash
@@ -203,7 +209,7 @@ its earlier compilation or semantic review, or detect every coherently stale
 selection. Review manual Source/artifact amendments before using them.
 Host registration and actual workflow acceptance remain separate steps.
 `slc --help` shows all invocation forms and flags, including
-`--no-optimize` to skip the optimization passes.
+`--no-optimize` to skip the pipeline's passes.
 
 ### Incremental recompiles
 

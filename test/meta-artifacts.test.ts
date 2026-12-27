@@ -7,15 +7,15 @@
 // `createXStatePlaybookRuntime` engine (DR-028; Playbook DR-047): each bundle's
 // GEARS is the one direct-Captain item its definition's `## Compiled execution`
 // section states, whose prompt relays the definition through the single
-// configured option `definition`. The linked factory takes exactly
-// `configuredOptions` and `hostCapabilities`, `init` takes a root
+// configured option `definition`. The linked factory takes the
+// configured options alone, `init` takes a root
 // `PlaybookSession`, `handleBossInput` returns a structured `PlaybookRunResult`,
 // and the one working state performs direct Captain work (`callCaptain`,
 // visible) adjudicated through `callJudge` into `compiled` or `rejected` —
 // these machines declare no delegated role, so no turn ever crosses
 // `callPlayer`. text2gears and gears2fsm declare a deterministic textual entry
 // event, so a fresh Boss turn enters with zero classifier calls; link declares
-// a payload-free `TRANSFORMATION_REQUEST` that the classifier judge selects.
+// a payload-free `START` that the classifier judge selects.
 
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -36,10 +36,7 @@ import createLink from '../pipelines/playbook/link.slc/link.playbook.js';
 import createText2Gears from '../pipelines/playbook/text2gears.slc/text2gears.playbook.js';
 
 import { checkCompiledExecutionFidelity } from '../src/compiled-execution.js';
-import {
-  composedV3FactoryInput,
-  createCompiledExecutor,
-} from '../src/compiled-executor.js';
+import { createCompiledExecutor } from '../src/compiled-executor.js';
 import type { ExecuteRequest } from '../src/execution.js';
 import type { AgentClient } from '../src/interpreter.js';
 import type { CompatiblePlaybookRuntimeFactory } from '../src/playbook-contract.js';
@@ -64,8 +61,8 @@ const CLASSIFICATION_ANCHOR =
   'Classify the following Boss message into exactly one event.';
 const ADJUDICATION_ANCHOR = 'Adjudicate the direct Captain output';
 
-/** link classifies its payload-free entry as `TRANSFORMATION_REQUEST`. */
-const TRANSFORMATION_REQUEST = '{"type":"TRANSFORMATION_REQUEST"}';
+/** link classifies its payload-free entry as `START`. */
+const START = '{"type":"START"}';
 /** Every meta phase adjudicates its Captain output into `compiled`. */
 const COMPILED = '{"guard":"compiled"}';
 
@@ -138,15 +135,10 @@ function onceAborted(signal: AbortSignal): Promise<void> {
 
 const createArtifact = {
   text2gears: (): PlaybookRuntime =>
-    createText2Gears(
-      composedV3FactoryInput({ definition: DEFINITIONS.text2gears }),
-    ),
+    createText2Gears({ definition: DEFINITIONS.text2gears }),
   gears2fsm: (): PlaybookRuntime =>
-    createGears2Fsm(
-      composedV3FactoryInput({ definition: DEFINITIONS.gears2fsm }),
-    ),
-  link: (): PlaybookRuntime =>
-    createLink(composedV3FactoryInput({ definition: DEFINITIONS.link })),
+    createGears2Fsm({ definition: DEFINITIONS.gears2fsm }),
+  link: (): PlaybookRuntime => createLink({ definition: DEFINITIONS.link }),
 } as const;
 
 interface ArtifactCase {
@@ -170,7 +162,7 @@ const artifacts: readonly ArtifactCase[] = [
     name: 'text2gears',
     create: createArtifact.text2gears,
     bossText: 'Compile the requested source into GEARS.',
-    // Deterministic textual entry: the only judge call adjudicates TEXT2GEARS-1.
+    // Deterministic textual entry: the only judge call adjudicates text2gears-1.
     judgeReplies: [COMPILED],
     firstJudgeAnchor: ADJUDICATION_ANCHOR,
     promptAnchor: 'Compose one GEARS item per behavior.',
@@ -179,7 +171,7 @@ const artifacts: readonly ArtifactCase[] = [
     name: 'gears2fsm',
     create: createArtifact.gears2fsm,
     bossText: 'Compile the GEARS package into an FSM.',
-    // Deterministic textual entry: the only judge call adjudicates GEARS2FSM-1.
+    // Deterministic textual entry: the only judge call adjudicates gears2fsm-1.
     judgeReplies: [COMPILED],
     firstJudgeAnchor: ADJUDICATION_ANCHOR,
     promptAnchor: 'Emit one XState v5 machine per package.',
@@ -188,8 +180,8 @@ const artifacts: readonly ArtifactCase[] = [
     name: 'link',
     create: createArtifact.link,
     bossText: 'Link /tmp/machine.fsm.ts into /tmp/machine.playbook.ts.',
-    // Classified entry, then adjudication of LINK-1.
-    judgeReplies: [TRANSFORMATION_REQUEST, COMPILED],
+    // Classified entry, then adjudication of link-1.
+    judgeReplies: [START, COMPILED],
     firstJudgeAnchor: CLASSIFICATION_ANCHOR,
     promptAnchor: 'Link the machine into a PlaybookRuntime.',
   },
@@ -210,7 +202,7 @@ describe('reviewed compiled meta-phase artifacts', () => {
       expect(checkCompiledExecutionFidelity(definition, gears)).toEqual({
         applicable: true,
         findings: [],
-        item: `${name.toUpperCase()}-1`,
+        item: `${name}-1`,
       });
       expect(gears).toContain('> <definition>');
       expect(gears).not.toContain('<boss-intent>');
@@ -376,7 +368,7 @@ describe('reviewed compiled meta-phase artifacts', () => {
       rootSession({
         callJudge: async () => {
           judgeCalls += 1;
-          return TRANSFORMATION_REQUEST;
+          return START;
         },
         callCaptain: async () => {
           started();
@@ -439,7 +431,7 @@ describe('reviewed compiled meta-phase artifacts', () => {
       rootSession({
         callJudge: async () => {
           controller.abort();
-          return TRANSFORMATION_REQUEST;
+          return START;
         },
         callCaptain: async () => {
           captainCalls += 1;
@@ -502,7 +494,7 @@ describe('reviewed compiled meta-phase artifacts', () => {
     {
       name: 'link',
       create: createArtifact.link,
-      priorReplies: [TRANSFORMATION_REQUEST] as readonly string[],
+      priorReplies: [START] as readonly string[],
       bossText: 'Link the artifact.',
     },
   ])(
@@ -613,7 +605,7 @@ describe('compiled meta-phase SLC boundary (phase-execution-26, phase-execution-
 
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'slc-meta-workspace-'));
-    // The composed-v3 host reads each request's definition before the
+    // The current host reads each request's definition before the
     // artifact loads and binds its exact bytes as the `definition` option
     // every compiled-execution bundle declares (DR-028).
     for (const name of ['text2gears.md', 'gears2fsm.md', 'link.md']) {
@@ -707,9 +699,7 @@ describe('compiled meta-phase SLC boundary (phase-execution-26, phase-execution-
         `write only ${join(dir, 'workflow.playbook.ts')}`,
       ],
       judgeReply: (prompt) =>
-        prompt.startsWith(CLASSIFICATION_ANCHOR)
-          ? TRANSFORMATION_REQUEST
-          : COMPILED,
+        prompt.startsWith(CLASSIFICATION_ANCHOR) ? START : COMPILED,
     },
   ];
 
@@ -730,7 +720,7 @@ describe('compiled meta-phase SLC boundary (phase-execution-26, phase-execution-
         runRoot: root,
         player: idlePlayer,
         judge: rejectingJudge,
-        runtimeContract: 'composed-v3',
+        runtimeContract: 'current',
         loadFactory: async () => createLink as CompatiblePlaybookRuntimeFactory,
       });
 
@@ -748,7 +738,7 @@ describe('compiled meta-phase SLC boundary (phase-execution-26, phase-execution-
 
       expect(result.status).toBe('error');
       expect(result.diagnostics).toContain(
-        'compiled run failed: compiled composed-v3 callJudge port rejected without an error',
+        'compiled run failed: compiled current callJudge port rejected without an error',
       );
     },
   );
@@ -787,7 +777,7 @@ describe('compiled meta-phase SLC boundary (phase-execution-26, phase-execution-
         runRoot: root,
         player: idlePlayer,
         judge,
-        runtimeContract: 'composed-v3',
+        runtimeContract: 'current',
         loadFactory: async () => factory,
       });
 

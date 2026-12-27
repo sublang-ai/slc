@@ -18,7 +18,7 @@ import * as playbook from './link.playbook.js';
 const CONTRACT = [
   {
     state: 'linking',
-    sourceItem: 'LINK-1',
+    sourceItem: 'link-1',
     player: '',
     reads: ['bossReply', 'definition', 'pendingBossQuestion'],
     wires: {
@@ -28,8 +28,8 @@ const CONTRACT = [
     },
     placeholders: ['<definition>'],
   },
-];
-const SCHEMA_FINDINGS = [];
+] as const;
+const SCHEMA_FINDINGS: readonly string[] = [];
 
 describe('link: prompt contract', () => {
   it('uses consistent artifact-schema evidence', () => {
@@ -42,7 +42,7 @@ describe('link: prompt contract', () => {
 
   const CAPTAIN_SUBSTITUTED = {
     linking: ['<definition>'],
-  };
+  } as const;
 
   const composeCaptain = (
     playbook as unknown as {
@@ -56,7 +56,7 @@ describe('link: prompt contract', () => {
         config: findMachineConfig(fsm),
         compose: composeCaptain,
         actor: 'captain',
-        artifactSchema: 3,
+        artifactSchema: 4,
       }),
     ).toEqual([]);
   });

@@ -1117,7 +1117,7 @@ describe('createConfiguredExecutor (cli-7, cli-8)', () => {
         typeof (await compiled(choice('@sublang/playbook@0.9.0'))).run,
       ).toBe('function');
 
-      // Every other provenance selects composed-v3 exactly when the link
+      // Every other provenance selects current exactly when the link
       // target's installed engine declares RUNTIME_ABI 1 with artifact schema
       // 3 — whatever the release number says.
       const declaring = await engine('declaring', { version: '10.0.0' });
@@ -1129,11 +1129,11 @@ describe('createConfiguredExecutor (cli-7, cli-8)', () => {
         ['1.3.0', later],
       ]) {
         const selection = choice(`@sublang/playbook@${version}`, locator);
-        expect(await runtimeContractForPin(selection)).toBe('composed-v3');
+        expect(await runtimeContractForPin(selection)).toBe('current');
         expect(typeof (await compiled(selection)).run).toBe('function');
       }
 
-      // Another ABI, a schema set without 3, or no declaration fails closed
+      // Another ABI, a schema set without 4, or no declaration fails closed
       // naming the declaration; so does a link target outside an installed
       // engine or one whose engine cannot be resolved.
       await rejects(
@@ -1141,17 +1141,17 @@ describe('createConfiguredExecutor (cli-7, cli-8)', () => {
           '@sublang/playbook@12.0.0',
           await engine('abi', { runtimeAbi: 2 }),
         ),
-        /@sublang\/playbook@10\.0\.0 declares RUNTIME_ABI 2 and SUPPORTED_ARTIFACT_SCHEMAS \[3\]; composed-v3 requires RUNTIME_ABI 1 and artifact schema 3/,
+        /@sublang\/playbook@22\.0\.0 declares RUNTIME_ABI 2 and SUPPORTED_ARTIFACT_SCHEMAS \[4\]; the current profile requires RUNTIME_ABI 1 and artifact schema 4/,
       );
       await rejects(
         choice(
           '@sublang/playbook@12.0.0',
           await engine('schemas', {
             version: '12.0.0',
-            supportedArtifactSchemas: [2],
+            supportedArtifactSchemas: [3],
           }),
         ),
-        /@sublang\/playbook@12\.0\.0 declares RUNTIME_ABI 1 and SUPPORTED_ARTIFACT_SCHEMAS \[2\]/,
+        /@sublang\/playbook@12\.0\.0 declares RUNTIME_ABI 1 and SUPPORTED_ARTIFACT_SCHEMAS \[3\]/,
       );
       await rejects(
         choice(
@@ -1192,21 +1192,21 @@ describe('createConfiguredExecutor (cli-7, cli-8)', () => {
     }
   });
 
-  it('constructs a declared schema-3 link target as composed-v3 and every mapped older pin as schema-1', async () => {
+  it('constructs a declared current link target as current and every mapped older pin as schema-1', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'slc-config-v3-'));
     const fixtures = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
     const definitionPath = join(dir, 'phase.md');
     const source = join(dir, 'source.md');
     await writeFile(definitionPath, 'compiled phase definition');
-    await writeFile(source, 'hello schema 3');
+    await writeFile(source, 'hello phase');
     const compiled = createConfiguredCompiledFactory(
       { agent: 'codex' },
       { adapterFactory: () => fakeAdapter('codex'), cwd: dir },
     );
-    // One roleless schema-3 artifact drives every selection: it accepts only
-    // the exact `{ configuredOptions, hostCapabilities }` construction, so the
-    // outcome witnesses which profile the pin actually bound. The link target
-    // is an installed engine declaring the schema-3 contract (DR-028).
+    // One roleless current artifact drives every selection: it accepts only
+    // its configured options and a root session naming the working directory, so
+    // the outcome witnesses which profile the pin actually bound. The link target
+    // is an installed engine declaring the current contract (DR-028).
     const engine = await writePlaybookEngineFixture(dir, { version: '12.0.0' });
     const choice = (provenance: string): CompiledSelection =>
       ({
@@ -1215,7 +1215,7 @@ describe('createConfiguredExecutor (cli-7, cli-8)', () => {
         record: {
           artifact: {
             path: toPosix(
-              relative(dir, join(fixtures, 'phase-v3-fixture.mjs')),
+              relative(dir, join(fixtures, 'phase-current-fixture.mjs')),
             ),
           },
           linkTarget: {
@@ -1232,27 +1232,27 @@ describe('createConfiguredExecutor (cli-7, cli-8)', () => {
 
     try {
       for (const [provenance, target] of [
-        ['@sublang/playbook@10.0.0', join(dir, 'schema-3-ten.ts')],
-        ['@sublang/playbook@12.0.0', join(dir, 'schema-3-twelve.ts')],
+        ['@sublang/playbook@10.0.0', join(dir, 'current-ten.ts')],
+        ['@sublang/playbook@12.0.0', join(dir, 'current-twelve.ts')],
       ]) {
         await expect(run(provenance, target)).resolves.toEqual({
           status: 'ok',
           diagnostics: [],
         });
         expect(await readFile(target, 'utf8')).toBe(
-          'compiled-v3:hello schema 3',
+          'compiled-current:hello phase',
         );
       }
 
-      // 4.0.0 keeps DR-020's `composed-v2` empty-object construction: the
-      // schema-3 artifact refuses it instead of being silently upgraded.
+      // 4.0.0 keeps DR-020's `composed-v2` session, which names no working
+      // directory: the current artifact refuses it at `init`.
       const schema1 = await run(
         '@sublang/playbook@4.0.0',
         join(dir, 'schema-1.ts'),
       );
       expect(schema1.status).toBe('error');
       expect(schema1.diagnostics.join('\n')).toContain(
-        'factory argument does not have the exact own-data shape',
+        'causal root session does not have the exact own-data shape',
       );
     } finally {
       await rm(dir, { recursive: true, force: true });

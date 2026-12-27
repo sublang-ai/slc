@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
 
-import { join } from 'node:path';
-
-import { createPlaybookCaptainShell } from '@sublang/playbook/playbook-captain';
-import { emptyPlaybookEffectLedger } from '@sublang/playbook/xstate-runtime';
-
 /** A Source or GEARS role declaration: none at all, or an explicitly empty one. */
 export type RolelessDeclaration = '' | 'Roles:\n\n';
 
@@ -14,7 +9,7 @@ export const HISTORICAL_DECLARATION = 'Players:\n\n- Writer\n\n';
 type Declaration = RolelessDeclaration | typeof HISTORICAL_DECLARATION;
 
 export const rolelessSource = (declaration: Declaration) =>
-  `# Probe\n\n${declaration}Run the probe command, then finish.\n`;
+  `# Probe\n\n${declaration}Run the probe command, then finish.\n\nThe command (\`$\`):\n\n> exit 0\n`;
 
 export const rolelessGears = (declaration: Declaration) => `# Probe
 
@@ -32,7 +27,7 @@ Results:
 export const rolelessFsm = `import { fromPromise, setup } from 'xstate';
 
 type ScriptOutput = { guard: 'ok' | 'failed'; exitStatus: number };
-type ScriptInput = { stateId: string; sourceItem: string; command: string; result: Record<string, string> };
+type ScriptInput = { stateId: string; sourceItem: string; command: string; values: Readonly<Record<string, string | undefined>>; result: Record<string, string> };
 
 export const concurrentRoleSets: readonly (readonly string[])[] = [];
 
@@ -67,6 +62,7 @@ export const flowMachine = setup({
           stateId: 'probe',
           sourceItem: 'FLOW-1',
           command: 'exit 0',
+          values: {},
           result: {
             ok: 'The command exited with status zero.',
             failed: 'The command exited with a nonzero status.',
@@ -98,20 +94,20 @@ export const flowMachine = setup({
 });
 `;
 
-/** A linked module over the installed engine, whose factory takes only schema-3 input. */
+/** A linked module over the installed engine, whose factory takes only current input. */
 export const rolelessLinked = `import { createXStatePlaybookRuntime } from '@sublang/playbook/xstate-runtime';
 import { flowMachine } from './flow.fsm.ts';
 
-export function validateOptions(options: unknown): { cwd?: string } {
+export function validateOptions(options: unknown): { label?: string } {
   if (options === undefined) return {};
   if (options === null || typeof options !== 'object' || Array.isArray(options) ||
-      Object.entries(options).some(([key, value]) => key !== 'cwd' || typeof value !== 'string'))
-    throw new TypeError('flow declares only cwd');
+      Object.entries(options).some(([key, value]) => key !== 'label' || typeof value !== 'string'))
+    throw new TypeError('flow declares only label');
   return { ...options };
 }
 export default createXStatePlaybookRuntime(flowMachine, {
   label: 'flow',
-  compat: { artifactSchema: 3, runtimeAbi: 1 },
+  compat: { artifactSchema: 4, runtimeAbi: 1 },
   snapshotOptions: validateOptions,
   machineInput: () => ({}),
   entryEvent: { type: 'START', textField: 'task' },
@@ -123,15 +119,6 @@ export default createXStatePlaybookRuntime(flowMachine, {
 /** The same module with its validator private: still used, no longer exported. */
 export const withPrivateValidator = (linked: string) =>
   linked.replace('export function validateOptions', 'function validateOptions');
-
-/**
- * The same module whose factory needs `cwd`, which its validator defaults. An
- * entry without that validator offers an option slice the factory does not take.
- */
-export const requiredOptionLinked = rolelessLinked
-  .replace('): { cwd?: string } {', '): { cwd: string } {')
-  .replace('return {};', "return { cwd: '.' };")
-  .replace('return { ...options };', "return { cwd: '.', ...options };");
 
 /** The same module exporting a `validateOptions` that is no function. */
 export const withUncallableValidator = (linked: string) =>
@@ -183,7 +170,7 @@ export function validateOptions(options: unknown): { cwd?: string } {
 const snapshot: (value: unknown) => unknown = validateOptions;
 export default Object.freeze(Object.assign(
   (options: any = {}) => {
-    snapshot(options.configuredOptions);
+    snapshot(options);
     void flowMachine;
     return {
       init: async () => {},
@@ -191,99 +178,53 @@ export default Object.freeze(Object.assign(
       dispose: async () => {},
     };
   },
-  { compat: Object.freeze({ artifactSchema: 3, runtimeAbi: 1 }) },
+  { compat: Object.freeze({ artifactSchema: 4, runtimeAbi: 1 }) },
 ));
 `;
 
+interface RolelessEntry {
+  validateOptions(value: unknown): unknown;
+  createRuntime(options: unknown): {
+    init(session: unknown): Promise<void>;
+    handleBossInput(input: unknown): Promise<{ outcome: string }>;
+    dispose(): Promise<void>;
+  };
+}
+
 /**
- * Loads one emitted `flow` entry through the installed Captain shell and
- * starts it by its command; returns every status the run emitted.
+ * Drives one emitted `flow` entry over the installed engine as a host does:
+ * validated options at construction, and the working directory and ports in the
+ * session. Returns every status the run emitted, ended by its outcome.
  */
 export async function runRolelessEntry(
-  entry: unknown,
+  entry: RolelessEntry,
   cwd: string,
 ): Promise<string[]> {
   const refuse = async (): Promise<never> => {
-    throw new Error('unexpected player call or repository effect');
+    throw new Error('unexpected agent or child call');
   };
-  const identity = { worktree: cwd, gitDir: join(cwd, '.git') };
-  let ledger = emptyPlaybookEffectLedger();
   const statuses: string[] = [];
   const signal = new AbortController().signal;
-  const shell = createPlaybookCaptainShell(
-    {
-      playbooks: {
-        flow: { from: 'fixture:flow', roles: {}, options: { cwd } },
-      },
-      sessionAgents: {
-        captain: {
-          adapter: 'codex',
-          model: { kind: 'provider-default' },
-          effort: { kind: 'provider-default' },
-        },
-        players: {},
-      },
-      captainAdapter: 'codex',
-    },
-    {
-      loadModule: async () => ({ default: entry }),
-      hostCapabilities: {
-        flow: {
-          authority: {
-            playbookId: 'flow',
-            artifactSchema: 3 as const,
-            cwd,
-            sessionId: '10000000-0000-4000-8000-000000000001',
-            leaseOwnerToken: 'fixture-lease',
-            canonicalWorktree: identity,
-            requiredRoleIds: [],
-            concurrentRoleSets: [],
-          },
-          repository: {
-            identity,
-            observe: refuse,
-            acquire: refuse,
-            runExclusive: refuse,
-            runCohort: refuse,
-            runDeferred: refuse,
-          },
-          effectLedger: {
-            snapshot: () => ledger,
-            writeAhead: async (next: typeof ledger) => {
-              ledger = next;
-            },
-          },
-        },
-      },
-    } as unknown as Parameters<typeof createPlaybookCaptainShell>[1],
-  );
+  const runtime = entry.createRuntime(entry.validateOptions({}));
   try {
-    await shell.init!({
-      signal,
-      players: [],
-      emitStatus: async (message: string) => void statuses.push(message),
-      emitTelemetry: async () => {},
-      setVisiblePlayers: async () => {},
-    });
-    await shell.handleBossTurn(
-      { id: 1, prompt: '/flow go', timestamp: 1 },
-      {
-        signal,
-        players: [],
+    await runtime.init({
+      sessionId: 'flow-root',
+      playbookId: 'flow',
+      rootSessionId: 'flow-root',
+      depth: 0,
+      cwd,
+      ports: {
         callPlayer: refuse,
-        callCaptain: async () => ({
-          status: 'ok' as const,
-          turnId: 1,
-          finalText: 'The probe finished.',
-          resumeToken: 'fixture',
-        }),
-        emitReply: async (message: unknown) =>
-          void statuses.push(`REPLY ${JSON.stringify(message)}`),
-        setVisiblePlayers: async () => {},
+        callCaptain: refuse,
+        callJudge: refuse,
+        callPlaybook: refuse,
+        emitStatus: async (message: string) => void statuses.push(message),
+        emitTelemetry: async () => {},
       },
-    );
+    });
+    const { outcome } = await runtime.handleBossInput({ text: 'go', signal });
+    return [...statuses, outcome];
   } finally {
-    await shell.dispose!();
+    await runtime.dispose();
   }
-  return statuses;
 }

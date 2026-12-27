@@ -15,21 +15,23 @@ import {
 } from '../src/verify-source.js';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
-const sdlc = join(
+const reference = join(
   repoRoot,
   'node_modules',
   '@sublang',
   'playbook',
   'reference',
-  'sdlc',
 );
 
 const read = (path: string): string => readFileSync(path, 'utf8');
 
-const maintained = (name: string): { source: string; gears: string } => ({
-  source: read(join(sdlc, `${name}.md`)),
-  gears: read(join(sdlc, `${name}.playbook`, `${name}.gears.md`)),
-});
+const maintained = (name: string): { source: string; gears: string } => {
+  const folder = join(reference, name, 'playbooks', name);
+  return {
+    source: read(join(folder, `${name}.md`)),
+    gears: read(join(folder, `${name}.playbook`, `${name}.gears.md`)),
+  };
+};
 
 const authoredSource = (blocks: readonly (readonly string[])[]): string =>
   blocks
@@ -74,7 +76,7 @@ const fragmentRange = (
 describe('Source-fidelity conservation check (verification-25, verification-26)', () => {
   // A `\r` left on a split line defeats `/^>\s?(.*)$/` outright, which emptied
   // the fragment set and silently accepted an invented prompt (verification-25).
-  it.each(['code', 'review', 'decide', 'dev', 'branch', 'pr'])(
+  it.each(['code', 'review', 'decide', 'dev', 'branch', 'pr', 'inspect'])(
     'reads the CRLF %s pair exactly as its LF form',
     (name) => {
       const { source, gears } = maintained(name);
@@ -96,7 +98,7 @@ describe('Source-fidelity conservation check (verification-25, verification-26)'
     },
   );
 
-  it.each(['code', 'review', 'decide', 'dev', 'branch', 'pr'])(
+  it.each(['code', 'review', 'decide', 'dev', 'branch', 'pr', 'inspect'])(
     'reports no finding for the maintained %s pair',
     (name) => {
       const { source, gears } = maintained(name);
@@ -104,7 +106,7 @@ describe('Source-fidelity conservation check (verification-25, verification-26)'
     },
   );
 
-  it('reports no finding for a plain-prose Source that authors no fragment', () => {
+  it('accepts the script the demo Source states, and refuses it once the Source states none', () => {
     const source = read(join(repoRoot, 'demo', 'workflow.txt'));
     const gears = read(
       join(
@@ -116,9 +118,18 @@ describe('Source-fidelity conservation check (verification-25, verification-26)'
       ),
     );
 
-    expect(sourcePromptFragments(source)).toEqual([]);
+    expect(sourcePromptFragments(source).map(({ kind }) => kind)).toEqual([
+      'command',
+    ]);
     expect(parseGearsContract(gears).length).toBeGreaterThan(0);
     expect(checkSourceGearsContract(source, gears)).toEqual([]);
+
+    const prose = source.replace(/ \(`\$`\):\n\n> .*\n/, '.\n');
+    expect(prose).not.toBe(source);
+    expect(sourcePromptFragments(prose)).toEqual([]);
+    expect(checkSourceGearsContract(prose, gears)).toEqual([
+      'workflow-text-4: is a script item, but the source marks no such command',
+    ]);
   });
 
   it.each([
@@ -230,7 +241,9 @@ When a fabricated condition holds, Captain shall prompt Coder:
 
   it('names a dropped authored fragment by its Source line', () => {
     const { source, gears } = maintained('code');
-    const fragment = sourcePromptFragments(source)[1];
+    const fragment = sourcePromptFragments(source).find(
+      ({ kind }) => kind === 'instruction',
+    )!;
     const lines = gears.split('\n');
     const range = fragmentRange(lines, fragment.lines);
     const dropped = [
@@ -256,9 +269,10 @@ When a fabricated condition holds, Captain shall prompt Coder:
     );
     const first = fragmentRange(lines, instructions[0].lines);
     // Newer sources also give REVIEW its own instruction after the appendix.
-    const appendix = instructions.find(
-      ({ lines }) =>
-        lines[0] === 'Keep to the original intent and follow what it asks.',
+    const appendix = instructions.find(({ lines }) =>
+      lines[0].startsWith(
+        'The original request is both the goal and the limit.',
+      ),
     );
     expect(appendix).toBeDefined();
     const second = fragmentRange(lines, appendix!.lines, first.end);
@@ -650,12 +664,12 @@ When a fabricated condition holds, Captain shall prompt Coder:
         ]);
       });
 
-      it('holds a script item to Source order', () => {
+      it('holds a script item to its command, never to a prompt layout', () => {
         // Shell text the pass never moves: its `>`-leading line truncates the
         // report the next line appends to, so the order is the behavior.
         const source = [
           ...FLOW_HEAD,
-          'When step 1 starts, Captain shall run exactly the following commands:',
+          'When step 1 starts, Captain runs (`$`):',
           '',
           '> > report.txt',
           '>',
@@ -672,12 +686,9 @@ When a fabricated condition holds, Captain shall prompt Coder:
         expect(parseGearsContract(script(commands))[0].script).toBe(true);
         expect(checkSourceGearsContract(source, script(commands))).toEqual([]);
         expect(checkSourceGearsContract(source, script(reordered))).toEqual([
-          'source prompt fragment at line 9 was dropped or changed',
+          'source command at line 9 is not the whole blockquote of a `Captain shall run:` item',
+          'FLOW-1: is a script item, but the source marks no such command',
         ]);
-        // The same layout in a prompted item is a prefix-first prompt.
-        expect(checkSourceGearsContract(source, oneItem(reordered))).toEqual(
-          [],
-        );
       });
 
       it("holds an instruction's interior blank lines exact and accepts the pass's one where a block stood", () => {
@@ -1166,8 +1177,8 @@ When a fabricated condition holds, Captain shall prompt Coder:
     const gears = (acting: string, lines: string) =>
       `### PR-3\n\nWhen the checks fail, Captain shall call playbook \`code\`:\n\n> > Pull request: <pull-request-url>\n\n### PR-4\n\n${acting}\n\n${lines}\n\n${results}\n`;
 
-    // Before the optimize pass the item is Captain's own work; after it, a
-    // script. Both carry the Source's line, so neither owes a quote marker.
+    // Unmarked, the command is Captain's own work: the item carries the
+    // Source's line, so it owes no quote marker.
     expect(
       checkSourceGearsContract(
         source,
@@ -1177,13 +1188,6 @@ When a fabricated condition holds, Captain shall prompt Coder:
         ),
       ),
     ).toEqual([]);
-    expect(
-      checkSourceGearsContract(
-        source,
-        gears('When `code` succeeds, Captain shall run:', command),
-      ),
-    ).toEqual([]);
-
     // A line the compiler composed still owes the marker.
     expect(
       checkSourceGearsContract(
@@ -1198,7 +1202,7 @@ When a fabricated condition holds, Captain shall prompt Coder:
       'PR-4: relayed player field pullRequestUrl lacks a literal quote marker',
     ]);
 
-    const fragmentFree = `${gears('When `code` succeeds, Captain shall run:', command)}\n### PR-99\n\nWhen publication finishes, Captain shall prompt Coder:\n\n> Report the result for <pull-request-url>.\n`;
+    const fragmentFree = `${gears('When `code` succeeds, Captain shall publish the fix by running exactly the following command:', command)}\n### PR-99\n\nWhen publication finishes, Captain shall prompt Coder:\n\n> Report the result for <pull-request-url>.\n`;
     expect(checkSourceGearsContract(source, fragmentFree)).toEqual([
       'PR-99: relayed player field pullRequestUrl lacks a literal quote marker',
     ]);
@@ -1271,15 +1275,15 @@ When a fabricated condition holds, Captain shall prompt Coder:
   );
 
   it('names a result that declares a non-identifier output property', () => {
-    const { source, gears } = maintained('decide');
+    const { source, gears } = maintained('branch');
     const quotedKebab = gears.replace(
-      '`latestCommit: <commit identity>`',
-      '`decide-commit: <commit identity>`',
+      '`branch: <proposed new branch name>`',
+      '`new-branch: <proposed new branch name>`',
     );
     expect(quotedKebab).not.toBe(gears);
 
     expect(checkSourceGearsContract(source, quotedKebab)).toEqual([
-      'decide-3: result `committed` names the non-identifier output property "decide-commit"',
+      'branch-1: result `newBranch` names the non-identifier output property "new-branch"',
     ]);
   });
 

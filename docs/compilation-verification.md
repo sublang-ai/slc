@@ -20,6 +20,8 @@ This completion audit separates accepted evidence from retained failures. The fi
 
 The accepted C10/v13 phase chain satisfies the final CODE correctness requirement for this audit through the verified chain from original source to unchanged accepted GEARS, real FSM `phase-2E2YFN`, real linked entries `crYwRj` and `aMUkFr`, normal entry emission, and 18 runtime cases per arm. It does not measure cold source-to-entry CODE latency.
 
+> Note, 2026-12-26: the harness described next, `scripts/workflow-acceptance/`, is no longer in this repository.
+
 The CODE and DEV runtime harnesses use real public entries, real isolated Git repositories and host/runtime code, with controlled player responses and scripted children. Their execution times measure host behavior, not live model latency. Required reviews, quoted payloads, repository receipts, malformed child results, and resumed Boss discussions remain acceptance conditions.
 
 C7–C10 inherit an explicitly private Playbook runtime correction on top of package metadata 13.2.0. The improved producer definitions also live on the authorized Playbook worktree branch. These results do not assert that a published package or the globally installed `slc` command already contains those upstream changes. The historical global-command audit found SLC 0.7.0 with Opus 4.8 at high effort; measured runs explicitly select the frozen branch compiler and one Opus 5 agent at low effort.

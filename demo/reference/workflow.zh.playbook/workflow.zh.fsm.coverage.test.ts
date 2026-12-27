@@ -5,26 +5,20 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { checkFsmCoverage } from './.slc-verify/verify.js';
-import * as fsm from './workflow.zh.fsm.js';
+import { checkFsmCoverage } from "./.slc-verify/verify.js";
+import * as fsm from "./workflow.zh.fsm.js";
 
-describe('workflow.zh: FSM coverage', () => {
+describe("workflow.zh: FSM coverage", () => {
   it('satisfies the local transition contracts', async () => {
     const findings = await checkFsmCoverage(fsm, {
       controllerCompletionContract: null,
-      sourceText: readFileSync(
-        new URL('./workflow.zh.fsm.ts', import.meta.url),
-        'utf8',
-      ),
-      artifactSchema: 3,
-      onAdvisory: (finding) =>
-        console.info(
-          JSON.stringify({
-            check: 'coverage',
-            disposition: 'informational',
-            finding,
-          }),
-        ),
+      sourceText: readFileSync(new URL("./workflow.zh.fsm.ts", import.meta.url), 'utf8'),
+      artifactSchema: 4,
+      onAdvisory: (finding) => console.info(JSON.stringify({
+        check: 'coverage',
+        disposition: 'informational',
+        finding,
+      })),
     });
     expect(findings).toEqual([]);
   });

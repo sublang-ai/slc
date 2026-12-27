@@ -50,7 +50,7 @@ For schema-1 entries, `requiredRoleIds` stay the source-declared player names ve
 The emitted `createRuntime` shall return the linked runtime behind a role-binding boundary: sessions passed to `init` — and to `restore` when the runtime offers it — carry a `callPlayer` port that maps a runtime-resolved player id back to its declared role id (lowercased declared id → declared id, unknown ids passed through), while every other port, member, and optional capability crosses unchanged, so the host observes only ids from `requiredRoleIds`.
 For caseless player names the map is the identity, so existing flows are byte-for-byte unaffected in behavior.
 Two declared players that collide case-insensitively make the binding ambiguous; the emission shall fail closed with a diagnostic instead of emitting a colliding map.
-Schema-3 entries instead carry canonical local role ids and receive concrete players through host-owned role bindings, without this boundary ([DR-024](024-playbook-10-schema-3-adoption.md)).
+Current entries instead carry canonical local role ids and receive concrete players through host-owned role bindings, without this boundary ([DR-024](024-playbook-10-schema-3-adoption.md)).
 
 ### Atomic reviewed-asset adoption
 

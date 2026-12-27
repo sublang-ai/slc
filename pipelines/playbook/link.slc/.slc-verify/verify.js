@@ -41,15 +41,20 @@ import {
 export const NEEDS_BOSS_REPLY = 'needsBossReply';
 export const BOSS_QUESTION_MARKER = 'Output shall include `question:';
 /**
- * True when the declaration admits the roleless schema-3 `composed-v3`
- * generation: `RUNTIME_ABI` is exactly `1` and `SUPPORTED_ARTIFACT_SCHEMAS`
- * contains `3` (DR-028).
+ * The Playbook artifact schema SLC emits and checks (DR-077). It lives here so
+ * the artifact-local verifier copy carries it (verification-12).
  */
-export function declaresComposedV3(declaration) {
+export const ARTIFACT_SCHEMA = 4;
+/**
+ * True when the declaration admits the `current`
+ * generation: `RUNTIME_ABI` is exactly `1` and `SUPPORTED_ARTIFACT_SCHEMAS`
+ * contains {@link ARTIFACT_SCHEMA} (DR-028, DR-077).
+ */
+export function declaresCurrentContract(declaration) {
   return (
     declaration.runtimeAbi === 1 &&
     Array.isArray(declaration.supportedArtifactSchemas) &&
-    declaration.supportedArtifactSchemas.includes(3)
+    declaration.supportedArtifactSchemas.includes(ARTIFACT_SCHEMA)
   );
 }
 /** Names a declaration for fail-closed diagnostics. */
@@ -86,8 +91,6 @@ export function artifactSchemaForPlaybookProvenance(provenance) {
     case '@sublang/playbook@3.1.0':
     case '@sublang/playbook@4.0.0':
       return 1;
-    case '@sublang/playbook@10.0.0':
-      return 3;
     default:
       return undefined;
   }
@@ -136,10 +139,19 @@ const ITEM_DYNAMIC_PLAYBOOK =
   /Captain shall call playbook selected by\s+`([^`]+)`\s*:/;
 const PARALLEL_GROUP = /^Parallel group:\s*(\S(?:.*\S)?)\s*$/;
 const DYNAMIC_TEXT = /^<([A-Za-z_$][A-Za-z0-9_$]*)>$/;
-// An optimizer-introduced script item runs a shell command without any agent
-// (text2gears.md "Script behaviors"; DR-013). The clause is fixed machine
-// syntax, so it is matched literally ahead of the generic Captain form.
-const SCRIPT_CLAUSE = /\bCaptain shall run\s*:/;
+// A script item runs a shell command without any agent (text2gears.md "Script
+// behaviors"; DR-077). The clause is fixed machine syntax, so it is matched
+// literally ahead of the generic Captain form.
+const SCRIPT_CLAUSE = /\bCaptain shall run:/;
+// A command's placeholder, with or without the Markdown escapes of its
+// brackets; every other backslash is the shell's.
+const COMMAND_PLACEHOLDER = /\\?<([A-Za-z_$#][A-Za-z0-9_$#-]*)\\?>/g;
+const STANDARD_OUTPUT_FIELD = /`[^`\s:]+\s*:\s*<\s*standard output\s*>`/i;
+// The two fixed sentences of text2gears.md "Delivery milestones" (DR-077).
+const MILESTONE_SENTENCE =
+  /^When \[\[([^\]]+)\]\(#\1\)\] ends with (.+), `[^`]+` shall establish the (complete|partial) delivery milestone `([a-z][a-z0-9-]*)`, "([^"]+)", identified by (`[^`]+`(?:, `[^`]+`)*)\.$/;
+const RELAY_SENTENCE =
+  /^`[^`]+` shall relay the delivery milestones of \[\[([^\]]+)\]\(#\1\)\]\.$/;
 // Some items have Captain act directly ("Captain shall <verb> ...") with no
 // delegated player; their player is Captain itself.
 const CAPTAIN_ACTS = /\bCaptain shall\b/;
@@ -184,6 +196,7 @@ export function parseGearsItems(gears) {
       const dynamicText = DYNAMIC_TEXT.exec(prompt);
       const playbookCall =
         current.playbookId !== '' || current.playbookIdContext !== '';
+      const script = current.script && !playbookCall;
       if (current.resultDeclared && current.results.length === 0) {
         current.resultFindings.push('Results block declares no valid entries');
       }
@@ -192,7 +205,7 @@ export function parseGearsItems(gears) {
           'nested-playbook call item shall not declare Results metadata',
         );
       }
-      if (current.script && !playbookCall) {
+      if (script) {
         // A script item carries exactly two exit-status guards, zero-exit
         // first (text2gears.md "Script behaviors").
         if (!current.resultDeclared) {
@@ -207,9 +220,9 @@ export function parseGearsItems(gears) {
       }
       items.push({
         id: current.id,
-        player: current.script && !playbookCall ? '' : player,
-        prompt,
-        ...(!playbookCall && current.script ? { actor: 'script' } : {}),
+        player: script ? '' : player,
+        prompt: script ? prompt.replace(COMMAND_PLACEHOLDER, '<$1>') : prompt,
+        ...(script ? { actor: 'script' } : {}),
         ...(!playbookCall && !current.script && current.player !== ''
           ? { actor: 'player' }
           : {}),
@@ -362,6 +375,133 @@ export function parseGearsItems(gears) {
   flush();
   return items;
 }
+/**
+ * The delivery milestones a GEARS package declares and the nested calls whose
+ * milestones it relays, each the statement of an item of its own
+ * (verification-25, verification-95; DR-077).
+ */
+export function gearsMilestones(gears) {
+  const milestones = [];
+  const relays = [];
+  let id;
+  for (const line of gears.split(/\r?\n/)) {
+    const heading = ITEM_HEADING.exec(line);
+    if (heading !== null) {
+      id = heading[1];
+      continue;
+    }
+    if (id === undefined || line.trim() === '') continue;
+    const relay = RELAY_SENTENCE.exec(line);
+    if (relay !== null) relays.push({ id, source: relay[1] });
+    const milestone = MILESTONE_SENTENCE.exec(line);
+    if (milestone !== null) {
+      const [, source, condition, extent, key, meaning, names] = milestone;
+      const outcome = /^`([^`]+)`/.exec(condition)?.[1];
+      milestones.push({
+        id,
+        source,
+        ...(outcome === undefined ? {} : { outcome }),
+        key,
+        complete: extent === 'complete',
+        meaning,
+        identifiers: [...names.matchAll(/`([^`]+)`/g)].map(([, name]) => name),
+      });
+    }
+    // Only an item's first line is its statement.
+    id = undefined;
+  }
+  return { milestones, relays };
+}
+/** What a milestone declares, wherever it is declared. */
+export function milestoneText(milestone) {
+  const { key, complete, meaning, identifiers } = milestone;
+  return `${complete ? 'complete' : 'partial'} milestone ${key}, ${JSON.stringify(meaning)}, identified by ${identifiers.join(', ')}`;
+}
+/** The milestone a `playbook.deliveryMilestone` action's params declare. */
+function annotatedMilestoneText(params) {
+  const key = ownChildData(params, 'key');
+  const complete = ownChildData(params, 'complete');
+  const meaning = ownChildData(params, 'meaning');
+  const listed = ownChildData(params, 'identifiers');
+  const identifiers = Array.isArray(listed)
+    ? listed.map((identifier) => ownChildData(identifier, 'name'))
+    : [];
+  return typeof key === 'string' &&
+    typeof complete === 'boolean' &&
+    typeof meaning === 'string' &&
+    identifiers.length > 0 &&
+    identifiers.every((name) => typeof name === 'string')
+    ? milestoneText({ key, complete, meaning, identifiers })
+    : 'malformed delivery milestone';
+}
+/**
+ * The machine annotates exactly the milestones and relays its GEARS declares
+ * (verification-95). It evaluates no guard, so it takes a script arm for the
+ * zero-exit one.
+ */
+function milestoneConformanceFindings(gears, items, invocations) {
+  const itemOf = new Map(items.map((item) => [item.id, item]));
+  const entry = (source, outcome, text) =>
+    `${source}${outcome === undefined ? '' : ` ${outcome}`}: ${text}`;
+  const annotated = new Set();
+  for (const { source, node, invoke } of invocations) {
+    const item = itemOf.get(source);
+    const metadata = ownChildData(ownChildData(node.state, 'meta'), 'playbook');
+    if (ownChildData(ownChildData(metadata, 'delivery'), 'relay') === true) {
+      annotated.add(entry(source, undefined, 'milestone relay'));
+    }
+    for (const arm of [invoke.onDone ?? []].flat()) {
+      const actions = [ownChildData(arm, 'actions') ?? []].flat();
+      const paramsOf = (type) =>
+        actions
+          .filter((action) => ownChildData(action, 'type') === type)
+          .map((action) => ownChildData(action, 'params'));
+      const accepted =
+        item?.actor === 'script'
+          ? Object.keys(item.result ?? {})[0]
+          : ownChildData(
+              paramsOf('playbook.acceptedOutcome')[0],
+              'acceptedOutcome',
+            );
+      for (const params of paramsOf('playbook.deliveryMilestone')) {
+        annotated.add(
+          entry(
+            source,
+            typeof accepted === 'string' ? accepted : undefined,
+            annotatedMilestoneText(params),
+          ),
+        );
+      }
+    }
+  }
+  const { milestones, relays } = gearsMilestones(gears);
+  const declared = new Set([
+    ...milestones.map((milestone) => {
+      const cited = itemOf.get(milestone.source);
+      return entry(
+        milestone.source,
+        cited !== undefined && isPlaybookItem(cited)
+          ? undefined
+          : milestone.outcome,
+        milestoneText(milestone),
+      );
+    }),
+    ...relays.map(({ source }) => entry(source, undefined, 'milestone relay')),
+  ]);
+  return [
+    ...[...declared]
+      .filter((text) => !annotated.has(text))
+      .map((text) => `FSM omits ${text}`),
+    ...[...annotated]
+      .filter((text) => !declared.has(text))
+      .map((text) => `FSM invents ${text}`),
+  ];
+}
+/** Whether a script result declares the command's kept output. */
+function keepsStandardOutput(description) {
+  const marker = description.indexOf('Output shall include');
+  return marker >= 0 && STANDARD_OUTPUT_FIELD.test(description.slice(marker));
+}
 /** Backticks in an output clause declare fields, never nested prose (DR-051). */
 function outputFieldGuidanceFindings(guard, description) {
   const marker = description.indexOf('Output shall include');
@@ -426,7 +566,7 @@ export function checkGearsActorContract(gears) {
   return gearsActorFindings(gears);
 }
 const ROLE_DECLARATION = /^(?:#{1,6}\s+(Roles|Players)|(Roles|Players):)\s*$/;
-/** Canonical lowercase local-role id used by schema-3 artifacts. */
+/** Canonical lowercase local-role id used by current artifacts. */
 export function canonicalRoleId(name) {
   return name.toLowerCase();
 }
@@ -487,13 +627,13 @@ export function inspectGearsRoleContract(gears) {
   const selected = declarations[0];
   const generation =
     selected?.kind === 'Roles'
-      ? 'schema-3'
+      ? 'current'
       : selected?.kind === 'Players'
         ? 'schema-1'
         : 'unspecified';
   const names = selected?.names ?? [];
   const roleIds = names.map(canonicalRoleId);
-  if (generation === 'schema-3') {
+  if (generation === 'current') {
     const byCanonical = new Map();
     for (let index = 0; index < names.length; index += 1) {
       const name = names[index];
@@ -529,7 +669,7 @@ export function inspectGearsRoleContract(gears) {
     }
   }
   const groups = new Map();
-  if (generation === 'schema-3') {
+  if (generation === 'current') {
     const declared = new Set(roleIds);
     for (const item of parseGearsItems(gears)) {
       if (item.actor === 'player') {
@@ -705,7 +845,7 @@ function structuredStateIdentityFindings(nodes) {
   return findings;
 }
 /**
- * A schema-3 machine publishes each of its own terminal outcomes as
+ * A current machine publishes each of its own terminal outcomes as
  * `success` or `failure`, so a caller reads the child's meaning from the
  * state it reached rather than from its output fields. Only the machine's own
  * root final states carry that kind: a final inside a parallel region merely
@@ -715,8 +855,8 @@ function structuredStateIdentityFindings(nodes) {
  * all, and they are retained rather than rebuilt, so the requirement engages
  * once the artifact declares one — a partly declared artifact is drift.
  */
-function terminalKindFindings(nodes, schema3) {
-  if (!schema3) return [];
+function terminalKindFindings(nodes, isCurrent) {
+  if (!isCurrent) return [];
   const finals = nodes.filter(
     ({ path, state }) => path.length === 1 && state.type === 'final',
   );
@@ -797,8 +937,9 @@ function enumerateCaptainBindings(config) {
       ) {
         continue;
       }
-      // Published schema-1 artifacts carried a concrete player field. Schema 3
-      // carries only its canonical local role and repeats it in public metadata.
+      // Published schema-1 artifacts carried a concrete player field. The
+      // current generation carries only its canonical local role and repeats it
+      // in public metadata.
       const actor =
         source === 'player' ||
         Object.hasOwn(fields, 'player') ||
@@ -818,7 +959,7 @@ function enumerateCaptainBindings(config) {
         const hasRole = Object.hasOwn(fields, 'role');
         if (hasPlayer && hasRole) {
           bindingFindings.push(
-            'invoke.input carries both historical player and schema-3 role',
+            'invoke.input carries both historical player and current role',
           );
         }
         if (hasRole && typeof fields.role !== 'string') {
@@ -826,7 +967,7 @@ function enumerateCaptainBindings(config) {
         }
         if (hasRole && source !== 'player') {
           bindingFindings.push(
-            'schema-3 delegated work does not invoke the player actor',
+            'current delegated work does not invoke the player actor',
           );
         }
         if (!hasRole && typeof fields.player !== 'string') {
@@ -836,7 +977,7 @@ function enumerateCaptainBindings(config) {
         if (hasRole) {
           if (typeof publicRole !== 'string') {
             bindingFindings.push(
-              'state.meta.playbook.role is not a string for schema-3 delegated work',
+              'state.meta.playbook.role is not a string for current delegated work',
             );
           } else if (publicRole !== fields.role) {
             bindingFindings.push(
@@ -1069,23 +1210,33 @@ export function enumeratePlaybookStates(config) {
 }
 /**
  * Enumerates typed `script` actor calls across the complete state tree
- * (gears2fsm.md "Setup"; DR-013). A script state carries `stateId`,
- * `sourceItem`, the verbatim `command`, and exactly two exit-status guards; it
- * is not agent-invoking, so `needsBossReply` in its result map is malformed.
+ * (gears2fsm.md "Setup"; DR-077). A script state carries `stateId`,
+ * `sourceItem`, the `command` as written, the retained `values` its
+ * placeholders name, `keepStdout` where it keeps the output, and exactly two
+ * exit-status guards; it is not agent-invoking, so `needsBossReply` in its
+ * result map is malformed.
  */
 export function enumerateScriptStates(config) {
+  return enumerateScriptBindings(config).map(({ state }) => state);
+}
+function enumerateScriptBindings(config) {
   const out = [];
   const initial = initialMachineContext(config) ?? {};
   for (const node of walkStateNodes(config)) {
     for (const invoke of normalizeInvokes(node.state.invoke)) {
       if (invokeSource(invoke.src) !== 'script') continue;
       const malformed = (finding) => ({
-        stateId: publicStateId(node, undefined),
-        sourceItem: '',
-        command: '',
-        result: {},
-        ...nestedStatePath(node),
-        bindingFindings: [finding],
+        state: {
+          stateId: publicStateId(node, undefined),
+          sourceItem: '',
+          command: '',
+          keepStdout: false,
+          result: {},
+          ...nestedStatePath(node),
+          bindingFindings: [finding],
+        },
+        node,
+        invoke,
       });
       const inspected = invocationInput(invoke, initial);
       if ('error' in inspected) {
@@ -1119,6 +1270,24 @@ export function enumerateScriptStates(config) {
       if (!isNonEmptyString(fields.command)) {
         bindingFindings.push('invoke.input.command is not a non-empty string');
       }
+      // A retained value may be absent until the run produces it.
+      const values =
+        isRecord(fields.values) &&
+        Object.values(fields.values).every(
+          (value) => value === undefined || typeof value === 'string',
+        )
+          ? Object.keys(fields.values)
+          : undefined;
+      if (values === undefined) {
+        bindingFindings.push(
+          'invoke.input.values is not an object of retained strings',
+        );
+      }
+      if (fields.keepStdout !== undefined && fields.keepStdout !== true) {
+        bindingFindings.push(
+          'invoke.input.keepStdout is neither absent nor true',
+        );
+      }
       if (!isStringMap(fields.result)) {
         bindingFindings.push(
           'invoke.input.result is not a string-valued object',
@@ -1143,14 +1312,20 @@ export function enumerateScriptStates(config) {
         );
       }
       out.push({
-        stateId: publicStateId(node, fields),
-        sourceItem: isNonEmptyString(fields.sourceItem)
-          ? fields.sourceItem
-          : '',
-        command: isNonEmptyString(fields.command) ? fields.command : '',
-        result: resultMap(fields.result),
-        ...nestedStatePath(node),
-        ...(bindingFindings.length > 0 ? { bindingFindings } : {}),
+        state: {
+          stateId: publicStateId(node, fields),
+          sourceItem: isNonEmptyString(fields.sourceItem)
+            ? fields.sourceItem
+            : '',
+          command: isNonEmptyString(fields.command) ? fields.command : '',
+          ...(values === undefined ? {} : { values }),
+          keepStdout: fields.keepStdout === true,
+          result: resultMap(fields.result),
+          ...nestedStatePath(node),
+          ...(bindingFindings.length > 0 ? { bindingFindings } : {}),
+        },
+        node,
+        invoke,
       });
     }
   }
@@ -1171,11 +1346,12 @@ function malformedCaptainState(stateId, finding, actor, node) {
 function isNonEmptyString(value) {
   return typeof value === 'string' && value.length > 0;
 }
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 function isStringMap(value) {
   return (
-    typeof value === 'object' &&
-    value !== null &&
-    !Array.isArray(value) &&
+    isRecord(value) &&
     Object.values(value).every((entry) => typeof entry === 'string')
   );
 }
@@ -1626,10 +1802,14 @@ function gearsFsmConformance(gears, config, options) {
     bindingOf,
   } = children;
   const relayReport = childRelayReport(children);
-  const scriptStates = enumerateScriptStates(config).map((state) => ({
-    ...state,
-    sourceItem: citation.resolve(state.sourceItem),
+  const scriptBindings = enumerateScriptBindings(config).map((binding) => ({
+    ...binding,
+    state: {
+      ...binding.state,
+      sourceItem: citation.resolve(binding.state.sourceItem),
+    },
   }));
+  const scriptStates = scriptBindings.map(({ state }) => state);
   const findings = [...citation.findings, ...relayReport.findings];
   if (
     typeof config.meta === 'object' &&
@@ -1653,20 +1833,20 @@ function gearsFsmConformance(gears, config, options) {
   findings.push(...checkFsmChildSuspension(config));
   findings.push(...structuredStateIdentityFindings(nodes));
   findings.push(...roleContract.findings);
-  const schema3 =
-    roleContract.generation === 'schema-3' ||
+  const isCurrent =
+    roleContract.generation === 'current' ||
     controller ||
-    options.artifactSchema === 3;
-  findings.push(...terminalKindFindings(nodes, schema3));
-  if (schema3) {
+    options.artifactSchema === ARTIFACT_SCHEMA;
+  findings.push(...terminalKindFindings(nodes, isCurrent));
+  if (isCurrent) {
     const actual = concurrentRoleSets(options.concurrentRoleSets);
     if (actual === undefined) {
-      findings.push('schema-3 FSM exports no valid concurrentRoleSets array');
+      findings.push('current FSM exports no valid concurrentRoleSets array');
     } else if (
       JSON.stringify(actual) !== JSON.stringify(roleContract.concurrentRoleSets)
     ) {
       findings.push(
-        `schema-3 FSM concurrentRoleSets ${JSON.stringify(actual)} do not match GEARS groups ${JSON.stringify(roleContract.concurrentRoleSets)}`,
+        `current FSM concurrentRoleSets ${JSON.stringify(actual)} do not match GEARS groups ${JSON.stringify(roleContract.concurrentRoleSets)}`,
       );
     }
   }
@@ -1777,6 +1957,28 @@ function gearsFsmConformance(gears, config, options) {
           `${item.id}: FSM script command is not the GEARS blockquote verbatim`,
         );
       }
+      const placeholders = [
+        ...new Set(
+          [...item.prompt.matchAll(COMMAND_PLACEHOLDER)].map(
+            ([, name]) => name,
+          ),
+        ),
+      ];
+      if (
+        scriptState.values !== undefined &&
+        JSON.stringify([...scriptState.values].sort()) !==
+          JSON.stringify([...placeholders].sort())
+      ) {
+        findings.push(
+          `${item.id}: FSM script values ${JSON.stringify(scriptState.values)} are not the command's placeholders ${JSON.stringify(placeholders)}`,
+        );
+      }
+      const keeps = Object.values(item.result ?? {}).some(keepsStandardOutput);
+      if (scriptState.keepStdout !== keeps) {
+        findings.push(
+          `${item.id}: FSM script ${scriptState.keepStdout ? 'keeps' : 'does not keep'} the standard output, but the GEARS item ${keeps ? 'declares a' : 'declares no'} \`<standard output>\` property`,
+        );
+      }
       if (item.result !== undefined) {
         const expected = Object.entries(item.result);
         const actual = Object.entries(scriptState.result);
@@ -1809,7 +2011,7 @@ function gearsFsmConformance(gears, config, options) {
       );
     }
     if (item.actor === 'player') {
-      if (roleContract.generation === 'schema-3') {
+      if (roleContract.generation === 'current') {
         const expectedRole = canonicalRoleId(item.player);
         if (state.role !== expectedRole) {
           findings.push(
@@ -1818,7 +2020,7 @@ function gearsFsmConformance(gears, config, options) {
         }
         if (state.player !== '') {
           findings.push(
-            `${item.id}: schema-3 delegated role carries removed invoke.input.player ${JSON.stringify(state.player)}`,
+            `${item.id}: current delegated role carries removed invoke.input.player ${JSON.stringify(state.player)}`,
           );
         }
       } else {
@@ -1934,6 +2136,25 @@ function gearsFsmConformance(gears, config, options) {
       );
     }
   }
+  findings.push(
+    ...milestoneConformanceFindings(gears, items, [
+      ...[...captainBindings, ...scriptBindings].map((binding) => ({
+        ...binding,
+        source: binding.state.sourceItem || binding.state.stateId,
+      })),
+      ...playbookStates.map((state) => {
+        const { node, invoke } = bindingOf.get(state);
+        return {
+          source:
+            playbookItemsByState.get(state)?.[0] ??
+            state.sourceItem ??
+            state.stateId,
+          node,
+          invoke,
+        };
+      }),
+    ]),
+  );
   return { findings, advisories: relayReport.advisories };
 }
 /*
@@ -2550,7 +2771,7 @@ function probeContinuationInput(
   const question = sentinelFor('question');
   const reply = sentinelFor('bossReply');
   const pendingBossQuestion = {
-    ...(artifactSchema === 3
+    ...(artifactSchema === ARTIFACT_SCHEMA
       ? state.actor === 'captain'
         ? { asker: { kind: 'captain' } }
         : { asker: { kind: 'role', roleId: state.role ?? '' } }
@@ -2633,7 +2854,7 @@ export function checkFsmContinuationInputs(config, artifactSchema) {
  * preserved modulo substituted placeholders, the adjudicator-facing Boss-reply
  * contract never leaks into a player prompt, no continuation appears on an
  * ordinary turn, and a Boss-reply continuation turn opens with a supported exact
- * prefix. Only an explicitly resumed schema-3 player may omit the question.
+ * prefix. Only an explicitly resumed current player may omit the question.
  */
 export function checkPromptComposition(opts) {
   const findings = [];
@@ -2672,9 +2893,13 @@ export function checkPromptComposition(opts) {
       schemaResolution.findings.length > 0
         ? undefined
         : (inferredArtifactSchema ??
-          (state.role !== undefined ? 3 : state.player !== '' ? 1 : undefined));
+          (state.role !== undefined
+            ? ARTIFACT_SCHEMA
+            : state.player !== ''
+              ? 1
+              : undefined));
     const modes =
-      artifactSchema === 3 && state.actor === 'player'
+      artifactSchema === ARTIFACT_SCHEMA && state.actor === 'player'
         ? [undefined, false, true]
         : [undefined];
     let promptReads;
@@ -2763,7 +2988,7 @@ export function checkPromptComposition(opts) {
     if (controller || !Object.hasOwn(state.result, NEEDS_BOSS_REPLY)) continue;
     if (artifactSchema === undefined) {
       findings.push(
-        `${state.stateId}: prompt composition requires artifactSchema 1 or 3 to probe this direct-Captain continuation`,
+        `${state.stateId}: prompt composition requires artifactSchema 1 or ${ARTIFACT_SCHEMA} to probe this direct-Captain continuation`,
       );
       continue;
     }
@@ -2864,7 +3089,7 @@ function promptSentinelFields(state, reads, placeholderFields, declaredRoles) {
 function composeForState(compose, state, input, declaredRoles, resuming) {
   // Schema-1 composers and the shared default composer use their second
   // positional argument as a placeholder-field map. A callable proxy with a
-  // property-clean view is therefore both an invocation-scoped schema-3 lookup
+  // property-clean view is therefore both an invocation-scoped current lookup
   // and an empty map to historical/default composition, without Function.name,
   // Function.length, or Function.prototype token collisions.
   const lookup = (roleId) => {
@@ -2908,7 +3133,7 @@ function continuationPrefixFindings(
 ) {
   const fullProfiles = [
     { preamble: CONTINUATION_PREAMBLE, questionLabel: BOSS_QUESTION_LABEL },
-    ...(artifactSchema === 3
+    ...(artifactSchema === ARTIFACT_SCHEMA
       ? [
           {
             preamble: CURRENT_CONTINUATION_PREAMBLE,
@@ -2918,7 +3143,9 @@ function continuationPrefixFindings(
       : []),
   ];
   const compactAllowed =
-    artifactSchema === 3 && state.actor === 'player' && resuming === true;
+    artifactSchema === ARTIFACT_SCHEMA &&
+    state.actor === 'player' &&
+    resuming === true;
   const replyBlock = `${BOSS_REPLY_LABEL}\n${reply}`;
   const prefixes = fullProfiles.map(
     ({ preamble, questionLabel }) =>
@@ -2991,7 +3218,7 @@ function promptControlFindings(state, composed) {
     );
   } else if (state.role !== undefined && introducesPlayerBinding) {
     findings.push(
-      `${state.stateId}: composePlayerPrompt exposes a concrete player binding in a schema-3 delegated-role prompt`,
+      `${state.stateId}: composePlayerPrompt exposes a concrete player binding in a current delegated-role prompt`,
     );
   }
   if (
@@ -3634,7 +3861,7 @@ export function findMachineConfig(fsmModule) {
     'fsm module exports no XState machine with a `.config.states`',
   );
 }
-/** Reads the schema-3 cohort declaration from an imported FSM module. */
+/** Reads the current cohort declaration from an imported FSM module. */
 export function findConcurrentRoleSets(fsmModule) {
   if (typeof fsmModule !== 'object' || fsmModule === null) return undefined;
   return fsmModule.concurrentRoleSets;
@@ -3888,7 +4115,7 @@ function promptArtifactSchemaSignalsFromConfig(config) {
   const states = enumerateCaptainStates(config);
   return {
     schema1: states.some(({ player }) => player !== ''),
-    schema3:
+    isCurrent:
       isControllerMachine(config) ||
       states.some(({ role }) => role !== undefined),
   };
@@ -3934,12 +4161,16 @@ function linkedArtifactSchemaSignal(linked) {
     names.includes('runtimeAbi') &&
     artifactSchema?.enumerable === true &&
     Object.hasOwn(artifactSchema, 'value') &&
-    artifactSchema.value === 3 &&
+    artifactSchema.value === ARTIFACT_SCHEMA &&
     runtimeAbi?.enumerable === true &&
     Object.hasOwn(runtimeAbi, 'value') &&
     runtimeAbi.value === 1;
   return exact
-    ? { schema: 3, historicalFallback: false, invalidCompatibility: false }
+    ? {
+        schema: ARTIFACT_SCHEMA,
+        historicalFallback: false,
+        invalidCompatibility: false,
+      }
     : { historicalFallback: false, invalidCompatibility: true };
 }
 /**
@@ -3947,7 +4178,7 @@ function linkedArtifactSchemaSignal(linked) {
  * (verification-21). Reviewed provenance is evidence through its exact
  * historical map; any other provenance is evidence only through the engine
  * declaration read from the link target's installed package — `RUNTIME_ABI`
- * `1` with artifact schema `3` — and is otherwise reported unsupported
+ * `1` with {@link ARTIFACT_SCHEMA} — and is otherwise reported unsupported
  * (DR-028).
  */
 export function resolveArtifactSchemaForVerification(opts) {
@@ -3971,8 +4202,11 @@ export function resolveArtifactSchemaForVerification(opts) {
       invalidSignalFindings.push(
         `artifact schema has unsupported link-target provenance ${JSON.stringify(provenance)}`,
       );
-    } else if (declaresComposedV3(opts.runtimeDeclaration)) {
-      candidates.push({ source: 'declared link-target contract', schema: 3 });
+    } else if (declaresCurrentContract(opts.runtimeDeclaration)) {
+      candidates.push({
+        source: 'declared link-target contract',
+        schema: ARTIFACT_SCHEMA,
+      });
     } else {
       invalidSignalFindings.push(
         `artifact schema has an unsupported link-target contract: ${describeRuntimeDeclaration(opts.runtimeDeclaration)}`,
@@ -3983,8 +4217,11 @@ export function resolveArtifactSchemaForVerification(opts) {
     const configSignals = promptArtifactSchemaSignalsFromConfig(opts.config);
     if (configSignals.schema1)
       candidates.push({ source: 'FSM historical-player structure', schema: 1 });
-    if (configSignals.schema3)
-      candidates.push({ source: 'FSM role/controller structure', schema: 3 });
+    if (configSignals.isCurrent)
+      candidates.push({
+        source: 'FSM role/controller structure',
+        schema: ARTIFACT_SCHEMA,
+      });
   }
   const linkedSignal =
     opts.linked === undefined
@@ -3998,7 +4235,7 @@ export function resolveArtifactSchemaForVerification(opts) {
   }
   if (linkedSignal?.invalidCompatibility) {
     invalidSignalFindings.push(
-      'linked factory has an own compatibility declaration that is not exact immutable schema 3/runtime ABI 1',
+      `linked factory has an own compatibility declaration that is not exact immutable schema ${ARTIFACT_SCHEMA}/runtime ABI 1`,
     );
   }
   if (invalidSignalFindings.length > 0) {

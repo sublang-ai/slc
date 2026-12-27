@@ -3,6 +3,19 @@
 
 # Dependency adoption
 
+## Playbook 23.0.0 adoption — 2026-12-26
+
+SLC 0.26.0 uses the published Playbook 23.0.0 definitions and requires the
+`^23.0.0` peer. Playbook 23 has no repository in its runtime: the engine
+declares ABI 1 and artifact schema 4, a linked factory takes the configured
+options alone, and Git work belongs to the commands a Source states
+([DR-077](../specs/decisions/077-playbook-schema-4-adoption.md)). The release
+carries no optimize pass and no workflow catalog, so neither is vendored.
+
+The `## Compiled execution` sections are unchanged, but schema 3 no longer
+loads, so all three phase bundles and both demo references were compiled again
+with Codex (`gpt-6.3-astra`, medium effort) and their pins regenerated.
+
 ## Playbook 20.0.0 adoption — 2026-11-30
 
 SLC 0.24.0 uses the published Playbook 20.0.0 definitions and requires the

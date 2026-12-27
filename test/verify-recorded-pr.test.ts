@@ -77,6 +77,18 @@ async function checkRecordedPr(form: RecordedPr) {
   }
 }
 
+/** What every recorded script lacks: these machines predate `values`. */
+const withoutValues = (findings: readonly string[]): string[] => {
+  const rest = findings.filter(
+    (finding) =>
+      !finding.endsWith(
+        'invoke.input.values is not an object of retained strings',
+      ),
+  );
+  expect(rest.length).toBeLessThan(findings.length);
+  return rest;
+};
+
 const unresolvedHistory = (item: string) =>
   expect.stringMatching(
     new RegExp(
@@ -90,11 +102,12 @@ describe('recorded PR GEARS and FSM pairs (verification-89)', () => {
     ['seven', 'openPullRequest', 'pr-3'],
     ['eighteen', 'publish', 'pr-27'],
   ] as const)(
-    'accepts the %s-script workflow with its opening and repair-history obligations',
+    'reports only the missing values of the %s-script workflow beside its opening and repair-history obligations',
     async (form, opening, childItem) => {
       const { code, report } = await checkRecordedPr(form);
-      expect(code, JSON.stringify(report)).toBe(0);
-      expect(report).toMatchObject({ status: 'verified', findings: [] });
+      expect(code, JSON.stringify(report)).toBe(1);
+      expect(report).toMatchObject({ status: 'failed', category: 'artifact' });
+      expect(withoutValues(report.findings)).toEqual([]);
       expect(report.information).toEqual(
         expect.arrayContaining([
           expect.stringMatching(
@@ -114,12 +127,20 @@ describe('recorded PR GEARS and FSM pairs (verification-89)', () => {
     const { code, report } = await checkRecordedPr('maintained');
     expect(code, JSON.stringify(report)).toBe(1);
     expect(report).toMatchObject({ status: 'failed', category: 'artifact' });
-    expect(report.findings).toEqual(
-      ['pr-2', 'pr-4', 'pr-5', 'pr-6', 'pr-7'].map(
+    expect(withoutValues(report.findings)).toEqual([
+      ...['pr-2', 'pr-4', 'pr-5', 'pr-6', 'pr-7'].map(
         (item) =>
           `${item}: FSM script command is not the GEARS blockquote verbatim`,
       ),
-    );
+      // Its package was written before milestones were declared there.
+      ...['pr-1 opened', 'pr-4 fixPublished', 'pr-6 merged'].map((outcome) =>
+        expect.stringMatching(
+          new RegExp(
+            `^FSM invents ${outcome}: (partial|complete) milestone pr,`,
+          ),
+        ),
+      ),
+    ]);
     expect(report.information).toEqual(
       expect.arrayContaining([
         unresolvedHistory('pr-3'),

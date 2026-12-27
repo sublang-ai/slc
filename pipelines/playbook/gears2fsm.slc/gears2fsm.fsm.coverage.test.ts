@@ -16,7 +16,7 @@ describe('gears2fsm: FSM coverage', () => {
         new URL('./gears2fsm.fsm.ts', import.meta.url),
         'utf8',
       ),
-      artifactSchema: 3,
+      artifactSchema: 4,
       onAdvisory: (finding) =>
         console.info(
           JSON.stringify({

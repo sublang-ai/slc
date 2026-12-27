@@ -32,12 +32,10 @@ export default tseslint.config(
     // style rules flag — e.g. re-throwing the latched control error from the
     // public boundary's `finally` — so style-only rules relax here while
     // correctness rules stay on.
-    files: [
-      'pipelines/playbook/*.slc/**',
-      'demo/reference/workflow.zh.playbook/**',
-    ],
+    files: ['pipelines/playbook/*.slc/**', 'demo/reference/*.playbook/**'],
     rules: {
       'no-unsafe-finally': 'off',
+      '@typescript-eslint/no-empty-object-type': 'off',
       'prefer-const': 'off',
       '@typescript-eslint/no-unused-vars': 'off',
     },

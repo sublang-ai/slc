@@ -11,8 +11,6 @@
  * (DR-010, DR-011).
  */
 
-import type { HostCapabilities } from '@sublang/playbook/host-capabilities';
-
 /** The frozen 0.9 player result (DR-010 legacy profile). */
 export interface LegacyPlayerResult {
   status: 'ok' | 'aborted' | 'error';
@@ -65,7 +63,7 @@ export interface CaptainResult {
 }
 
 export type RuntimeContractProfile =
-  'legacy' | 'session-v1' | 'composed-v2' | 'composed-v3';
+  'legacy' | 'session-v1' | 'composed-v2' | 'current';
 
 export type JsonValue =
   | null
@@ -151,19 +149,26 @@ export type PlaybookRunResult =
       pendingCall: PlaybookPendingCall;
     };
 
-/** The schema-3 structured result extends v2 only at exact variant seams. */
-export type Schema3PlaybookRunResult =
+/** What the reached final state declares about how the run ended (DR-077). */
+export interface PlaybookTerminalOutcome {
+  stateId: string;
+  kind: 'success' | 'failure';
+  description?: string;
+}
+
+/** The current structured result extends v2 only at exact variant seams. */
+export type CurrentPlaybookRunResult =
   | Exclude<PlaybookRunResult, { outcome: 'terminal' }>
   | {
       outcome: 'terminal';
       state: PlaybookState;
       stateDescription?: string;
+      terminal?: PlaybookTerminalOutcome;
       output?: JsonValue;
-    }
-  | { outcome: 'unresolved-effect'; state: PlaybookState };
+    };
 
 export type CompatiblePlaybookRunResult =
-  PlaybookRunResult | Schema3PlaybookRunResult;
+  PlaybookRunResult | CurrentPlaybookRunResult;
 
 /** The six source-owned ports, additive over the locked four-port contract. */
 export interface CompatiblePlaybookPorts extends LegacyPlaybookPorts {
@@ -232,6 +237,8 @@ export interface PlaybookSession {
   parentSessionId?: string;
   parentCallId?: string;
   depth: number;
+  /** Absolute directory every script step runs in (DR-077). */
+  cwd?: string;
   ports: ComposedPlaybookPorts;
 }
 
@@ -258,33 +265,14 @@ export interface SessionV1PlaybookRuntime {
 export type CompatiblePlaybookRuntime =
   LegacyPlaybookRuntime | SessionV1PlaybookRuntime | SessionPlaybookRuntime;
 
-/** Exact shared-factory compatibility required by the schema-3 phase host. */
-export interface ComposedV3FactoryCompat {
-  readonly artifactSchema: 3;
-  readonly runtimeAbi: 1;
-}
-
-/**
- * The live capabilities SLC's roleless phase host supplies: the installed
- * engine's published `{ repository, effectLedger }` shape (DR-046), with no
- * authority capability (DR-024). The host constructs them fail-closed because
- * it runs no governed state.
- */
-export type ComposedV3PhaseHostCapabilities = HostCapabilities;
-
 /**
  * The configured options SLC's roleless host may supply: the exact empty
  * record, or the single option `definition` — the exact text of the
  * definition file the request names — for an artifact whose options contract
  * requires it (DR-028).
  */
-export type ComposedV3ConfiguredOptions =
+export type CurrentConfiguredOptions =
   Record<string, never> | { readonly definition: string };
-
-export interface ComposedV3FactoryInput {
-  configuredOptions: ComposedV3ConfiguredOptions;
-  hostCapabilities: ComposedV3PhaseHostCapabilities;
-}
 
 export type CompatiblePlaybookRuntimeFactory<Options = unknown> = ((
   options: Options,
@@ -299,15 +287,15 @@ export function isPlaybookRunResult(
 ): value is PlaybookRunResult;
 export function isPlaybookRunResult(
   value: unknown,
-  profile: 'composed-v3',
-): value is Schema3PlaybookRunResult;
+  profile: 'current',
+): value is CurrentPlaybookRunResult;
 export function isPlaybookRunResult(
   value: unknown,
-  profile: 'composed-v2' | 'composed-v3',
+  profile: 'composed-v2' | 'current',
 ): value is CompatiblePlaybookRunResult;
 export function isPlaybookRunResult(
   value: unknown,
-  profile: 'composed-v2' | 'composed-v3' = 'composed-v2',
+  profile: 'composed-v2' | 'current' = 'composed-v2',
 ): value is CompatiblePlaybookRunResult {
   try {
     const fields = dataRecord(value);
@@ -327,13 +315,15 @@ export function isPlaybookRunResult(
         return (
           hasExactKeys(
             fields,
-            profile === 'composed-v3'
-              ? ['outcome', 'state', 'stateDescription', 'output']
+            profile === 'current'
+              ? ['outcome', 'state', 'stateDescription', 'terminal', 'output']
               : ['outcome', 'state', 'output'],
           ) &&
-          (profile !== 'composed-v3' ||
+          (profile !== 'current' ||
             fields.stateDescription === undefined ||
             typeof fields.stateDescription === 'string') &&
+          (fields.terminal === undefined ||
+            isPlaybookTerminalOutcome(fields.terminal)) &&
           (fields.output === undefined || isJsonValue(fields.output))
         );
       case 'suspended': {
@@ -351,11 +341,6 @@ export function isPlaybookRunResult(
           nonEmptyString(pendingCall.childSessionId)
         );
       }
-      case 'unresolved-effect':
-        return (
-          profile === 'composed-v3' &&
-          hasExactKeys(fields, ['outcome', 'state'])
-        );
       default:
         return false;
     }
@@ -391,6 +376,19 @@ function isPlaybookState(value: unknown): value is PlaybookState {
     return false;
   }
   return isPlaybookStateValue(fields.value);
+}
+
+function isPlaybookTerminalOutcome(
+  value: unknown,
+): value is PlaybookTerminalOutcome {
+  const fields = dataRecord(value);
+  return (
+    fields !== null &&
+    hasExactKeys(fields, ['stateId', 'kind', 'description']) &&
+    nonEmptyString(fields.stateId) &&
+    (fields.kind === 'success' || fields.kind === 'failure') &&
+    (fields.description === undefined || typeof fields.description === 'string')
+  );
 }
 
 function isNormalizedError(value: unknown): value is NormalizedError {

@@ -307,7 +307,7 @@ describe('text-to-GEARS Source-fidelity gate (phase-execution-51, phase-executio
         quiescent: true,
         stateId: 'done',
       };
-      // A roleless schema-3 artifact performs through one direct Captain call:
+      // A roleless current artifact performs through one direct Captain call:
       // the same call the reviewed transport wraps in production.
       let ports: {
         callCaptain: (
@@ -338,7 +338,7 @@ describe('text-to-GEARS Source-fidelity gate (phase-execution-51, phase-executio
         async dispose() {},
       });
       Object.defineProperty(factory, 'compat', {
-        value: Object.freeze({ artifactSchema: 3, runtimeAbi: 1 }),
+        value: Object.freeze({ artifactSchema: 4, runtimeAbi: 1 }),
         enumerable: true,
         writable: false,
         configurable: false,
@@ -354,7 +354,7 @@ describe('text-to-GEARS Source-fidelity gate (phase-execution-51, phase-executio
       const executor = createCompiledExecutor({
         artifactPath: 'ignored',
         runRoot: workDir,
-        runtimeContract: 'composed-v3',
+        runtimeContract: 'current',
         player: captainTransport,
         judge: captainTransport,
         loadFactory: async () => factory as never,

@@ -13,7 +13,6 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -125,7 +124,6 @@ export async function checkMinimalRuntime({
   let performingFailure;
   let taskPresentation;
   const started = performance.now();
-  const originalCwd = process.cwd();
   try {
     signal.throwIfAborted();
     git(directory, 'init', '-q');
@@ -135,22 +133,9 @@ export async function checkMinimalRuntime({
     const ancestorHead = git(directory, 'rev-parse', 'HEAD');
     const resolvedEntry = resolve(entry);
     mkdirSync(workdir);
-    process.chdir(workdir);
     const registryEntry = (await import(pathToFileURL(resolvedEntry).href))
       .default;
-    const require = createRequire(pathToFileURL(resolvedEntry));
-    const { createWorktreeHostCapabilities } = await import(
-      pathToFileURL(require.resolve('@sublang/playbook/host-capabilities')).href
-    );
-    runtime = registryEntry.createRuntime(
-      {},
-      await createWorktreeHostCapabilities({
-        cwd: workdir,
-        playbookId: registryEntry.id,
-        requiredRoleIds: registryEntry.requiredRoleIds,
-        concurrentRoleSets: registryEntry.concurrentRoleSets,
-      }),
-    );
+    runtime = registryEntry.createRuntime({});
     const perform = async (prompt) => {
       try {
         signal.throwIfAborted();
@@ -196,6 +181,7 @@ export async function checkMinimalRuntime({
       playbookId: registryEntry.id,
       rootSessionId: sessionId,
       depth: 0,
+      cwd: workdir,
       ports: {
         callPlayer: async (_role, prompt) => perform(prompt),
         callCaptain: async (prompt) => {
@@ -325,7 +311,6 @@ export async function checkMinimalRuntime({
     try {
       await runtime?.dispose();
     } finally {
-      process.chdir(originalCwd);
       rmSync(directory, { recursive: true, force: true });
     }
   }

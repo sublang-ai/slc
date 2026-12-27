@@ -16,6 +16,7 @@ import {
   unwrapLiteralExpression as unwrap,
 } from './verify-literal-child.js';
 import {
+  ARTIFACT_SCHEMA,
   AWAIT_BOSS_REPLY_STATE,
   BOSS_REPLY_EVENT,
   INTERRUPT_EVENT,
@@ -234,6 +235,7 @@ function declarations(state, inspectInput) {
           kind,
           id: state.resolved.invoke[index].id,
           result: fields.result,
+          keepStdout: fields.keepStdout,
           role:
             kind === 'player'
               ? typeof publicRole === 'string'
@@ -380,14 +382,23 @@ function expressionGuard(node, bindings, globalUndefined, depth = 0) {
     test = left.value === right.value;
   } else {
     const value = left ?? right;
-    const path = memberPath(left === undefined ? node.left : node.right);
+    const operand = unwrap(left === undefined ? node.left : node.right);
+    const typed =
+      operand.type === 'UnaryExpression' && operand.operator === 'typeof'
+        ? operand.argument
+        : undefined;
+    if (typed !== undefined && value?.value !== 'string') return opaque;
+    const path = memberPath(typed ?? operand);
     const prefix = path === undefined ? undefined : bindings.get(path[0]);
     if (value === undefined || path === undefined || prefix === undefined)
       return opaque;
     const field = [...prefix, ...path.slice(1)];
     if (field[0] === 'context') test = { kind: 'unknown' };
     else if (field[0] === 'event' && field.length >= 2)
-      test = { kind: 'test', path: field.slice(1), value: value.value };
+      test =
+        typed !== undefined
+          ? { kind: 'string', path: field.slice(1) }
+          : { kind: 'test', path: field.slice(1), value: value.value };
     else return opaque;
   }
   return node.operator === '==='
@@ -468,14 +479,10 @@ const RESERVED_MACHINE_INPUT_FIELDS = new Set([
   'stateId',
   'selfPlaybookId',
   'bossIntent',
-  'hostCapabilities',
   'context',
   'snapshot',
   'roleBindings',
   'ports',
-  'repository',
-  'effectLedger',
-  'authority',
 ]);
 /** Caller-owned input is separate from an artifact's self-declared witnesses. */
 function snapshotCallerMachineInput(value) {
@@ -484,7 +491,7 @@ function snapshotCallerMachineInput(value) {
   const active = new Set();
   const fail = () => {
     throw new TypeError(
-      'coverage.machineInput must be bounded plain JSON data without compiler-owned authority fields',
+      'coverage.machineInput must be bounded plain JSON data without compiler-owned fields',
     );
   };
   const copy = (item, depth) => {
@@ -623,6 +630,20 @@ function admits(domain, value) {
       return typeof value === 'string' && /^sha256:[0-9a-f]{64}$/.test(value);
   }
 }
+/** Whether every value of a domain is a string, or none; else undecided. */
+function stringOnly(domain) {
+  switch (domain.kind) {
+    case 'string':
+    case 'attachmentId':
+      return true;
+    case 'literal':
+      return typeof domain.value === 'string';
+    case 'scalar':
+      return undefined;
+    default:
+      return false;
+  }
+}
 function negativeConstraint(domain, restriction, value) {
   if (
     (domain.kind === 'literal' && domain.value === value) ||
@@ -699,6 +720,11 @@ function possible(formula, domain, checkpoint, requireEvidence = false) {
           rejected = true;
         else
           restrictions.set(key, { ...prior, value: { literal: test.value } });
+      } else if (test.kind === 'string') {
+        const field = tainted ? undefined : readDomain(domain, test.path);
+        const holds = field === undefined ? undefined : stringOnly(field);
+        if (holds === undefined ? requireEvidence : holds === negate)
+          rejected = true;
       } else if (requireEvidence) {
         rejected = true;
         break;
@@ -731,8 +757,11 @@ function resultCases(invocation, controller, contract) {
         {
           guard: exact(name),
           exitStatus: index === 0 ? exact(0) : { kind: 'nonzeroInteger' },
+          ...(invocation.keepStdout === true
+            ? { stdout: { kind: 'string' } }
+            : {}),
         },
-        true,
+        invocation.keepStdout !== undefined,
       ),
     }));
   }
@@ -961,8 +990,10 @@ async function localCoverage(machine, options, check) {
   const historical = works.find(
     ({ historicalPlayer }) => historicalPlayer !== undefined,
   );
-  const schema3 =
-    options.artifactSchema === 3 || controller || role !== undefined;
+  const isCurrent =
+    options.artifactSchema === ARTIFACT_SCHEMA ||
+    controller ||
+    role !== undefined;
   const findings = [];
   const advisory = options.onAdvisory ?? (() => {});
   const nearMisses = new Map(
@@ -976,11 +1007,12 @@ async function localCoverage(machine, options, check) {
       }),
     ),
   );
-  if (schema3 && (historical !== undefined || options.artifactSchema === 1))
+  if (isCurrent && (historical !== undefined || options.artifactSchema === 1))
     findings.push(
       `artifact schema signals disagree (${[
-        decision && `controller decision at ${decision.state.id}: 3`,
-        role && `canonical role at ${role.state.id}: 3`,
+        decision &&
+          `controller decision at ${decision.state.id}: ${ARTIFACT_SCHEMA}`,
+        role && `canonical role at ${role.state.id}: ${ARTIFACT_SCHEMA}`,
         historical && `historical player at ${historical.state.id}: 1`,
         options.artifactSchema && `supplied schema: ${options.artifactSchema}`,
       ]
@@ -1224,7 +1256,7 @@ async function localCoverage(machine, options, check) {
       const cases = resultCases(
         invocation,
         controller,
-        schema3 ? check.contract : null,
+        isCurrent ? check.contract : null,
       );
       const domains = cases.map(({ output }) =>
         actorEvent('done', invocation.id, output),

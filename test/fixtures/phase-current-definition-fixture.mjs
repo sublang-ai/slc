@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
 
-// A roleless schema-3 compiled-phase fixture whose options validator declares
+// A roleless current compiled-phase fixture whose options validator declares
 // the single configured option `definition`, the way a meta-phase bundle
 // compiled from a definition carrying a `## Compiled execution` section does
 // (DR-028): it rejects the exact empty construction, binds the definition's
@@ -12,7 +12,7 @@
 
 import { writeFile } from 'node:fs/promises';
 
-const compat = Object.freeze({ artifactSchema: 3, runtimeAbi: 1 });
+const compat = Object.freeze({ artifactSchema: 4, runtimeAbi: 1 });
 const LABEL = 'definition fixture';
 
 const isPlainObject = (value) => {
@@ -72,16 +72,7 @@ function createPlaybookRuntime(...args) {
       `${LABEL} factory was not called with exactly one argument`,
     );
   }
-  const construction = args[0];
-  if (
-    !isPlainObject(construction) ||
-    Object.keys(construction).length !== 2 ||
-    !Object.hasOwn(construction, 'configuredOptions') ||
-    !Object.hasOwn(construction, 'hostCapabilities')
-  ) {
-    throw new Error(`${LABEL} factory argument is not the exact construction`);
-  }
-  const options = snapshotOptions(construction.configuredOptions);
+  const options = snapshotOptions(args[0]);
 
   return {
     async init() {},

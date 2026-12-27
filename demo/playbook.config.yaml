@@ -3,7 +3,7 @@
 
 # Copy this template to demo/.spex/config/playbook.config.yaml, then set
 # SPEX_HOME to demo/.spex. All paths are relative to that primary config.
-# To run a fresh compile, change its `from` to ../../workflow.ts or ../../workflow.zh.ts.
+# To run a fresh compile, change its `from` to ../../workflow.mjs or ../../workflow.zh.mjs.
 sessions: ../sessions
 captain:
   adapter: claude
@@ -35,13 +35,13 @@ players:
 
 playbooks:
   workflow:
-    from: ../../reference/workflow.ts
+    from: ../../reference/workflow.mjs
     roles:
       coder: demo.coder
       reviewer: demo.reviewer
 
   workflow.zh:
-    from: ../../reference/workflow.zh.ts
+    from: ../../reference/workflow.zh.mjs
     roles:
       编码者: demo.coder
       审查者: demo.reviewer

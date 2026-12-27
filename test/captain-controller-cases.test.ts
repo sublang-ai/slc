@@ -147,7 +147,7 @@ async function inspect(options: ControllerOptions, marked = true) {
   const loaded = await loadFsmModule(path);
   const findings = await checkFsmCoverage(loaded, {
     sourceText,
-    artifactSchema: 3,
+    artifactSchema: 4,
     controllerCompletionContract: marked ? CONTROLLER_COMPLETION_V1 : null,
     onAdvisory: (finding) => information.push(finding),
   });

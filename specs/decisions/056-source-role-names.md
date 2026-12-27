@@ -6,6 +6,7 @@
 ## Status
 
 Accepted.
+Amended by [DR-077](077-playbook-schema-4-adoption.md).
 
 ## Context
 
@@ -20,7 +21,7 @@ A role name's shape is decidable from the Source text alone.
 - A Source `Roles:` entry is one capitalized word: an uppercase letter, or a letter of a script without case such as `编码者`, followed only by letters and digits; enclosing backticks or quotation marks are syntax.
 - Before a text-to-GEARS phase outside the reserved meta-pipeline executes, and before input normalization ahead of such an entry phase, `slc` checks the Source that step reads and fails before selecting any executor when an entry breaks the rule, so no agent runs.
 - Each finding names the entry, states the rule, and, where the entry's words are letters and digits, proposes them joined into one capitalized word, e.g. `RiskOfficer` for "Risk Officer".
-- The check reads only the `Roles:` list; the rest of the Source and every later artifact keep their existing checks.
+- The role-name check reads only the `Roles:` list; beside it the same boundary refuses the faults of form [DR-077](077-playbook-schema-4-adoption.md) names.
 
 ## Consequences
 

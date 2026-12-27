@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
-  declaresComposedV3,
+  declaresCurrentContract,
   describeRuntimeDeclaration,
   readPlaybookRuntimeDeclaration,
 } from '../src/runtime-contract.js';
@@ -41,11 +41,11 @@ describe('readPlaybookRuntimeDeclaration (DR-028)', () => {
       provenance: '@sublang/playbook@12.0.0',
       packageRoot: fixture.packageRoot,
       runtimeAbi: 1,
-      supportedArtifactSchemas: [3],
+      supportedArtifactSchemas: [4],
     });
-    expect(declaresComposedV3(declaration!)).toBe(true);
+    expect(declaresCurrentContract(declaration!)).toBe(true);
     expect(describeRuntimeDeclaration(declaration!)).toBe(
-      '@sublang/playbook@12.0.0 declares RUNTIME_ABI 1 and SUPPORTED_ARTIFACT_SCHEMAS [3]',
+      '@sublang/playbook@12.0.0 declares RUNTIME_ABI 1 and SUPPORTED_ARTIFACT_SCHEMAS [4]',
     );
     // A directory link target resolves through the package it names.
     expect(
@@ -53,12 +53,12 @@ describe('readPlaybookRuntimeDeclaration (DR-028)', () => {
     ).toMatchObject({ provenance: '@sublang/playbook@12.0.0' });
   });
 
-  it('reports another ABI, a missing schema 3, or an absent declaration as non-composed-v3', async () => {
+  it('reports another ABI, a missing schema 4, or an absent declaration as non-current', async () => {
     const abi = await writePlaybookEngineFixture(join(root, 'abi'), {
       runtimeAbi: 2,
     });
     const schemas = await writePlaybookEngineFixture(join(root, 'schemas'), {
-      supportedArtifactSchemas: [2],
+      supportedArtifactSchemas: [3],
     });
     const bare = await writePlaybookEngineFixture(join(root, 'bare'), {
       version: '1.3.0',
@@ -67,12 +67,12 @@ describe('readPlaybookRuntimeDeclaration (DR-028)', () => {
     });
 
     const abiDeclaration = await readPlaybookRuntimeDeclaration(abi.linkTarget);
-    expect(declaresComposedV3(abiDeclaration!)).toBe(false);
+    expect(declaresCurrentContract(abiDeclaration!)).toBe(false);
     expect(describeRuntimeDeclaration(abiDeclaration!)).toContain(
-      'RUNTIME_ABI 2 and SUPPORTED_ARTIFACT_SCHEMAS [3]',
+      'RUNTIME_ABI 2 and SUPPORTED_ARTIFACT_SCHEMAS [4]',
     );
     expect(
-      declaresComposedV3(
+      declaresCurrentContract(
         (await readPlaybookRuntimeDeclaration(schemas.linkTarget))!,
       ),
     ).toBe(false);

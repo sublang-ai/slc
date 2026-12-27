@@ -5,7 +5,7 @@
 
 ## Status
 
-Accepted.
+Accepted; revised (2026-12-26).
 Amended by [DR-011](011-playbook-1-0-captain-contract-adoption.md), [DR-012](012-playbook-routing-control-separation.md), [DR-014](014-cwd-output-invocation-defaults-entry-emission.md), [DR-065](065-compiled-gears-as-a-spec-package.md), [DR-068](068-standalone-compilation-environment.md), [DR-071](071-fsm-coverage-scope.md).
 
 ## Context
@@ -39,7 +39,6 @@ No new transformation rules are introduced.
 `slc`'s compile output for the `playbook` pipeline is the compile-chain artifacts (the `gears` intermediate and the `fsm` object) and, with linking, the `playbook` linked module — a `createPlaybookRuntime` factory per [DR-005](005-slc-self-hosting-meta-pipeline.md).
 The reference's captain shell, `bin/playbook.js` launcher, and config template are `@sublang/playbook` host-performing infrastructure [[2]]; `slc` does not emit them, and emits only the registry entry ([DR-014](014-cwd-output-invocation-defaults-entry-emission.md)).
 The compilation-correctness verification bundle (see [Verification](#verification-is-deterministic-and-artifact-derived)) is `slc` output, emitted beside the artifacts.
-Equivalence to the manual reference is defined over `slc`'s in-scope output and need not be byte-identical.
 
 ### Performing is compiled execution via pins
 
@@ -65,10 +64,6 @@ The invariants, modeled on the reference, are:
 
 Verification shall traverse nested and parallel state nodes through their public stable metadata rather than assume every state is a root child or that every snapshot value is scalar.
 Flat machines shall retain their existing deterministic verification representation so adding structured support does not churn reviewed artifacts that did not change.
-Reference equivalence shall key nested-call content by the target playbook id and compare like observable runtime capability profiles.
-Because `legacy` and `session-v1` expose the same three runtime methods, the harness shall initialize fresh runtimes through each candidate's exact boundary and drive one inert non-empty turn, requiring a void result from those two profiles and a valid structured result plus `resumePlaybookCall` from `composed-v2`.
-An optional immutable named export `runtimeContractProfile` may disambiguate a runtime intentionally accepting more than one initialization shape, but the marker, callable surface, and driven result boundary shall agree, and produced and reference profiles shall match exactly.
-This artifact probe or marker does not replace the pin-provenance execution selection settled by [DR-010](010-playbook-runtime-contract-evolution.md).
 
 The tests verify structural faithfulness of artifacts to source, not domain behavior, and live beside the artifacts under `<basename>.playbook/`.
 A full reserved-pipeline run shall also emit the exact compiled SLC checker module closure under that artifact directory and make every generated test import it relatively, so the tests remain bound to the checker that produced them and run in a destination project without installing SLC.
@@ -80,7 +75,7 @@ The verification contract is the `verification` spec package.
 - `slc playbook` needs no new CLI surface; it reuses [DR-001](001-slc-pipeline-layout-naming-invocation.md)/[DR-002](002-slc-link-phases.md) mechanics, so the new work is pipeline resolution, the link reconciliation, completing compiled execution, and verification generation.
 - Sharing definitions with the reserved `slc` pipeline keeps one source of truth and lets the same meta-phase artifacts serve both pipelines.
 - Scoping host infrastructure out keeps `slc` a compiler; performing a compiled runtime stays a Playbook-host concern.
-- Deterministic, artifact-derived verification makes a judgment-produced artifact auditable on every build and underpins the reference-equivalence check.
+- Deterministic, artifact-derived verification makes a judgment-produced artifact auditable on every build.
 - Generalizing the reserved-link exception avoids a per-pipeline `## Link Targets` table for Playbook-owned links.
 
 ## References

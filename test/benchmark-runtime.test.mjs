@@ -19,8 +19,7 @@ afterEach(async () => {
   );
 });
 
-// A real schema-3 entry, shared XState runtime, script actor and governed commit
-// boundary. Only the performing model is synthetic, as in the live benchmark.
+// A real current entry, shared XState runtime, script actor and delegated commit. Only the performing model is synthetic, as in the live benchmark.
 async function entryFixture({
   command = '[ -e .git ] || git init',
   omitTask = false,
@@ -31,7 +30,6 @@ async function entryFixture({
   classifyWithJudge = false,
   taskPresentation = 'literal',
   taskDrift = 'none',
-  rejectCwdOption = false,
 } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'slc-runtime-entry-'));
   directories.push(directory);
@@ -83,7 +81,7 @@ const machine = setup({
     ready: { meta: { playbook: { stateId: 'ready', description: 'Waiting for task.' } }, tags: ['playbook.parked'], on: { START: { target: 'setup', actions: 'start' } } },
     setup: {
       meta: { playbook: { stateId: 'setup', description: 'Initialize repository.' } }, tags: ['playbook.busy'],
-      ${setupCaptain ? `invoke: { src: 'captain', input: { stateId: 'setup', sourceItem: 'MINIMAL-1', prompt: 'Ensure the current directory is its own Git repository; if .git is absent, initialize it here.', result: { ready: 'Repository is initialized.' } }, onDone: 'implement', onError: 'failed' },` : `invoke: { src: 'script', input: { stateId: 'setup', sourceItem: 'MINIMAL-1', command: ${JSON.stringify(command)}, result: { ok: 'Command succeeded.', failed: 'Command failed.' } }, onDone: [{ guard: 'ok', target: 'implement' }, { target: 'failed' }], onError: 'failed' },`}
+      ${setupCaptain ? `invoke: { src: 'captain', input: { stateId: 'setup', sourceItem: 'MINIMAL-1', prompt: 'Ensure the current directory is its own Git repository; if .git is absent, initialize it here.', result: { ready: 'Repository is initialized.' } }, onDone: 'implement', onError: 'failed' },` : `invoke: { src: 'script', input: { stateId: 'setup', sourceItem: 'MINIMAL-1', command: ${JSON.stringify(command)}, values: {}, result: { ok: 'Command succeeded.', failed: 'Command failed.' } }, onDone: [{ guard: 'ok', target: 'implement' }, { target: 'failed' }], onError: 'failed' },`}
     },
     implement: {
       tags: ['playbook.busy'], meta: { playbook: { stateId: 'implement', role: 'agent', description: 'Carry out and commit the task.' } },
@@ -94,13 +92,12 @@ const machine = setup({
   },
 });
 const factory = createXStatePlaybookRuntime(machine, {
-  label: 'minimal', compat: { artifactSchema: 3, runtimeAbi: RUNTIME_ABI },
+  label: 'minimal', compat: { artifactSchema: 4, runtimeAbi: RUNTIME_ABI },
   snapshotOptions: (value: unknown) => {
     if (value === undefined) return {};
     if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('Invalid options');
     const options: Record<string, string> = {};
     for (const [key, field] of Object.entries(value)) {
-      if (${JSON.stringify(rejectCwdOption)} && key === 'cwd') throw new Error('cwd is artifact-owned and not accepted');
       if (typeof field !== 'string') throw new Error('Invalid option value');
       options[key] = field;
     }
@@ -109,11 +106,11 @@ const factory = createXStatePlaybookRuntime(machine, {
   ${classifyWithJudge ? '' : "entryEvent: { type: 'START', textField: 'task', contextField: 'task' },"} transitionEventFields: ['task'],
   ${classifyWithJudge ? `classifyBossText: async (text, ports, signal) => { const event = JSON.parse(await ports.callJudge('Classify the following Boss message into exactly one event.\\nAllowed JSON objects:\\n- { "type": "NO_ACTION" }\\n- { "type": "START" }\\nBoss message:\\n' + text, signal)); return { ...event, task: text }; },` : ''}
   roleStates: { implement: { role: 'agent', label: 'Carry out and commit the task.' } },
-  outcomeAuthority: { governedPlayerStates: { implement: { ${JSON.stringify(normalGuard)}: { fields: {}, repositoryDisposition: 'one-descendant-commit' } } } },
+  outcomeAuthority: { governedPlayerStates: { implement: { ${JSON.stringify(normalGuard)}: { fields: {} } } } },
 });
 export default {
   id: 'minimal', requiredRoleIds: ['agent'], concurrentRoleSets: [],
-  createRuntime(configuredOptions: Readonly<Record<string, string>>, hostCapabilities: NonNullable<Parameters<typeof factory>[0]>['hostCapabilities']) { return factory({ configuredOptions, hostCapabilities }); },
+  createRuntime(options: Readonly<Record<string, string>>) { return factory(options); },
 };
 `,
   );
@@ -121,23 +118,8 @@ export default {
 }
 
 describe('minimal benchmark source acceptance', () => {
-  it('drives an emitted entry with real host capabilities and a committed exact Boss task', async () => {
+  it('drives an emitted entry in the session directory and a committed exact Boss task', async () => {
     const result = await checkMinimalRuntime({ entry: await entryFixture() });
-    expect(result).toMatchObject({
-      ok: true,
-      ownRepository: true,
-      exactBossTask: true,
-      taskPresentation: 'literal',
-      performingCalls: 1,
-      commits: 1,
-      terminalKind: 'success',
-    });
-  });
-
-  it('drives an artifact-owned-options entry whose validator rejects cwd', async () => {
-    const result = await checkMinimalRuntime({
-      entry: await entryFixture({ rejectCwdOption: true }),
-    });
     expect(result).toMatchObject({
       ok: true,
       ownRepository: true,

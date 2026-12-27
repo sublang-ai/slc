@@ -99,7 +99,7 @@ Where a compiled thin artifact imports the shared Playbook runtime and XState, t
 
 #### release-23
 
-Where SLC emits a schema-3 registry entry, the README and English and Chinese demo instructions shall show its activation through an explicit Playbook registry configuration and role bindings, followed by its effective slash command [[self-hosting-14](self-hosting.md#self-hosting-14)], with a supplied demo configuration that enables both retained reference entries and pins its agent models and effort explicitly.
+Where SLC emits a registry entry, the README and English and Chinese demo instructions shall show its activation through an explicit Playbook registry configuration and role bindings, followed by its effective slash command [[self-hosting-14](self-hosting.md#self-hosting-14)], with a supplied demo configuration that enables both retained reference entries and pins its agent models and effort explicitly.
 
 #### release-34
 
@@ -113,17 +113,7 @@ When publication validation is configured, the project shall apply the correspon
 | --- | --- |
 | Manual publication | Run `release:check` through the package's `prepublishOnly` lifecycle. |
 | Release-workflow publication | Run the same `release:check` in the full checks, without registry credentials, then publish the package it verified with lifecycle scripts disabled. |
-| `release:check` execution | Run CI-workflow verification, formatting, lint, build, the whole test suite, immutable Playbook-definition verification, release-workflow verification, reviewed-artifact verification, reproducible pin verification, the English and Chinese demo reference checks [[continuous-integration-5](continuous-integration.md#continuous-integration-5)], and the installed-tarball smoke, which hands over the tarball it verified where `CHECKED_PACKAGE` names a file. |
-
-#### release-21
-
-Where a role-bearing schema-3 registry fixture and deterministic live host capabilities are available, when automatic release checks probe the entry contract without a Boss turn, the gate shall exercise one quiescent consumer lifecycle ([DR-024](../decisions/024-playbook-10-schema-3-adoption.md)):
-
-| Lifecycle area | Required outcome |
-| --- | --- |
-| Registry and construction | Load the source-relative linked factory, require the entry's exact canonical role and concurrency declarations, validate absent configured options to an exact empty plain record, and construct once with that same option identity plus exact live authority, repository, and effect-ledger capabilities [[verification-10](verification.md#verification-10)]. |
-| Initialization and disposal | Initialize one causal-root six-port session, keep status and telemetry ports available so lifecycle trace emission such as `playbook.trace` `session.started` is not mistaken for a work call, drive no Boss turn, and dispose. |
-| Quiescence | Invoke no player, Captain, judge, or nested-playbook port, no repository operation, and no effect-ledger writer; allow every ledger snapshot read while requiring each value and nested array to be a fresh detached exact empty ledger; and leave the scratch Git baseline history and clean status unchanged after disposal. |
+| `release:check` execution | Run CI-workflow verification, formatting, lint, build, the whole test suite, immutable Playbook-definition verification, release-workflow verification, reviewed-artifact verification, reproducible pin verification, and the installed-tarball smoke, which hands over the tarball it verified where `CHECKED_PACKAGE` names a file. |
 
 ### Pre-release checklist
 
@@ -156,10 +146,10 @@ Where a maintainer prepares a release [[release-13](#release-13)], when the opt-
 | Cold compile | Compile a minimal workflow through the installed executable [[compiler-1](compiler.md#compiler-1)] with the maintainer's configured coding agent [[compiler-5](compiler.md#compiler-5)], then require the freshly emitted entry to load. |
 | Unchanged repeat after the cold compile has published active build history [[incremental-compilation-1](incremental-compilation.md#incremental-compilation-1)] | Repeat the installed compile, require the exact `up to date` outcome [[cli-3](cli.md#cli-3)] with an unchanged active marker and recorded phase targets, and thereby verify Reuse without another agent call [[incremental-compilation-2](incremental-compilation.md#incremental-compilation-2)]. |
 | Update is not skipped | Refine the canonical GEARS intermediate, repeat the compile, require Update [[incremental-compilation-5](incremental-compilation.md#incremental-compilation-5)] and Reuse that preserves the manual refinement as the accepted snapshot baseline [[incremental-compilation-4](incremental-compilation.md#incremental-compilation-4)], and load the updated entry. |
-| The gate invokes the installed Playbook host | Isolate every home that host resolves inside the scratch tree — its shared configuration root, its session state home, and the superseded configuration path it still relocates a configuration from — and write the gate's own configuration where that host reads it, so the gate reads, writes, and relocates no maintainer configuration or session state and only adapter authentication stays outside. |
-| Run portion is selected | Select the updated entry when Compile and Update ran, the freshly compiled entry when Compile ran but Update was skipped, or the committed reference when Compile was skipped; copy that schema-3 entry, its bundle, and the buggy sample into a scratch run directory; require at least one entry-declared role; enable the entry in the installed Playbook host's configuration with every declared role and the Captain bound explicitly to real agents, so the maintainer's personal run defaults cannot change the test; drive the entry to a successful terminal result by invoking its effective slash command with the task [[self-hosting-14](self-hosting.md#self-hosting-14)]; require the installed host’s durable session to be settled successfully with no engaged workflow or unresolved effects and its final root settlement trace to carry a successful terminal; require an initial Git commit preserving the original sample followed by at least one agent commit; and require the repaired sample to pass the compiled median driver ([DR-024](../decisions/024-playbook-10-schema-3-adoption.md), [DR-027](../decisions/027-complete-playbook-10-activation.md)). |
-| Compile and Run are selected | Include repository initialization and an initial baseline commit in the compiled fixture’s scripted setup before delegation, so the governed player changes tracked code without consuming pre-existing worktree content. |
-| Run is selected without Compile | Prepare a clean initial Git baseline before invoking the committed reference workflow, whose authored setup only initializes Git. |
+| The gate invokes the installed Playbook host | Isolate every home that host resolves inside the scratch tree — its shared configuration and session root, its state home, and the superseded configuration path it still relocates a configuration from — and write the gate's own configuration where that host reads it, so the gate reads, writes, and relocates no maintainer configuration or session state and only adapter authentication stays outside. |
+| Run portion is selected | Select the updated entry when Compile and Update ran, the freshly compiled entry when Compile ran but Update was skipped, or the committed reference when Compile was skipped; copy that entry, its bundle, and the buggy sample into a scratch run directory; require at least one entry-declared role; enable the entry in the installed Playbook host's configuration with every declared role and the Captain bound explicitly to real agents, so the maintainer's personal run defaults cannot change the test; invoke its effective slash command with the task [[self-hosting-14](self-hosting.md#self-hosting-14)]; and judge the run by its product alone: an initial Git commit preserving the original sample followed by at least one later commit, and the sample as last committed passing the compiled median driver ([DR-076](../decisions/076-a-pipeline-is-extended-through-playbooks.md)). |
+| Compile and Run are selected | State in the fixture's Source the command that initializes the repository and commits the starting files before the agent works. |
+| Run is selected without Compile | Prepare an initial Git baseline before invoking the committed reference workflow, whose own command only initializes Git. |
 
 #### release-27
 
@@ -230,7 +220,7 @@ Where the repository contains its release manifest, changelog, release and full-
 | Preparation outcomes | Preparation accepts a new stable version, an authorized candidate [[release-30](#release-30)] and a release resuming at its tagged commit, and refuses every case its stage lists [[release-7](#release-7)]. |
 | Release gates | `prepublishOnly` invokes `release:check`; the explicit release-check closure contains every required check; the full checks run that gate before lifecycle-disabled publication [[release-12](#release-12)]; and the opt-in live acceptance entry remains separately invocable for compiler-changing release preparation [[release-13](#release-13)]. |
 | Clean build | The build command removes generated output before invoking the compiler [[release-19](#release-19)]. |
-| Acceptance isolation | The opt-in acceptance entry binds the installed Playbook host's shared configuration root, session state home, and superseded configuration path to its own scratch tree, writes its configuration under that configuration root, and passes those homes to the host invocation [[release-17](#release-17)]. |
+| Acceptance isolation | The opt-in acceptance entry binds the installed Playbook host's shared configuration and session root, state home, and superseded configuration path to its own scratch tree, writes its configuration under that configuration root, and passes those homes to the host invocation [[release-17](#release-17)]. |
 
 #### release-35
 
@@ -252,20 +242,14 @@ Where the publishable tarball is installed into an empty consumer project, when 
 
 | Acceptance flow | Required outcome |
 | --- | --- |
-| Automatic release checks | Inside the installed consumer, complete the committed canonical English reference bundle through the installed executable without credentials or seeded config [[completion-6](completion.md#completion-6)], import its freshly emitted schema-3 entry through its artifact-local dependencies [[release-11](#release-11)], and — without driving a compiled Boss turn, because SLC does not substitute for Playbook's governed repository and effect-ledger protocol — construct its runtime once with validated configured options and exact live host capabilities, initialize one causal-root session, and dispose it, retaining consumer-side engine resolution and schema-3 construction, initialization, and disposal coverage as part of the publication gate [[release-12](#release-12)]. |
-| Opt-in local gate | Compile a minimal workflow through the installed executable and require a loadable entry; require an unchanged repeat to report exactly `up to date`, preserve the active marker, and leave every recorded phase target equal to its snapshot; unless Update is skipped, require a repeat after a manual GEARS refinement to report both Update and Reuse, preserve and record the refinement in a new build, and leave the updated entry loadable; run the selected schema-3 entry through the installed Playbook host — enabled and role-bound in Playbook configuration with explicit player and Captain bindings and invoked through its effective slash command — to a durably verified successful root terminal with no unresolved effects, whose initial commit preserves the original sample and whose subsequent agent commit passes a compiled median check; and use the committed reference set when Compile is skipped [[release-17](#release-17)], thereby exercising the compiler-change gate required by [[release-13](#release-13)]. |
-
-### Schema-3 consumer acceptance
-
-#### release-22
-
-Where the source suite places the role-bearing schema-3 registry fixture and its linked factory in a scratch Git repository with one clean baseline, when schema-3 consumer acceptance runs, the acceptance shall require the exact roles, concurrency, option validation, and one exact live-capability construction, initialize and dispose one causal-root runtime without a Boss turn, observe no call-port, repository-operation, or ledger-write use, require detached empty-ledger snapshots, and leave repository history and status unchanged [[release-21](#release-21)].
+| Automatic release checks | Inside the installed consumer, complete the committed canonical English reference bundle through the installed executable without credentials or seeded config [[completion-6](completion.md#completion-6)], import its freshly emitted entry through its artifact-local dependencies on the consumer's one shared engine [[release-11](#release-11)], and require that the completion's build record reports its compiler-owned lifecycle check as passed, as part of the publication gate [[release-12](#release-12)]. |
+| Opt-in local gate | Compile a minimal workflow through the installed executable and require a loadable entry; require an unchanged repeat to report exactly `up to date`, preserve the active marker, and leave every recorded phase target equal to its snapshot; unless Update is skipped, require a repeat after a manual GEARS refinement to report both Update and Reuse, preserve and record the refinement in a new build, and leave the updated entry loadable; run the selected entry through the installed Playbook host — enabled and role-bound in Playbook configuration with explicit player and Captain bindings and invoked through its effective slash command — and require an initial commit preserving the original sample, at least one later commit and the sample as last committed passing a compiled median check; and use the committed reference set when Compile is skipped [[release-17](#release-17)], thereby exercising the compiler-change gate required by [[release-13](#release-13)]. |
 
 ### Demo onboarding acceptance
 
 #### release-24
 
-Where the supplied demo configuration is copied into an isolated demo home with a clean sample baseline, when demo onboarding acceptance invokes the installed Playbook host's list command, the host shall load and list both English and Chinese reference entries with their exact declared role bindings and explicit model and effort selections, without any agent call or baseline change [[release-23](#release-23)].
+Where the supplied demo configuration is copied into an isolated demo home, when demo onboarding acceptance invokes the installed Playbook host's list command, the host shall load and list both English and Chinese reference entries with their exact declared role bindings and explicit model and effort selections, without any agent call [[release-23](#release-23)].
 
 #### release-29
 

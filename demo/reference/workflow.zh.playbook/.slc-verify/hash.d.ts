@@ -21,8 +21,8 @@ export declare function isHash(value: string): value is Hash;
 export declare function compareUtf8(left: string, right: string): number;
 /** One tree entry: its path, and its frozen serialized form. */
 export interface TreeEntryRecord {
-  readonly path: string;
-  readonly serialized: string;
+    readonly path: string;
+    readonly serialized: string;
 }
 /**
  * Serializes one tree entry as `[kind,path,identity]` (DR-007).
@@ -30,12 +30,6 @@ export interface TreeEntryRecord {
  * Every tree identity — whatever walker produced its entries — is this exact
  * encoding, so it is written once beside the hash it feeds.
  */
-export declare function serializeTreeRecord(
-  kind: 'file' | 'symlink',
-  path: string,
-  identity: string,
-): string;
+export declare function serializeTreeRecord(kind: 'file' | 'symlink', path: string, identity: string): string;
 /** Hashes tree entries in UTF-8 path order, one LF between entries. */
-export declare function hashTreeRecords(
-  records: readonly TreeEntryRecord[],
-): Hash;
+export declare function hashTreeRecords(records: readonly TreeEntryRecord[]): Hash;

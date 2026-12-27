@@ -16,6 +16,8 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { ExecuteRequest, PhaseExecutor } from '../src/execution.js';
+import { createInterpretedExecutor } from '../src/interpreter.js';
+import { createReviewingAgent } from '../src/reviewing-agent.js';
 import { runSlc, type SlcDeps } from '../src/runner.js';
 import { checkSourceRoles } from '../src/verify-source.js';
 
@@ -262,6 +264,34 @@ describe('Source role-name boundary (phase-execution-70)', () => {
     },
   );
 
+  it.each([
+    ['an entry-form', 'intake.md'],
+    ['a raw', 'intake.txt'],
+  ])(
+    'refuses %s Source with a malformed command and milestone before any executor runs',
+    async (_label, name) => {
+      const source = join(workDir, name);
+      await writeFile(
+        source,
+        '# Flow\n\nCaptain runs (`$`):\n\nThen it ships (`complete milestone`).\n',
+      );
+      const { executor, calls } = recording();
+
+      const result = await runSlc(['flow', source], deps(executor));
+
+      expect(result.ok).toBe(false);
+      const report = result.diagnostics.join('\n');
+      expect(report).toContain(`invalid Source: ${source}`);
+      expect(report).toContain(
+        'source command marked at line 3 has no unindented blockquote stating the command',
+      );
+      expect(report).toContain(
+        'source milestone marker `complete milestone` at line 5 is not',
+      );
+      expect(calls).toEqual([]);
+    },
+  );
+
   it('reaches the executor once the role is one word', async () => {
     const source = join(workDir, 'intake.md');
     await writeFile(
@@ -276,5 +306,107 @@ describe('Source role-name boundary (phase-execution-70)', () => {
     await runSlc(['flow', source], deps(executor));
 
     expect(calls[0]).toMatchObject({ kind: 'compile', source });
+  });
+
+  describe('commands across normalization (phase-execution-80)', () => {
+    const RAW = `Coder prepares the notes folder.
+
+Captain checks the tree (\`$\`):
+
+> git status --porcelain
+`;
+    const ADDED = `${RAW}
+Captain cleans up (\`$\`):
+
+> rm -r notes
+`;
+    const faults = [
+      [
+        'adds a command',
+        ADDED,
+        'normalized text states a command at line 9 that the raw Source does not state',
+      ],
+      [
+        'drops the marker',
+        RAW.replace(' (`$`)', ''),
+        "normalized text does not state the raw Source's command at line 5",
+      ],
+      [
+        'changes a command line',
+        RAW.replace(' --porcelain', ''),
+        "normalized command at line 5 differs from the raw Source's command at line 5",
+      ],
+    ] as const;
+
+    /** Compiles the raw Source, its normalizer writing the queued texts. */
+    const compile = async (texts: string[]) => {
+      const source = join(workDir, 'intake.txt');
+      const normalized = join(artDir, 'intake.text.md');
+      await writeFile(source, RAW);
+      const prompts: string[] = [];
+      const gearsCalls: ExecuteRequest[] = [];
+      const interpreted = createInterpretedExecutor({
+        agent: createReviewingAgent({
+          coder: {
+            async run({ prompt }) {
+              prompts.push(prompt);
+              const text = texts.shift();
+              if (text === undefined) throw new Error('unexpected Coder call');
+              await writeFile(normalized, text);
+              const correction = JSON.stringify({
+                dispositions: [
+                  { finding: 1, decision: 'accept', reason: 'restored it' },
+                ],
+                result: 'corrected',
+              });
+              return {
+                status: 'success',
+                text: prompts.length === 1 ? 'done' : correction,
+              };
+            },
+          },
+        }),
+        config: { cwd: workDir },
+      });
+      const result = await runSlc(
+        ['flow', source],
+        deps({
+          async run(request, signal) {
+            if (request.kind === 'compile' && request.target === normalized)
+              return interpreted.run(request, signal);
+            gearsCalls.push(request);
+            return { status: 'ok', diagnostics: [] };
+          },
+        }),
+      );
+      expect(texts).toEqual([]);
+      return { report: result.diagnostics.join('\n'), prompts, gearsCalls };
+    };
+
+    it('passes a faithful text on to the text-to-GEARS executor', async () => {
+      const { prompts, gearsCalls } = await compile([`# Flow\n\n${RAW}`]);
+      expect(prompts).toHaveLength(1);
+      expect(gearsCalls).toHaveLength(1);
+    });
+
+    it.each(faults)(
+      'has a normalizer that %s correct it',
+      async (_label, text, finding) => {
+        const { prompts, gearsCalls } = await compile([text, RAW]);
+        expect(prompts).toHaveLength(2);
+        expect(prompts[1]).toContain(finding);
+        expect(gearsCalls).toHaveLength(1);
+      },
+    );
+
+    it.each(faults)(
+      'fails at normalization when it %s every time',
+      async (_label, text, finding) => {
+        const { report, gearsCalls } = await compile([text, text, text]);
+        expect(report).toContain('slc: phase "normalize" failed');
+        expect(report).toContain(finding);
+        expect(gearsCalls).toEqual([]);
+      },
+    );
   });
 });

@@ -363,7 +363,7 @@ describe('stateless source clarification integration (clarification-9, clarifica
     );
   });
 
-  it.each(['legacy', 'composed-v2', 'composed-v3'] as const)(
+  it.each(['legacy', 'composed-v2', 'current'] as const)(
     'stops compiled %s performing work and disposes without another agent call',
     async (contract) => {
       const calls: AgentRunRequest[] = [];
@@ -397,7 +397,7 @@ describe('stateless source clarification integration (clarification-9, clarifica
         },
       });
       Object.defineProperty(factory, 'compat', {
-        value: Object.freeze({ artifactSchema: 3, runtimeAbi: 1 }),
+        value: Object.freeze({ artifactSchema: 4, runtimeAbi: 1 }),
         enumerable: true,
       });
       const agent: AgentClient = {
@@ -494,7 +494,7 @@ describe('stateless source clarification integration (clarification-9, clarifica
       executor: createCompiledExecutor({
         artifactPath: realArtifact,
         runRoot: root,
-        runtimeContract: 'composed-v3',
+        runtimeContract: 'current',
         player: agent,
         judge: agent,
       }),

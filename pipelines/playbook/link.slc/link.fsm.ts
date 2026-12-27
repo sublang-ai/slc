@@ -3,316 +3,240 @@
 
 import { assign, fromPromise, setup } from 'xstate';
 
-/* -------------------------------------------------------------------------
- * Source-derived constants (GEARS package: FSM-to-Runtime Linking)
- * ---------------------------------------------------------------------- */
-
-/** LINK-1 blockquote, verbatim after removing the outer GEARS marker. */
-const LINK_1_PROMPT = [
-  'Follow the definition relayed between the `--- DEFINITION ---` and `--- END DEFINITION ---` lines exactly, adding no rules of your own: read the named Source and write the named Target as the definition specifies.',
-  'If the Source cannot be transformed under the definition, do not guess: leave the Target unwritten and report the concrete reason.',
-  '--- DEFINITION ---',
-  '<definition>',
-  '--- END DEFINITION ---',
-].join('\n');
-
-/** Universal Boss-reply result description added by this compiler. */
-const NEEDS_BOSS_REPLY_DESCRIPTION =
-  "The acting agent's prose surfaces a clarifying question for Boss that the agent cannot answer alone. Output shall include `question: <verbatim question text from the acting agent's prose>`.";
-
-/** LINK-1 `Results:` bullets, verbatim and in declared order. */
-const LINK_1_RESULT = {
-  compiled:
-    'Captain wrote the named Target as the relayed definition specifies.',
-  rejected:
-    'Captain reported that the Source cannot be transformed under the relayed definition and left the Target unwritten.',
-  needsBossReply: NEEDS_BOSS_REPLY_DESCRIPTION,
-} as const satisfies Readonly<Record<string, string>>;
-
-const READY_DESCRIPTION =
-  'Idle hub awaiting a transformation request from Boss.';
-const LINKING_DESCRIPTION =
-  'Captain carries out the FSM-to-runtime linking as specified.';
-const AWAIT_BOSS_REPLY_DESCRIPTION =
-  "Waiting for Boss to answer the acting agent's question.";
-const FAILED_DESCRIPTION =
-  'The linking task failed; the normalized error is retained for Boss recovery.';
-const COMPILED_DESCRIPTION = LINK_1_RESULT.compiled;
-const REJECTED_DESCRIPTION = LINK_1_RESULT.rejected;
-
-/* -------------------------------------------------------------------------
- * Typed contracts exported for the linker
- * ---------------------------------------------------------------------- */
-
-export type ResumableStateId = 'linking';
-export type InterruptTargetId = 'linking';
-
-/** Working leaves that register a Boss-reply resume route. */
-export const resumableStateIds = [
-  'linking',
-] as const satisfies readonly ResumableStateId[];
-
-/** Jumpable `BOSS_INTERRUPT` targets. Final and wait states are excluded. */
-export const interruptTargetIds = [
-  'linking',
-] as const satisfies readonly InterruptTargetId[];
-
-/** No parallel group in this package. */
-export const concurrentRoleSets: readonly (readonly string[])[] = [];
-
-export interface NormalizedError {
-  name: string;
-  message: string;
-  stack?: string;
-}
-
-export interface PendingBossQuestion {
-  questionId: string;
-  resumeStateId: ResumableStateId;
-  sourceItem: string;
-  asker: { kind: 'captain' } | { kind: 'role'; roleId: string };
+export const concurrentRoleSets = [] as const;
+export type MachineInput = { readonly definition: string };
+export type PendingBossQuestion = {
+  questionId: 'linking';
+  resumeStateId: 'linking';
+  sourceItem: 'link-1';
+  asker: { kind: 'captain' };
   question: string;
-}
+};
 
-export interface CaptainInput {
-  stateId: string;
-  sourceItem: string;
-  prompt: string;
-  /** Host-supplied bytes backing the `<definition>` prompt placeholder. */
-  definition: string;
-  result: Readonly<Record<string, string>>;
+type Continuation = {
   pendingBossQuestion?: PendingBossQuestion;
   bossReply?: string;
-}
+};
+
+type Context = MachineInput &
+  Continuation & {
+    lastError?: { name: string; message: string; stack?: string };
+  };
+
+type JumpId = 'ready' | 'linking' | 'failed';
+export type MachineEvent =
+  | { type: 'START' }
+  | { type: 'BOSS_INTERRUPT'; targetId: JumpId }
+  | { type: 'BOSS_REPLY'; answer: string; questionId?: string };
+
+export type CaptainInput = MachineInput &
+  Continuation & {
+    stateId: 'linking';
+    sourceItem: 'link-1';
+    prompt: string;
+    result: Record<'compiled' | 'rejected' | 'needsBossReply', string>;
+  };
 
 export type CaptainOutput =
   | { guard: 'compiled' }
   | { guard: 'rejected' }
   | { guard: 'needsBossReply'; question: string };
 
-export interface LinkMachineInput {
-  /** Host-owned, immutable for the session. */
-  definition: string;
+function nonblank(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
 }
 
-export interface LinkContext {
-  definition: string;
-  lastResult?: CaptainOutput;
-  lastError?: NormalizedError;
-  pendingBossQuestion?: PendingBossQuestion;
-  bossReply?: string;
+function resultOf(event: unknown): CaptainOutput | undefined {
+  if (!event || typeof event !== 'object' || !('output' in event)) return;
+  const value = event.output;
+  if (!value || typeof value !== 'object') return;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return;
+  const keys = Reflect.ownKeys(value);
+  for (const key of keys) {
+    const field = Object.getOwnPropertyDescriptor(value, key);
+    if (!field?.enumerable || !('value' in field)) return;
+  }
+  if (!keys.includes('guard') || !('guard' in value)) return;
+  const guard = value.guard;
+  if (keys.length === 1 && (guard === 'compiled' || guard === 'rejected'))
+    return { guard };
+  if (
+    guard === 'needsBossReply' &&
+    keys.length === 2 &&
+    keys.includes('question') &&
+    'question' in value &&
+    nonblank(value.question)
+  ) {
+    return { guard, question: value.question };
+  }
 }
 
-export type LinkEvent =
-  | { type: 'TRANSFORMATION_REQUEST' }
-  | { type: 'BOSS_INTERRUPT'; targetId: InterruptTargetId }
-  | { type: 'BOSS_REPLY'; answer: string; questionId?: string };
+function bossInterrupts(ids: readonly JumpId[]) {
+  return ids.map(
+    (id) =>
+      ({
+        guard: ({
+          context,
+          event,
+        }: {
+          context: Context;
+          event: MachineEvent;
+        }) =>
+          event.type === 'BOSS_INTERRUPT' &&
+          event.targetId === id &&
+          (id !== 'linking' || typeof context.definition === 'string'),
+        target: '#' + id,
+        reenter: true,
+        actions: 'resetRun',
+      }) as const,
+  );
+}
 
-/* -------------------------------------------------------------------------
- * Structural narrowing helpers (heterogeneous actor output arrives unknown)
- * ---------------------------------------------------------------------- */
+function resumableStates(ids: readonly 'linking'[]) {
+  return ids.map(
+    (id) =>
+      ({
+        guard: ({
+          context,
+          event,
+        }: {
+          context: Context;
+          event: MachineEvent;
+        }) => {
+          const q = context.pendingBossQuestion;
+          return (
+            event.type === 'BOSS_REPLY' &&
+            nonblank(event.answer) &&
+            (event.questionId === undefined || event.questionId === id) &&
+            q?.questionId === id &&
+            q.resumeStateId === id &&
+            q.sourceItem === 'link-1' &&
+            q.asker?.kind === 'captain' &&
+            nonblank(q.question) &&
+            typeof context.definition === 'string'
+          );
+        },
+        target: '#' + id,
+        actions: 'saveReply',
+      }) as const,
+  );
+}
 
-const readProperty = (value: unknown, key: string): unknown =>
-  typeof value === 'object' && value !== null
-    ? (value as Record<string, unknown>)[key]
-    : undefined;
-
-const nonEmptyString = (value: unknown): string | undefined =>
-  typeof value === 'string' && value.trim() !== '' ? value : undefined;
-
-const captainOutputOf = (event: unknown): CaptainOutput | undefined => {
-  const guard = readProperty(readProperty(event, 'output'), 'guard');
-  if (guard === 'compiled' || guard === 'rejected') return { guard };
-  if (guard === 'needsBossReply') {
-    const question = nonEmptyString(
-      readProperty(readProperty(event, 'output'), 'question'),
-    );
-    return question === undefined
-      ? undefined
-      : { guard: 'needsBossReply', question };
-  }
-  return undefined;
-};
-
-const normalizeError = (value: unknown): NormalizedError => {
-  if (value instanceof Error) {
-    const base: NormalizedError = {
-      name: nonEmptyString(value.name) ?? 'Error',
-      message: typeof value.message === 'string' ? value.message : '',
-    };
-    const stack = typeof value.stack === 'string' ? value.stack : undefined;
-    return stack === undefined ? base : { ...base, stack };
-  }
+function state(
+  stateId: string,
+  description: string,
+  terminal?: 'success' | 'failure',
+) {
   return {
-    name: 'Error',
-    message:
-      typeof value === 'string'
-        ? value
-        : 'The captain actor failed without an Error value.',
+    id: stateId,
+    description,
+    meta: {
+      playbook: { stateId, description, ...(terminal ? { terminal } : {}) },
+    },
   };
-};
+}
 
-/* -------------------------------------------------------------------------
- * Generated transition helpers
- * ---------------------------------------------------------------------- */
+const start = {
+  guard: ({ context }: { context: Context }) =>
+    typeof context.definition === 'string',
+  target: '#linking',
+  actions: 'resetRun',
+} as const;
 
-const bossInterrupts = (ids: readonly InterruptTargetId[]) =>
-  ids.map(
-    (id) =>
-      ({
-        guard: { type: 'canEnterInterruptTarget', params: { targetId: id } },
-        target: `#${id}`,
-        reenter: true,
-        actions: [{ type: 'clearBossReplyContext' }],
-      }) as const,
-  );
+const cleared = { pendingBossQuestion: undefined, bossReply: undefined };
 
-const resumableStates = (ids: readonly ResumableStateId[]) =>
-  ids.map(
-    (id) =>
-      ({
-        guard: { type: 'canResumeState', params: { stateId: id } },
-        target: `#${id}`,
-        reenter: true,
-        actions: [{ type: 'acceptBossReply' }],
-      }) as const,
-  );
-
-/* -------------------------------------------------------------------------
- * Machine
- * ---------------------------------------------------------------------- */
-
-const linkSetup = setup({
-  types: {
-    context: {} as LinkContext,
-    events: {} as LinkEvent,
-    input: {} as LinkMachineInput,
-  },
+export const machine = setup({
+  types: {} as { context: Context; events: MachineEvent; input: MachineInput },
   actors: {
     captain: fromPromise<CaptainOutput, CaptainInput>(async () => {
       throw new Error('captain actor must be provided by the runner');
     }),
   },
-  guards: {
-    captainResultIs: ({ event }, params: { guard: CaptainOutput['guard'] }) =>
-      captainOutputOf(event)?.guard === params.guard,
-    canSuspendForBossReply: (
-      { event },
-      params: { stateId: ResumableStateId },
-    ) =>
-      captainOutputOf(event)?.guard === 'needsBossReply' &&
-      resumableStateIds.includes(params.stateId),
-    canEnterInterruptTarget: (
-      { context, event },
-      params: { targetId: InterruptTargetId },
-    ) =>
-      readProperty(event, 'targetId') === params.targetId &&
-      nonEmptyString(context.definition) !== undefined,
-    canResumeState: (
-      { context, event },
-      params: { stateId: ResumableStateId },
-    ) => {
-      const pending = context.pendingBossQuestion;
-      if (pending === undefined || pending.resumeStateId !== params.stateId)
-        return false;
-      if (nonEmptyString(readProperty(event, 'answer')) === undefined)
-        return false;
-      const questionId = readProperty(event, 'questionId');
-      return questionId === undefined || questionId === pending.questionId;
-    },
-    hasDefinition: ({ context }) =>
-      nonEmptyString(context.definition) !== undefined,
-  },
   actions: {
-    rememberCaptainResult: assign(({ event }) => {
-      const output = captainOutputOf(event);
-      return output === undefined ? {} : { lastResult: output };
+    resetRun: assign(() => ({ ...cleared, lastError: undefined })),
+    clearBossReplyContext: assign(() => cleared),
+    setPendingBossQuestion: assign(({ event }): Continuation => {
+      const result = resultOf(event);
+      if (result?.guard !== 'needsBossReply') return cleared;
+      return {
+        pendingBossQuestion: {
+          questionId: 'linking',
+          resumeStateId: 'linking',
+          sourceItem: 'link-1',
+          asker: { kind: 'captain' },
+          question: result.question,
+        },
+        bossReply: undefined,
+      };
     }),
-    rememberCaptainError: assign(({ event }) => ({
-      lastError: normalizeError(readProperty(event, 'error')),
-    })),
-    rememberMalformedResult: assign(() => ({
-      lastError: {
-        name: 'MalformedCaptainOutput',
-        message:
-          "The captain actor returned no result matching this state's declared guard contract.",
-      } satisfies NormalizedError,
-    })),
-    rememberMalformedBossReply: assign(() => ({
-      lastError: {
-        name: 'MalformedBossReply',
-        message:
-          'BOSS_REPLY carried no non-empty answer for the pending question.',
-      } satisfies NormalizedError,
-    })),
-    setPendingBossQuestion: assign(
-      (
-        { event },
-        params: { stateId: ResumableStateId; sourceItem: string },
-      ) => {
-        const output = captainOutputOf(event);
-        if (output === undefined || output.guard !== 'needsBossReply')
-          return {};
-        return {
-          pendingBossQuestion: {
-            questionId: params.stateId,
-            resumeStateId: params.stateId,
-            sourceItem: params.sourceItem,
-            asker: { kind: 'captain' },
-            question: output.question,
-          } satisfies PendingBossQuestion,
-        };
-      },
+    saveReply: assign(({ event }) =>
+      event.type === 'BOSS_REPLY' ? { bossReply: event.answer } : {},
     ),
-    acceptBossReply: assign(({ event }) => {
-      const answer = nonEmptyString(readProperty(event, 'answer'));
-      return answer === undefined ? {} : { bossReply: answer };
+    rememberError: assign(({ event }) => {
+      const error = 'error' in event ? event.error : undefined;
+      const lastError =
+        error instanceof Error
+          ? {
+              name: error.name,
+              message: error.message,
+              ...(typeof error.stack === 'string'
+                ? { stack: error.stack }
+                : {}),
+            }
+          : {
+              name: 'Error',
+              message:
+                typeof error === 'string'
+                  ? error
+                  : 'Captain invocation failed.',
+            };
+      return { ...cleared, lastError };
     }),
-    clearBossReplyContext: assign(({ context }) =>
-      context.pendingBossQuestion === undefined &&
-      context.bossReply === undefined
-        ? {}
-        : { pendingBossQuestion: undefined, bossReply: undefined },
-    ),
+    invalidResult: assign(() => ({
+      ...cleared,
+      lastError: { name: 'Error', message: 'Invalid Captain result.' },
+    })),
+    invalidReply: assign(() => ({
+      ...cleared,
+      lastError: { name: 'Error', message: 'Invalid Boss reply.' },
+    })),
   },
-});
-
-export const linkMachine = linkSetup.createMachine({
+}).createMachine({
   id: 'link',
-  context: ({ input }): LinkContext => ({ definition: input.definition }),
   initial: 'ready',
-  on: {
-    BOSS_INTERRUPT: bossInterrupts(interruptTargetIds),
-  },
+  context: ({ input }) => ({ definition: input.definition }),
+  on: { BOSS_INTERRUPT: bossInterrupts(['ready', 'linking', 'failed']) },
   states: {
     ready: {
-      id: 'ready',
-      description: READY_DESCRIPTION,
-      tags: ['playbook.parked'],
-      meta: { playbook: { stateId: 'ready', description: READY_DESCRIPTION } },
-      on: {
-        TRANSFORMATION_REQUEST: {
-          guard: 'hasDefinition',
-          target: '#linking',
-          actions: ['clearBossReplyContext'],
-        },
-      },
+      ...state('ready', 'Waiting for an FSM-to-runtime linking request.'),
+      tags: 'playbook.parked',
+      on: { START: start },
     },
     linking: {
-      id: 'linking',
-      description: LINKING_DESCRIPTION,
-      tags: ['playbook.busy'],
-      meta: {
-        playbook: { stateId: 'linking', description: LINKING_DESCRIPTION },
-      },
+      ...state('linking', 'Captain is linking the FSM to the runtime.'),
+      tags: 'playbook.busy',
       invoke: {
         src: 'captain',
         input: ({ context }): CaptainInput => ({
           stateId: 'linking',
-          sourceItem: 'LINK-1',
-          prompt: LINK_1_PROMPT,
+          sourceItem: 'link-1',
           definition: context.definition,
-          result: LINK_1_RESULT,
+          prompt: [
+            'Follow the definition relayed between the `--- DEFINITION ---` and `--- END DEFINITION ---` lines exactly, adding no rules of your own: read the named Source and write the named Target as the definition specifies.',
+            'If the Source cannot be transformed under the definition, do not guess: leave the Target unwritten and report the concrete reason.',
+            '--- DEFINITION ---',
+            '<definition>',
+            '--- END DEFINITION ---',
+          ].join('\n'),
+          result: {
+            compiled:
+              'Captain wrote the named Target as the relayed definition specifies.',
+            rejected:
+              'Captain reported that the Source cannot be transformed under the relayed definition and left the Target unwritten.',
+            needsBossReply:
+              "The acting agent's prose surfaces a clarifying question for Boss that the agent cannot answer alone. Output shall include `question: <verbatim question text from the acting agent's prose>`.",
+          },
           ...(context.pendingBossQuestion === undefined
             ? {}
             : { pendingBossQuestion: context.pendingBossQuestion }),
@@ -322,83 +246,59 @@ export const linkMachine = linkSetup.createMachine({
         }),
         onDone: [
           {
-            guard: { type: 'captainResultIs', params: { guard: 'compiled' } },
-            target: '#compiled',
-            actions: ['rememberCaptainResult'],
+            guard: ({ event }) => resultOf(event)?.guard === 'compiled',
+            target: 'compiled',
+            actions: 'clearBossReplyContext',
           },
           {
-            guard: { type: 'captainResultIs', params: { guard: 'rejected' } },
-            target: '#rejected',
-            actions: ['rememberCaptainResult'],
+            guard: ({ event }) => resultOf(event)?.guard === 'rejected',
+            target: 'rejected',
+            actions: 'clearBossReplyContext',
           },
           {
-            guard: {
-              type: 'canSuspendForBossReply',
-              params: { stateId: 'linking' },
-            },
-            target: '#awaitBossReply',
-            actions: [
-              'rememberCaptainResult',
-              {
-                type: 'setPendingBossQuestion',
-                params: { stateId: 'linking', sourceItem: 'LINK-1' },
-              },
-            ],
+            guard: ({ event }) => resultOf(event)?.guard === 'needsBossReply',
+            target: 'awaitBossReply',
+            actions: 'setPendingBossQuestion',
           },
-          { target: '#failed', actions: ['rememberMalformedResult'] },
+          { target: 'failed', actions: 'invalidResult' },
         ],
-        onError: { target: '#failed', actions: ['rememberCaptainError'] },
+        onError: { target: 'failed', actions: 'rememberError' },
       },
     },
     awaitBossReply: {
-      id: 'awaitBossReply',
-      description: AWAIT_BOSS_REPLY_DESCRIPTION,
-      tags: ['playbook.parked'],
-      meta: {
-        playbook: {
-          stateId: 'awaitBossReply',
-          description: AWAIT_BOSS_REPLY_DESCRIPTION,
-        },
-      },
+      ...state(
+        'awaitBossReply',
+        "Waiting for Boss to answer the acting agent's question.",
+      ),
+      tags: 'playbook.parked',
       on: {
+        START: start,
         BOSS_REPLY: [
-          ...resumableStates(resumableStateIds),
-          { target: '#failed', actions: ['rememberMalformedBossReply'] },
+          ...resumableStates(['linking']),
+          { target: 'failed', actions: 'invalidReply' },
         ],
       },
     },
     failed: {
-      id: 'failed',
-      description: FAILED_DESCRIPTION,
-      tags: ['playbook.parked'],
-      meta: {
-        playbook: { stateId: 'failed', description: FAILED_DESCRIPTION },
-      },
-      on: {
-        TRANSFORMATION_REQUEST: {
-          guard: 'hasDefinition',
-          target: '#linking',
-          actions: ['clearBossReplyContext'],
-        },
-      },
+      ...state('failed', 'Linking stopped for recovery.'),
+      tags: 'playbook.parked',
+      on: { START: start },
     },
     compiled: {
-      id: 'compiled',
+      ...state(
+        'compiled',
+        'Captain wrote the named Target as the relayed definition specifies.',
+        'success',
+      ),
       type: 'final',
-      description: COMPILED_DESCRIPTION,
-      meta: {
-        playbook: { stateId: 'compiled', description: COMPILED_DESCRIPTION },
-      },
     },
     rejected: {
-      id: 'rejected',
+      ...state(
+        'rejected',
+        'Captain reported that the Source cannot be transformed under the relayed definition and left the Target unwritten.',
+        'failure',
+      ),
       type: 'final',
-      description: REJECTED_DESCRIPTION,
-      meta: {
-        playbook: { stateId: 'rejected', description: REJECTED_DESCRIPTION },
-      },
     },
   },
 });
-
-export default linkMachine;

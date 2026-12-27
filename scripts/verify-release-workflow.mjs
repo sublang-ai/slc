@@ -387,7 +387,6 @@ const requiredReleaseChecks = [
   'npm run verify:release',
   'npm run verify:artifacts',
   'npm run verify:pins',
-  'npm run verify:demo',
   'npm run test:package',
 ];
 let priorReleaseCheck = -1;
@@ -422,7 +421,7 @@ for (const variable of ['SPEX_HOME', 'XDG_STATE_HOME', 'XDG_CONFIG_HOME']) {
 }
 assert.match(
   acceptanceSource,
-  /join\(\s*hostHomes\.SPEX_HOME,\s*'playbook',\s*'playbook\.config\.yaml',?\s*\)/,
+  /join\(\s*hostHomes\.SPEX_HOME,\s*'config',\s*'playbook\.config\.yaml',?\s*\)/,
   'the acceptance gate does not write its config under the scratch Spex root',
 );
 assert.match(

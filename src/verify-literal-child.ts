@@ -1063,6 +1063,8 @@ export function createChildInputInspector(
 
 interface CoverageInput {
   result?: Record<string, string>;
+  /** Whether a script keeps its output, where the binding settles it. */
+  keepStdout?: boolean;
   role?: string;
   player?: string;
   delegated?: boolean;
@@ -1126,6 +1128,7 @@ export function createCoverageInputInspector(sourceText?: string) {
         delegated:
           Object.hasOwn(input, 'role') || Object.hasOwn(input, 'player'),
         result: readResultMap(ownChildData(input, 'result')),
+        keepStdout: ownChildData(input, 'keepStdout') === true,
       };
     }
     const fn = inputFunction(input);
@@ -1157,6 +1160,11 @@ export function createCoverageInputInspector(sourceText?: string) {
         ['role', 'player'].some((name) => coverageMember(row, name) != null),
       ),
       result: readResultMap(fixed('result')),
+      keepStdout:
+        fixed('keepStdout') === true ||
+        (returns.every((row) => coverageMember(row, 'keepStdout') === null)
+          ? false
+          : undefined),
     };
   }
   inspect.allowsUndefined = (fn: ChildFunction): boolean =>

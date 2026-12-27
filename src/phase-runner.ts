@@ -29,7 +29,7 @@ import { clarificationContract } from './clarification.js';
 
 /**
  * What a compiled phase is asked to produce: a compile target or a linked
- * artifact (DR-005), as absolute host paths. The definition text a schema-3
+ * artifact (DR-005), as absolute host paths. The definition text a current
  * artifact may require never rides here: the host supplies it as the
  * compiled phase's configured option `definition` (DR-028).
  */

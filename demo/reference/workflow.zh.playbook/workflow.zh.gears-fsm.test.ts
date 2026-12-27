@@ -7,33 +7,29 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { checkGearsFsmConformanceAsync } from './.slc-verify/verify.js';
-import * as fsm from './workflow.zh.fsm.js';
+import { checkGearsFsmConformanceAsync } from "./.slc-verify/verify.js";
+import * as fsm from "./workflow.zh.fsm.js";
 
 const controllerCompletionContract = null;
 
 const SCHEMA_FINDINGS: readonly string[] = [];
 
-describe('workflow.zh: GEARS↔FSM conformance', () => {
+describe("workflow.zh: GEARS↔FSM conformance", () => {
   it('uses consistent artifact-schema evidence', () => {
     expect(SCHEMA_FINDINGS).toEqual([]);
   });
 
   it('maps every GEARS action item to a state with its actor and preserved prompt', async () => {
     const gears = readFileSync(
-      fileURLToPath(new URL('./workflow.zh.gears.md', import.meta.url)),
+      fileURLToPath(new URL("./workflow.zh.gears.md", import.meta.url)),
       'utf8',
     );
     expect(
       await checkGearsFsmConformanceAsync(gears, fsm, {
         controllerCompletionContract,
-        onAdvisory: (finding) =>
-          console.info(JSON.stringify({ information: [finding] })),
-        sourceText: readFileSync(
-          fileURLToPath(new URL('./workflow.zh.fsm.ts', import.meta.url)),
-          'utf8',
-        ),
-        artifactSchema: 3,
+        onAdvisory: (finding) => console.info(JSON.stringify({ information: [finding] })),
+        sourceText: readFileSync(fileURLToPath(new URL("./workflow.zh.fsm.ts", import.meta.url)), 'utf8'),
+        artifactSchema: 4,
       }),
     ).toEqual([]);
   });

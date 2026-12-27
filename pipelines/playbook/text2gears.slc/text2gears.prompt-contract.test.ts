@@ -18,19 +18,16 @@ import * as playbook from './text2gears.playbook.js';
 const CONTRACT = [
   {
     state: 'transform',
-    sourceItem: 'TEXT2GEARS-1',
+    sourceItem: 'text2gears-1',
     player: '',
-    reads: ['bossIntent', 'bossReply', 'definition', 'pendingBossQuestion'],
+    reads: ['definition', 'pendingBossQuestion'],
     wires: {
       definition: ['definition'],
-      bossIntent: ['bossIntent'],
-      pendingBossQuestion: ['pendingBossQuestion'],
-      bossReply: ['bossReply'],
     },
     placeholders: ['<definition>'],
   },
-];
-const SCHEMA_FINDINGS = [];
+] as const;
+const SCHEMA_FINDINGS: readonly string[] = [];
 
 describe('text2gears: prompt contract', () => {
   it('uses consistent artifact-schema evidence', () => {
@@ -43,7 +40,7 @@ describe('text2gears: prompt contract', () => {
 
   const CAPTAIN_SUBSTITUTED = {
     transform: ['<definition>'],
-  };
+  } as const;
 
   const composeCaptain = (
     playbook as unknown as {
@@ -57,7 +54,7 @@ describe('text2gears: prompt contract', () => {
         config: findMachineConfig(fsm),
         compose: composeCaptain,
         actor: 'captain',
-        artifactSchema: 3,
+        artifactSchema: 4,
       }),
     ).toEqual([]);
   });

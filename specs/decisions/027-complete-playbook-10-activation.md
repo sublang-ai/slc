@@ -5,9 +5,9 @@
 
 ## Status
 
-Accepted.
+Accepted; revised (2026-12-26).
 Amends [DR-024](024-playbook-10-schema-3-adoption.md).
-Amended by [DR-028](028-contract-based-adoption-without-recompilation.md).
+Amended by [DR-028](028-contract-based-adoption-without-recompilation.md), [DR-077](077-playbook-schema-4-adoption.md).
 
 ## Context
 
@@ -19,14 +19,14 @@ Playbook 11.0.0 released on 2026-09-01 with host-level changes only; its four `s
 
 ## Decision
 
-The adopted set of [DR-024](024-playbook-10-schema-3-adoption.md) is current: exact Playbook 10.0.0 provenance actively selects `composed-v3`, [DR-020](020-playbook-4-0-adoption.md)'s current-version authority ends, and every "dormant readiness" qualification in the package specs becomes current behavior.
+The adopted set of [DR-024](024-playbook-10-schema-3-adoption.md) is current: the `current` profile is active, [DR-020](020-playbook-4-0-adoption.md)'s current-version authority ends, and every "dormant readiness" qualification in the package specs becomes current behavior.
 The definitions gate verifies each vendored definition byte-identical to the installed immutable 10.0.0 file, with pin-input declarations governed by the [DR-026](026-slc-owned-pin-input-declarations.md) sidecar rather than inline sections.
 The demo consumer manifest requires the adopted Playbook release.
-Both demo reference sets are regenerated through real compiles until each passes its complete reference checker, including Boss-task delivery to the first player.
+Both demo reference sets are regenerated through real compiles until each completes ([DR-054](054-deterministic-bundle-completion.md)).
 Playbook 11.0.0 is reviewed as compile-contract-identical to 10.0.0; it and every later Playbook release are adopted under [DR-028](028-contract-based-adoption-without-recompilation.md)'s contract-based selection and routine adoption.
 
 ## Consequences
 
 - Package specs, the guard script, and the demo manifest describe one Playbook 10 set; no Playbook 4 authority remains.
-- The demo reference sets become trustworthy evidence again once regenerated and checker-clean.
+- The demo reference sets become trustworthy evidence again once regenerated and complete.
 - A future Playbook adoption starts from this completed state and [DR-024](024-playbook-10-schema-3-adoption.md)'s atomic-set discipline.

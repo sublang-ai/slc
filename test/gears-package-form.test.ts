@@ -133,6 +133,7 @@ const packageConfig = (
           stateId: 'test',
           sourceItem: cite.test ?? 'FLOW-2',
           command: 'npm test',
+          values: {},
           result: {
             passed: 'The command exited with status zero.',
             failed: 'The command exited with a nonzero status.',

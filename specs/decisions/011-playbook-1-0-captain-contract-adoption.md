@@ -5,7 +5,7 @@
 
 ## Status
 
-Accepted.
+Accepted; revised (2026-12-26).
 Amends [DR-005](005-slc-self-hosting-meta-pipeline.md), [DR-009](009-slc-playbook-pipeline-compilation.md), [DR-010](010-playbook-runtime-contract-evolution.md).
 Amended by [DR-012](012-playbook-routing-control-separation.md), [DR-071](071-fsm-coverage-scope.md).
 
@@ -34,7 +34,7 @@ Every other unmapped provenance shall fail closed, without shape inference or in
 The `session-v1` profile shall remain an explicit compatibility and test seam, not a configured production selection.
 
 This decision supersedes [DR-005](005-slc-self-hosting-meta-pipeline.md)'s five-port composed adapter listing, [DR-009](009-slc-playbook-pipeline-compilation.md)'s Captain-as-player assumption, and [DR-010](010-playbook-runtime-contract-evolution.md)'s provisional five-port `composed-v2` boundary and release deferral.
-[DR-010](010-playbook-runtime-contract-evolution.md)'s structured-result validation, trace privacy, unsupported nested phase-host policy, and exact-profile probing remain in force.
+[DR-010](010-playbook-runtime-contract-evolution.md)'s structured-result validation, trace privacy and unsupported nested phase-host policy remain in force.
 
 ### Direct Captain phase execution
 

@@ -6,6 +6,7 @@ import {
   registerHooks,
   syncBuiltinESMExports,
 } from 'node:module';
+import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { EntryRequirements } from './entry-options.js';
 import { messageOf } from './errors.js';
@@ -99,14 +100,10 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
     fsmPath: string,
     entry: EntryRequirements,
   ) => [
-    ...(entry.schema3Factory
+    ...(entry.currentFactory
       ? await checkEntryFactory({ linkedPath, fsmPath })
       : []),
-    ...(await checkEntryOptions({
-      linkedPath,
-      fsmPath,
-      validator: entry.validator,
-    })),
+    ...(await checkEntryOptions({ linkedPath, fsmPath })),
   ];
   if (job === 'entry')
     return entryFindings(...(args as [string, string, EntryRequirements]));
@@ -176,10 +173,6 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
           `unverified: safe initialization needs a source-permitted startup option fixture: ${messageOf(error)}`,
         ];
       }
-      const req = createRequire(fsmPath);
-      const engine = await import(
-        pathToFileURL(req.resolve('@sublang/playbook/xstate-runtime')).href
-      );
       const effects: string[] = [];
       const forbid = (name: string) => () => {
         effects.push(name);
@@ -187,20 +180,8 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
           `initialization attempted forbidden business effect: ${name}`,
         );
       };
-      const hostCapabilities = {
-        authority: { concurrentRoleSets: entry.concurrentRoleSets ?? [] },
-        repository: {
-          runExclusive: forbid('repository.runExclusive'),
-          runDeferred: forbid('repository.runDeferred'),
-          runCohort: forbid('repository.runCohort'),
-        },
-        effectLedger: {
-          snapshot: engine.emptyPlaybookEffectLedger,
-          writeAhead: forbid('effectLedger.writeAhead'),
-        },
-      };
       observe('construct', 'started');
-      const runtime = entry.createRuntime(options, hostCapabilities);
+      const runtime = entry.createRuntime(options);
       observe('construct', 'passed');
       if (
         typeof runtime?.init !== 'function' ||
@@ -218,6 +199,7 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
           playbookId: entry.id,
           rootSessionId: sessionId,
           depth: 0,
+          cwd: dirname(entryPath),
           roleBindings: Object.fromEntries(
             entry.requiredRoleIds.map((role: string) => [
               role,

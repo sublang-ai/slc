@@ -7,6 +7,7 @@
 
 Accepted (2026-12-10).
 Amends [DR-009](009-slc-playbook-pipeline-compilation.md), [DR-011](011-playbook-1-0-captain-contract-adoption.md), [DR-033](033-early-conformance-and-mechanical-repair.md), [DR-040](040-early-continuation-input-contract.md), [DR-041](041-composed-child-input-fidelity.md), [DR-047](047-child-call-quiescence.md), [DR-050](050-required-child-relay-substitution.md), [DR-053](053-recovery-controller-discrimination.md), [DR-054](054-deterministic-bundle-completion.md), [DR-058](058-topology-bound-boss-questions.md), [DR-066](066-string-list-child-input-relay.md), [DR-067](067-empty-labelled-relay-omission.md), [DR-068](068-standalone-compilation-environment.md), [DR-069](069-controller-completion-coverage.md).
+Amended by [DR-077](077-playbook-schema-4-adoption.md).
 
 ## Context
 
@@ -37,7 +38,7 @@ For example, the script contract pairs the first result with `exitStatus` zero a
 A refusal identifies the declaration and the contradiction that makes it wrong.
 Check that each required valid outcome has a continuation.
 Proving an arm impossible requires excluding every event the runtime can deliver there.
-Use the closed two-field script completion for this proof and keep player, Captain, controller and child output open to malformed data.
+Use the closed script completion, whose fields the step's own declaration fixes, for this proof and keep player, Captain, controller and child output open to malformed data.
 An arm after an unconditional handler is shadowed even on an open boundary.
 A fallback after all declared results may still handle malformed output.
 The controller's specified invalid-output handler does not satisfy a required valid action [DR-053](053-recovery-controller-discrimination.md).

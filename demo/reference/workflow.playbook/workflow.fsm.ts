@@ -1,961 +1,505 @@
 import { assign, fromPromise, setup } from 'xstate';
 
-/*
- * Compiled from the GEARS package "Two-Agent Change-and-Review Workflow"
- * (items WORKFLOW-1 .. WORKFLOW-7).
- *
- * Object artifact only: it defines the machine, actor contracts, and typed
- * inputs. It binds no runner and supplies no concrete actor implementation.
- */
-
-/* -- Roles and stable state identities ----------------------------------- */
-
-/** Canonical lowercase ids of the roles declared by the GEARS `Roles:` section. */
-export type RoleId = 'coder' | 'reviewer';
-
-/** Stable ids of the agent-invoking working leaves a Boss reply can resume. */
-export type ResumableStateId =
-  | 'implement'
-  | 'review'
-  | 'judgeFindings'
-  | 'argue'
-  | 'judgeArgument'
-  | 'apply';
-
-/** Stable ids Boss may pre-empt into. The script leaf takes no Boss turn. */
-export type InterruptTargetId = ResumableStateId;
-
-/* -- Shared boundary types ----------------------------------------------- */
+export const concurrentRoleSets = [] as const;
+export type MachineInput = Record<string, never> | undefined;
+export type MachineOutput = { findings: string } | Record<string, never>;
+type Role = 'coder' | 'reviewer';
+const players = ['implement', 'review', 'judge', 'respond', 'reconsider', 'commit'] as const;
+type PlayerId = typeof players[number];
+type Work = PlayerId | 'repository';
+type Jump = Work | 'ready';
+export type MachineEvent =
+  | { type: 'START'; bossIntent: string }
+  | { type: 'BOSS_INTERRUPT'; targetId: Jump }
+  | { type: 'BOSS_REPLY'; answer: string; questionId?: string };
 
 export type PendingBossQuestion = {
-  readonly questionId: ResumableStateId;
-  readonly resumeStateId: ResumableStateId;
-  readonly sourceItem: string;
-  readonly asker: { readonly kind: 'role'; readonly roleId: RoleId };
-  readonly question: string;
+  questionId: PlayerId;
+  resumeStateId: PlayerId;
+  sourceItem: string;
+  asker: { kind: 'role'; roleId: Role };
+  question: string;
 };
-
-export type NormalizedError = {
-  readonly name: string;
-  readonly message: string;
-  readonly stack?: string;
+type Continuation = {
+  pendingBossQuestion?: PendingBossQuestion;
+  bossReply?: string;
 };
-
-/* -- Player actor contract ------------------------------------------------ */
-
-export type PlayerInput = {
-  readonly stateId: ResumableStateId;
-  readonly role: RoleId;
-  readonly sourceItem: string;
-  readonly prompt: string;
-  readonly result: Readonly<Record<string, string>>;
-  /** Backs the `<input-task>` prompt placeholder of WORKFLOW-2. */
-  readonly inputTask?: string;
-  /** Backs the `<reviewFindings>` prompt placeholder of WORKFLOW-4. */
-  readonly reviewFindings?: string;
-  /** Backs the `<coderJudgment>` prompt placeholders of WORKFLOW-5 and WORKFLOW-7. */
-  readonly coderJudgment?: string;
-  /** Backs the `<reviewerArgument>` prompt placeholder of WORKFLOW-6. */
-  readonly reviewerArgument?: string;
-  readonly pendingBossQuestion?: PendingBossQuestion;
-  readonly bossReply?: string;
+type Context = Continuation & {
+  bossIntent?: string;
+  step?: Work;
+  loop: number;
+  judgments: number;
+  findings?: string;
+  judgment?: string;
+  argument?: string;
+  lastError?: { name: string; message: string; stack?: string };
 };
-
-export type PlayerOutput =
-  | { readonly guard: 'done' }
-  | { readonly guard: 'findings'; readonly reviewFindings: string }
-  | { readonly guard: 'clean' }
-  | { readonly guard: 'judged'; readonly coderJudgment: string }
-  | { readonly guard: 'agreement' }
-  | { readonly guard: 'argument'; readonly reviewerArgument: string }
-  | { readonly guard: 'needsBossReply'; readonly question: string };
-
-/* -- Script actor contract ------------------------------------------------ */
-
 export type ScriptInput = {
-  readonly stateId: string;
-  readonly sourceItem: string;
-  readonly command: string;
-  readonly result: Readonly<Record<string, string>>;
+  stateId: string;
+  sourceItem: string;
+  command: string;
+  values: Readonly<Record<string, string | undefined>>;
+  result: Record<string, string>;
 };
-
 export type ScriptOutput =
-  | { readonly guard: 'ok'; readonly exitStatus: number }
-  | { readonly guard: 'failed'; readonly exitStatus: number };
-
-/* -- Machine context, events, and input ----------------------------------- */
-
-export type WorkflowContext = {
-  /** The input task Boss gave with the entry event; backs `<input-task>`. */
-  readonly inputTask?: string;
-  /** Review loops started so far; WORKFLOW-3 allows the first and the second. */
-  readonly reviewLoops: number;
-  /** Judgments made in the current loop; WORKFLOW-5 argues below three. */
-  readonly judgmentCount: number;
-  readonly reviewFindings?: string;
-  readonly coderJudgment?: string;
-  readonly reviewerArgument?: string;
-  readonly pendingBossQuestion?: PendingBossQuestion;
-  readonly bossReply?: string;
-  readonly lastError?: NormalizedError;
+  | { guard: 'ready'; exitStatus: number }
+  | { guard: 'failed'; exitStatus: number };
+export type PlayerInput = Continuation & {
+  stateId: string;
+  sourceItem: string;
+  role: Role;
+  prompt: string;
+  result: Record<string, string>;
+  bossIntent?: string;
+  findings?: string;
+  judgment?: string;
+  argument?: string;
 };
+export type PlayerOutput =
+  | { guard: 'done' }
+  | { guard: 'clean' }
+  | { guard: 'withFindings'; findings: string }
+  | { guard: 'agreed'; judgment: string }
+  | { guard: 'disputed'; judgment: string }
+  | { guard: 'agreed' }
+  | { guard: 'disputed'; argument: string }
+  | { guard: 'needsBossReply'; question: string };
 
-export type WorkflowEvent =
-  | { readonly type: 'START'; readonly inputTask: string }
-  | { readonly type: 'BOSS_INTERRUPT'; readonly targetId: InterruptTargetId }
-  | {
-      readonly type: 'BOSS_REPLY';
-      readonly answer: string;
-      readonly questionId?: string;
-    };
 
-/** The machine carries no host-owned configuration input. */
-export type WorkflowMachineInput = Record<string, never>;
+const calls = {
+  repository: {
+    stateId: "repository",
+    sourceItem: "workflow-text-4",
+    command: "[ -e .git ] || git init",
+    values: {},
+  },
+  implement: {
+    stateId: "implement",
+    sourceItem: "workflow-text-5",
+    role: "coder",
+    prompt: "Modify the code in the current directory as the input task requires.\nCommit it to Git.\n\n> <boss-intent>",
+  },
+  review: {
+    stateId: "review",
+    sourceItem: "workflow-text-6",
+    role: "reviewer",
+    prompt: "Review the resulting commit.\nRaise reasonable findings for Coder to judge.",
+  },
+  judge: {
+    stateId: "judge",
+    sourceItem: "workflow-text-7",
+    role: "coder",
+    prompt: "Judge the following findings.\nYou may accept or reject them, but explain why.\n\n> <findings>",
+  },
+  respond: {
+    stateId: "respond",
+    sourceItem: "workflow-text-8",
+    role: "reviewer",
+    prompt: "Consider Coder's judgment on your findings.\nState whether you agree and argue any remaining disagreement.\n\n> <judgment>",
+  },
+  reconsider: {
+    stateId: "reconsider",
+    sourceItem: "workflow-text-9",
+    role: "coder",
+    prompt: "Reconsider the findings in light of Reviewer's argument.\nExplain why you accept or reject the findings.\n\n> <findings>\n\n> <argument>",
+  },
+  commit: {
+    stateId: "commit",
+    sourceItem: "workflow-text-10",
+    role: "coder",
+    prompt: "Change the code according to the conclusion on the following findings.\nCommit again, with an empty commit if the conclusion changes nothing.\n\n> <findings>\n\n> <judgment>",
+  },
+} as const;
 
-/* -- Source-fixed limits and standard descriptions ------------------------ */
-
-/** WORKFLOW-3: "this review starts the first or the second loop". */
-const MAX_REVIEW_LOOPS = 2;
-
-/** WORKFLOW-5: "fewer than 3 judgments in total" in one loop. */
-const MAX_JUDGMENTS_PER_LOOP = 3;
-
-/** Default single-outcome contract for an item that declares no `Results:`. */
-const COMPLETED_BEHAVIOR = 'The acting agent completed the behavior.';
-
-/** Universal Boss-reply result added to every agent-invoking state. */
-const NEEDS_BOSS_REPLY =
-  "The acting agent's prose surfaces a clarifying question for Boss that the agent cannot answer alone. Output shall include `question: <verbatim question text from the acting agent's prose>`.";
-
-const AWAIT_BOSS_REPLY_DESCRIPTION =
-  "Waiting for Boss to answer the acting agent's question.";
-
-/* -- Structural narrowing helpers ---------------------------------------- */
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const hasText = (value: unknown): value is string =>
+const text = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
 
-/** Narrows an unknown XState event's `output` to the declared player contract. */
-const playerOutputOf = (event: unknown): PlayerOutput | undefined => {
-  if (!isRecord(event)) return undefined;
-  const output = event.output;
-  if (!isRecord(output)) return undefined;
-  const guard = output.guard;
-  if (typeof guard !== 'string') return undefined;
-  switch (guard) {
-    case 'done':
-    case 'clean':
-    case 'agreement':
-      return { guard };
-    case 'findings':
-      return typeof output.reviewFindings === 'string'
-        ? { guard, reviewFindings: output.reviewFindings }
-        : undefined;
-    case 'judged':
-      return typeof output.coderJudgment === 'string'
-        ? { guard, coderJudgment: output.coderJudgment }
-        : undefined;
-    case 'argument':
-      return typeof output.reviewerArgument === 'string'
-        ? { guard, reviewerArgument: output.reviewerArgument }
-        : undefined;
-    case 'needsBossReply':
-      return typeof output.question === 'string'
-        ? { guard, question: output.question }
-        : undefined;
-    default:
-      return undefined;
+function output(event: unknown): Record<string, unknown> | undefined {
+  if (!event || typeof event !== 'object' || !('output' in event)) return;
+  const value = event.output;
+  if (!value || typeof value !== 'object') return;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return;
+  for (const key of Reflect.ownKeys(value)) {
+    const d = Object.getOwnPropertyDescriptor(value, key);
+    if (typeof key !== 'string' || !d?.enumerable || !('value' in d)) return;
   }
-};
+  return value as Record<string, unknown>;
+}
 
-/** Narrows an unknown XState event's `output` to the declared script contract. */
-const scriptOutputOf = (event: unknown): ScriptOutput | undefined => {
-  if (!isRecord(event)) return undefined;
-  const output = event.output;
-  if (!isRecord(output)) return undefined;
-  const guard = output.guard;
-  const exitStatus = output.exitStatus;
-  if (typeof exitStatus !== 'number' || !Number.isFinite(exitStatus))
-    return undefined;
-  if (guard !== 'ok' && guard !== 'failed') return undefined;
-  return { guard, exitStatus };
-};
+function accepts(event: unknown, guard: string, field?: string) {
+  const value = output(event);
+  if (!value || value.guard !== guard || !Object.hasOwn(value, 'guard')) return false;
+  if (!field) return Object.keys(value).length === 1;
+  return Object.keys(value).length === 2 && Object.hasOwn(value, field) && text(value[field]);
+}
 
-const errorOf = (event: unknown): unknown =>
-  isRecord(event) ? event.error : undefined;
+function scriptResult(event: unknown, guard: ScriptOutput['guard']) {
+  const value = output(event);
+  if (!value || value.guard !== guard || Object.keys(value).length !== 2 ||
+      !Object.hasOwn(value, 'guard') || !Object.hasOwn(value, 'exitStatus')) return false;
+  const status = value.exitStatus;
+  return typeof status === 'number' && Number.isInteger(status) &&
+    (guard === 'ready' ? status === 0 : status > 0);
+}
 
-const normalizeError = (error: unknown): NormalizedError => {
-  if (error instanceof Error) {
-    return {
-      name: error.name,
-      message: error.message,
-      ...(typeof error.stack === 'string' ? { stack: error.stack } : {}),
-    };
+function errorInfo(event: unknown) {
+  const error = event && typeof event === 'object' && 'error' in event ? event.error : undefined;
+  return error instanceof Error
+    ? { name: String(error.name), message: String(error.message),
+        ...(typeof error.stack === 'string' ? { stack: error.stack } : {}) }
+    : { name: 'Error', message: typeof error === 'string' ? error : 'Invocation failed' };
+}
+
+function state(id: string, description: string, role?: Role, terminal?: 'success' | 'failure') {
+  return { id, description, meta: { playbook: {
+    stateId: id, description, ...(role ? { role } : {}), ...(terminal ? { terminal } : {}),
+  } } };
+}
+
+function canRestart(c: Context, id: Work) {
+  if (c.step !== id || !text(c.bossIntent) || (c.loop !== 1 && c.loop !== 2)) return false;
+  switch (id) {
+    case 'repository':
+    case 'implement': return c.loop === 1;
+    case 'review': return c.judgments === 0;
+    case 'judge': return text(c.findings) && c.judgments === 0;
+    case 'respond':
+    case 'reconsider': return text(c.findings) && text(c.judgment) &&
+      (c.judgments === 1 || c.judgments === 2) && (id === 'respond' || text(c.argument));
+    case 'commit': return text(c.findings) && text(c.judgment) && [1, 2, 3].includes(c.judgments);
   }
+}
+
+function bossInterrupts(ids: readonly Jump[]) {
+  return ids.map(id => ({
+    target: '#' + id, reenter: true,
+    guard: ({ context, event }: { context: Context; event: MachineEvent }) =>
+      event.type === 'BOSS_INTERRUPT' && event.targetId === id &&
+      (id === 'ready' || canRestart(context, id)),
+    actions: id === 'ready' ? 'reset' as const : 'clearBossReplyContext' as const,
+  }));
+}
+
+function resumableStates(ids: readonly PlayerId[]) {
+  return ids.map(id => ({
+    target: '#' + id,
+    guard: ({ context, event }: { context: Context; event: MachineEvent }) => {
+      const q = context.pendingBossQuestion;
+      return event.type === 'BOSS_REPLY' && text(event.answer) &&
+        (event.questionId === undefined || event.questionId === id) &&
+        q?.questionId === id && q.resumeStateId === id && text(q.question) &&
+        q.sourceItem === calls[id].sourceItem && q.asker?.kind === 'role' &&
+        q.asker.roleId === calls[id].role && canRestart(context, id);
+    },
+    actions: 'answer' as const,
+  }));
+}
+
+const cleared = { pendingBossQuestion: undefined, bossReply: undefined };
+const newLoop = { judgments: 0, judgment: undefined, findings: undefined, argument: undefined };
+const fresh = { ...cleared, ...newLoop, loop: 1, lastError: undefined, step: undefined, bossIntent: undefined };
+const start = {
+  guard: ({ event }: { event: MachineEvent }) => event.type === 'START' && text(event.bossIntent),
+  actions: 'start', target: '#repository',
+} as const;
+const onError = { target: '#failed', actions: 'rememberError' } as const;
+const invalid = { target: '#failed', actions: 'malformed' } as const;
+type Marker = { source: string; target: string; acceptedOutcome: string };
+
+function accepted(source: PlayerId, target: string, acceptedOutcome: string) {
+  return { type: 'playbook.acceptedOutcome', params: { source, target, acceptedOutcome } } as const;
+}
+
+function question(id: PlayerId) {
   return {
-    name: 'Error',
-    message:
-      typeof error === 'string'
-        ? error
-        : 'The invoked actor rejected with a non-Error value.',
-  };
-};
+    guard: ({ event }: { event: unknown }) => accepts(event, 'needsBossReply', 'question'),
+    target: '#awaitBossReply',
+    actions: [accepted(id, 'awaitBossReply', 'needsBossReply'),
+      { type: 'setPendingBossQuestion', params: { id } }],
+  } as const;
+}
 
-/* -- Boss-control helpers ------------------------------------------------- */
+function continuation(c: Context, id: PlayerId): Continuation {
+  return c.pendingBossQuestion?.resumeStateId === id && c.bossReply !== undefined
+    ? { pendingBossQuestion: c.pendingBossQuestion, bossReply: c.bossReply } : {};
+}
 
-const WORKING_LEAF_REFS = {
-  implement: '#implement',
-  review: '#review',
-  judgeFindings: '#judgeFindings',
-  argue: '#argue',
-  judgeArgument: '#judgeArgument',
-  apply: '#apply',
-} as const satisfies Record<ResumableStateId, string>;
-
-const RESUMABLE_STATE_IDS = [
-  'implement',
-  'review',
-  'judgeFindings',
-  'argue',
-  'judgeArgument',
-  'apply',
-] as const satisfies readonly ResumableStateId[];
-
-const INTERRUPT_TARGET_IDS = [
-  'implement',
-  'review',
-  'judgeFindings',
-  'argue',
-  'judgeArgument',
-  'apply',
-] as const satisfies readonly InterruptTargetId[];
-
-/** Typed context preconditions each interrupt target needs to run safely. */
-const interruptPreconditions: Readonly<
-  Record<InterruptTargetId, (context: WorkflowContext) => boolean>
-> = {
-  implement: (context) => hasText(context.inputTask),
-  review: () => true,
-  judgeFindings: (context) => hasText(context.reviewFindings),
-  argue: (context) => hasText(context.coderJudgment),
-  judgeArgument: (context) => hasText(context.reviewerArgument),
-  apply: (context) => hasText(context.coderJudgment),
-};
-
-const bossInterrupts = (ids: readonly InterruptTargetId[]) =>
-  ids.map((id) => ({
-    guard: ({
-      context,
-      event,
-    }: {
-      context: WorkflowContext;
-      event: WorkflowEvent;
-    }): boolean =>
-      event.type === 'BOSS_INTERRUPT' &&
-      event.targetId === id &&
-      interruptPreconditions[id](context),
-    target: WORKING_LEAF_REFS[id],
-    reenter: true as const,
-    actions: 'clearBossReplyContext' as const,
-  }));
-
-const canResume = (
-  context: WorkflowContext,
-  event: WorkflowEvent,
-  id: ResumableStateId,
-): boolean => {
-  if (event.type !== 'BOSS_REPLY') return false;
-  if (!hasText(event.answer)) return false;
-  const pending = context.pendingBossQuestion;
-  if (pending === undefined || pending.resumeStateId !== id) return false;
-  return (
-    event.questionId === undefined || event.questionId === pending.questionId
-  );
-};
-
-const resumableStates = (ids: readonly ResumableStateId[]) =>
-  ids.map((id) => ({
-    guard: ({
-      context,
-      event,
-    }: {
-      context: WorkflowContext;
-      event: WorkflowEvent;
-    }): boolean => canResume(context, event, id),
-    target: WORKING_LEAF_REFS[id],
-    actions: 'recordBossReply' as const,
-  }));
-
-type PendingQuestionParams = {
-  readonly stateId: ResumableStateId;
-  readonly sourceItem: string;
-  readonly roleId: RoleId;
-};
-
-/** No parallel group in this package. */
-export const concurrentRoleSets: readonly (readonly RoleId[])[] = [];
-
-/* -- Machine -------------------------------------------------------------- */
-
-export const workflowMachine = setup({
-  types: {
-    context: {} as WorkflowContext,
-    events: {} as WorkflowEvent,
-    input: {} as WorkflowMachineInput,
-  },
+export const machine = setup({
+  types: {} as { context: Context; events: MachineEvent; input: MachineInput; output: MachineOutput },
   actors: {
-    player: fromPromise<PlayerOutput, PlayerInput>(async () => {
-      throw new Error('player actor must be provided by the runner');
-    }),
     script: fromPromise<ScriptOutput, ScriptInput>(async () => {
       throw new Error('script actor must be provided by the runner');
     }),
-  },
-  guards: {
-    scriptSucceeded: ({ event }) => scriptOutputOf(event)?.guard === 'ok',
-    scriptFailed: ({ event }) => scriptOutputOf(event)?.guard === 'failed',
-    playerAskedBoss: ({ event }) =>
-      playerOutputOf(event)?.guard === 'needsBossReply',
-    playerCompleted: ({ event }) => playerOutputOf(event)?.guard === 'done',
-    reviewRaisedFindings: ({ event }) =>
-      playerOutputOf(event)?.guard === 'findings',
-    reviewIsClean: ({ event }) => playerOutputOf(event)?.guard === 'clean',
-    coderJudged: ({ event }) => playerOutputOf(event)?.guard === 'judged',
-    coderJudgedWithRoundsLeft: ({ context, event }) =>
-      playerOutputOf(event)?.guard === 'judged' &&
-      context.judgmentCount < MAX_JUDGMENTS_PER_LOOP,
-    reviewerAgreed: ({ event }) => playerOutputOf(event)?.guard === 'agreement',
-    reviewerArgued: ({ event }) => playerOutputOf(event)?.guard === 'argument',
-    completedWithLoopsLeft: ({ context, event }) =>
-      playerOutputOf(event)?.guard === 'done' &&
-      context.reviewLoops < MAX_REVIEW_LOOPS,
+    player: fromPromise<PlayerOutput, PlayerInput>(async () => {
+      throw new Error('player actor must be provided by the runner');
+    }),
   },
   actions: {
-    startRun: assign(({ context, event }): Partial<WorkflowContext> => ({
-      inputTask: event.type === 'START' ? event.inputTask : context.inputTask,
-      reviewLoops: 0,
-      judgmentCount: 0,
-      reviewFindings: undefined,
-      coderJudgment: undefined,
-      reviewerArgument: undefined,
-      pendingBossQuestion: undefined,
-      bossReply: undefined,
-      lastError: undefined,
-    })),
-    startReviewLoop: assign(({ context }): Partial<WorkflowContext> => ({
-      reviewLoops: context.reviewLoops + 1,
-      judgmentCount: 0,
-    })),
-    countFirstJudgment: assign((): Partial<WorkflowContext> => ({
-      judgmentCount: 1,
-    })),
-    countNextJudgment: assign(({ context }): Partial<WorkflowContext> => ({
-      judgmentCount: context.judgmentCount + 1,
-    })),
-    recordReviewFindings: assign(({ event }): Partial<WorkflowContext> => {
-      const output = playerOutputOf(event);
-      return output?.guard === 'findings'
-        ? { reviewFindings: output.reviewFindings }
-        : {};
-    }),
-    recordCoderJudgment: assign(({ event }): Partial<WorkflowContext> => {
-      const output = playerOutputOf(event);
-      return output?.guard === 'judged'
-        ? { coderJudgment: output.coderJudgment }
-        : {};
-    }),
-    recordReviewerArgument: assign(({ event }): Partial<WorkflowContext> => {
-      const output = playerOutputOf(event);
-      return output?.guard === 'argument'
-        ? { reviewerArgument: output.reviewerArgument }
-        : {};
-    }),
-    setPendingBossQuestion: assign(
-      ({ event }, params: PendingQuestionParams): Partial<WorkflowContext> => {
-        const output = playerOutputOf(event);
-        if (output?.guard !== 'needsBossReply') return {};
-        return {
-          pendingBossQuestion: {
-            questionId: params.stateId,
-            resumeStateId: params.stateId,
-            sourceItem: params.sourceItem,
-            asker: { kind: 'role', roleId: params.roleId },
-            question: output.question,
-          },
-        };
+    'playbook.acceptedOutcome': (_args, _params: Marker) => undefined,
+    start: assign(({ event }) => event.type === 'START' ? { ...fresh, bossIntent: event.bossIntent } : {}),
+    reset: assign(() => fresh),
+    track: assign((_, params: { id: Work }) => ({ step: params.id, lastError: undefined })),
+    clearBossReplyContext: assign(() => cleared),
+    setPendingBossQuestion: assign(({ event }, { id }: { id: PlayerId }) => ({
+      pendingBossQuestion: {
+        questionId: id, resumeStateId: id, sourceItem: calls[id].sourceItem,
+        asker: { kind: 'role' as const, roleId: calls[id].role },
+        question: output(event)!.question as string,
       },
-    ),
-    recordBossReply: assign(({ event }): Partial<WorkflowContext> =>
-      event.type === 'BOSS_REPLY' ? { bossReply: event.answer } : {},
-    ),
-    clearBossReplyContext: assign((): Partial<WorkflowContext> => ({
-      pendingBossQuestion: undefined,
       bossReply: undefined,
     })),
-    rememberActorError: assign(({ event }): Partial<WorkflowContext> => ({
-      lastError: normalizeError(errorOf(event)),
+    answer: assign(({ event }) => event.type === 'BOSS_REPLY' ? { bossReply: event.answer } : {}),
+    rememberError: assign(({ event }) => ({ ...cleared, lastError: errorInfo(event) })),
+    malformed: assign(() => ({ ...cleared, lastError: { name: 'Error', message: 'Invalid result or reply' } })),
+    setupFailed: assign(({ event }) => ({
+      lastError: { name: 'Error', message: 'Repository setup exited with status ' + output(event)!.exitStatus },
     })),
-    rememberScriptFailure: assign(({ event }): Partial<WorkflowContext> => {
-      const output = scriptOutputOf(event);
-      return {
-        lastError: {
-          name: 'ScriptFailed',
-          message:
-            output === undefined
-              ? 'The setup script exited with a nonzero status.'
-              : `The setup script exited with status ${output.exitStatus}.`,
-        },
-      };
-    }),
-    rememberInvalidResult: assign((): Partial<WorkflowContext> => ({
-      lastError: {
-        name: 'InvalidActorResult',
-        message:
-          "The invoked actor returned a result outside the state's declared result contract.",
-      },
+    findings: assign(({ event }) => ({ ...cleared, ...newLoop, findings: output(event)!.findings as string })),
+    judgment: assign(({ context, event }) => ({
+      ...cleared, judgments: context.judgments + 1, judgment: output(event)!.judgment as string,
+      argument: undefined,
     })),
-    rememberInvalidBossReply: assign((): Partial<WorkflowContext> => ({
-      lastError: {
-        name: 'InvalidBossReply',
-        message:
-          'BOSS_REPLY carried no non-empty answer for the pending question.',
-      },
-    })),
+    argument: assign(({ event }) => ({ ...cleared, argument: output(event)!.argument as string })),
+    secondReview: assign(() => ({ ...cleared, ...newLoop, loop: 2 })),
   },
 }).createMachine({
   id: 'workflow',
   initial: 'ready',
-  context: { reviewLoops: 0, judgmentCount: 0 },
-  on: {
-    BOSS_INTERRUPT: bossInterrupts(INTERRUPT_TARGET_IDS),
-  },
+  context: () => ({ ...fresh }),
+  output: ({ context }): MachineOutput => context.findings === undefined ? {} : { findings: context.findings },
+  on: { BOSS_INTERRUPT: bossInterrupts(['ready', 'repository', ...players]) },
   states: {
     ready: {
-      id: 'ready',
-      description: 'Idle hub waiting for Boss to start the two-agent workflow.',
-      tags: ['playbook.parked'],
-      meta: {
-        playbook: {
-          stateId: 'ready',
-          description:
-            'Idle hub waiting for Boss to start the two-agent workflow.',
-        },
-      },
-      on: {
-        START: { target: 'setup', actions: 'startRun' },
-      },
+      ...state('ready', 'Waiting for an input task.'),
+      tags: 'playbook.parked', on: { START: start },
     },
-
-    setup: {
-      id: 'setup',
-      description:
-        'Ensures the current directory is the root of its own Git repository.',
-      tags: ['playbook.busy'],
-      meta: {
-        playbook: {
-          stateId: 'setup',
-          description:
-            'Ensures the current directory is the root of its own Git repository.',
-        },
-      },
+    repository: {
+      ...state('repository', 'Ensure the current directory is a Git repository root.'),
+      tags: 'playbook.busy',
+      entry: { type: 'track', params: { id: 'repository' } },
       invoke: {
-        src: 'script',
-        input: (): ScriptInput => ({
-          stateId: 'setup',
-          sourceItem: 'WORKFLOW-1',
-          command: '[ -e .git ] || git init',
+        src: 'script', input: (): ScriptInput => ({
+          ...calls.repository,
           result: {
-            ok: 'The command exited with status zero.',
-            failed: 'The command exited with a nonzero status.',
+            ready: "The command exited with status zero.",
+            failed: "The command exited with a nonzero status.",
           },
-        }),
+        }), onError,
         onDone: [
-          { guard: 'scriptSucceeded', target: 'implement' },
-          {
-            guard: 'scriptFailed',
-            target: 'failed',
-            actions: 'rememberScriptFailure',
-          },
-          { target: 'failed', actions: 'rememberInvalidResult' },
+          { guard: ({ event }) => scriptResult(event, 'ready'), target: 'implement' },
+          { guard: ({ event }) => scriptResult(event, 'failed'), target: 'failed', actions: 'setupFailed' },
+          invalid,
         ],
-        onError: { target: 'failed', actions: 'rememberActorError' },
       },
     },
-
     implement: {
-      id: 'implement',
-      description:
-        'Coder modifies the code for the input task and commits it to Git.',
-      tags: ['playbook.busy'],
-      meta: {
-        playbook: {
-          stateId: 'implement',
-          description:
-            'Coder modifies the code for the input task and commits it to Git.',
-          role: 'coder',
-        },
-      },
+      ...state('implement', 'Implement and commit the input task.', calls.implement.role),
+      tags: 'playbook.busy',
+      entry: { type: 'track', params: { id: 'implement' } },
       invoke: {
-        src: 'player',
+        src: 'player', onError,
         input: ({ context }): PlayerInput => ({
-          stateId: 'implement',
-          role: 'coder',
-          sourceItem: 'WORKFLOW-2',
-          prompt: [
-            'Modify the code in the current directory as the input task requires.',
-            'Commit the change to Git.',
-            'The input task:',
-            '<input-task>',
-          ].join('\n'),
+          ...calls.implement,
+          ...continuation(context, 'implement'),
           result: {
-            done: COMPLETED_BEHAVIOR,
-            needsBossReply: NEEDS_BOSS_REPLY,
+            done: "The acting agent completed the behavior.",
+            needsBossReply: "The acting agent's prose surfaces a clarifying question for Boss that the agent cannot answer alone. Output shall include `question: <verbatim question text from the acting agent's prose>`.",
           },
-          ...(context.inputTask !== undefined
-            ? { inputTask: context.inputTask }
-            : {}),
-          ...(context.pendingBossQuestion !== undefined
-            ? { pendingBossQuestion: context.pendingBossQuestion }
-            : {}),
-          ...(context.bossReply !== undefined
-            ? { bossReply: context.bossReply }
-            : {}),
+          bossIntent: context.bossIntent!,
         }),
         onDone: [
           {
-            guard: 'playerAskedBoss',
-            target: 'awaitBossReply',
-            actions: {
-              type: 'setPendingBossQuestion',
-              params: {
-                stateId: 'implement',
-                sourceItem: 'WORKFLOW-2',
-                roleId: 'coder',
-              },
-            },
-          },
-          {
-            guard: 'playerCompleted',
+            guard: ({ event }) => accepts(event, 'done'),
             target: 'review',
-            actions: ['clearBossReplyContext', 'startReviewLoop'],
+            actions: [accepted('implement', 'review', 'done'), 'clearBossReplyContext'],
           },
-          { target: 'failed', actions: 'rememberInvalidResult' },
+          question('implement'),
+          invalid,
         ],
-        onError: { target: 'failed', actions: 'rememberActorError' },
       },
     },
-
     review: {
-      id: 'review',
-      description:
-        "Reviewer reviews Coder's commit and raises reasonable findings.",
-      tags: ['playbook.busy'],
-      meta: {
-        playbook: {
-          stateId: 'review',
-          description:
-            "Reviewer reviews Coder's commit and raises reasonable findings.",
-          role: 'reviewer',
-        },
-      },
+      ...state('review', 'Review the resulting commit.', calls.review.role),
+      tags: 'playbook.busy',
+      entry: { type: 'track', params: { id: 'review' } },
       invoke: {
-        src: 'player',
+        src: 'player', onError,
         input: ({ context }): PlayerInput => ({
-          stateId: 'review',
-          role: 'reviewer',
-          sourceItem: 'WORKFLOW-3',
-          prompt: [
-            'Review the resulting commit.',
-            'Raise reasonable findings.',
-          ].join('\n'),
+          ...calls.review,
+          ...continuation(context, 'review'),
           result: {
-            findings:
-              'Reviewer raised findings to hand back to Coder. Output shall include `reviewFindings: <verbatim final text>`.',
-            clean: 'Reviewer raised no findings, so the workflow finishes.',
-            needsBossReply: NEEDS_BOSS_REPLY,
+            clean: "Reviewer raised no findings.",
+            withFindings: "Reviewer raised findings. Output shall include `findings: <verbatim final text>`.",
+            needsBossReply: "The acting agent's prose surfaces a clarifying question for Boss that the agent cannot answer alone. Output shall include `question: <verbatim question text from the acting agent's prose>`.",
           },
-          ...(context.pendingBossQuestion !== undefined
-            ? { pendingBossQuestion: context.pendingBossQuestion }
-            : {}),
-          ...(context.bossReply !== undefined
-            ? { bossReply: context.bossReply }
-            : {}),
         }),
         onDone: [
           {
-            guard: 'playerAskedBoss',
-            target: 'awaitBossReply',
-            actions: {
-              type: 'setPendingBossQuestion',
-              params: {
-                stateId: 'review',
-                sourceItem: 'WORKFLOW-3',
-                roleId: 'reviewer',
-              },
-            },
+            guard: ({ event }) => accepts(event, 'clean'),
+            target: 'done',
+            actions: [accepted('review', 'done', 'clean'), 'clearBossReplyContext'],
           },
           {
-            guard: 'reviewRaisedFindings',
-            target: 'judgeFindings',
-            actions: [
-              'clearBossReplyContext',
-              'recordReviewFindings',
-              'countFirstJudgment',
-            ],
+            guard: ({ event }) => accepts(event, 'withFindings', 'findings'),
+            target: 'judge',
+            actions: [accepted('review', 'judge', 'withFindings'), 'findings'],
           },
-          {
-            guard: 'reviewIsClean',
-            target: 'reviewedClean',
-            actions: 'clearBossReplyContext',
-          },
-          { target: 'failed', actions: 'rememberInvalidResult' },
+          question('review'),
+          invalid,
         ],
-        onError: { target: 'failed', actions: 'rememberActorError' },
       },
     },
-
-    judgeFindings: {
-      id: 'judgeFindings',
-      description:
-        "Coder judges Reviewer's findings, accepting or rejecting them with reasons.",
-      tags: ['playbook.busy'],
-      meta: {
-        playbook: {
-          stateId: 'judgeFindings',
-          description:
-            "Coder judges Reviewer's findings, accepting or rejecting them with reasons.",
-          role: 'coder',
-        },
-      },
+    judge: {
+      ...state('judge', 'Judge the review findings.', calls.judge.role),
+      tags: 'playbook.busy',
+      entry: { type: 'track', params: { id: 'judge' } },
       invoke: {
-        src: 'player',
+        src: 'player', onError,
         input: ({ context }): PlayerInput => ({
-          stateId: 'judgeFindings',
-          role: 'coder',
-          sourceItem: 'WORKFLOW-4',
-          prompt: [
-            'Judge the findings Reviewer raised on your commit.',
-            'You may accept or reject them, but you must explain why.',
-            "Reviewer's findings:",
-            '<reviewFindings>',
-          ].join('\n'),
+          ...calls.judge,
+          ...continuation(context, 'judge'),
           result: {
-            judged:
-              "Coder judged Reviewer's findings. Output shall include `coderJudgment: <verbatim final text>`.",
-            needsBossReply: NEEDS_BOSS_REPLY,
+            agreed: "Coder's explained judgment agrees with Reviewer. Output shall include `judgment: <verbatim final text>`.",
+            disputed: "Coder's explained judgment leaves disagreement with Reviewer. Output shall include `judgment: <verbatim final text>`.",
+            needsBossReply: "The acting agent's prose surfaces a clarifying question for Boss that the agent cannot answer alone. Output shall include `question: <verbatim question text from the acting agent's prose>`.",
           },
-          ...(context.reviewFindings !== undefined
-            ? { reviewFindings: context.reviewFindings }
-            : {}),
-          ...(context.pendingBossQuestion !== undefined
-            ? { pendingBossQuestion: context.pendingBossQuestion }
-            : {}),
-          ...(context.bossReply !== undefined
-            ? { bossReply: context.bossReply }
-            : {}),
+          findings: context.findings!,
         }),
         onDone: [
           {
-            guard: 'playerAskedBoss',
-            target: 'awaitBossReply',
-            actions: {
-              type: 'setPendingBossQuestion',
-              params: {
-                stateId: 'judgeFindings',
-                sourceItem: 'WORKFLOW-4',
-                roleId: 'coder',
-              },
-            },
+            guard: ({ event }) => accepts(event, 'agreed', 'judgment'),
+            target: 'commit',
+            actions: [accepted('judge', 'commit', 'agreed'), 'judgment'],
           },
           {
-            guard: 'coderJudged',
-            target: 'argue',
-            actions: ['clearBossReplyContext', 'recordCoderJudgment'],
+            guard: ({ event }) => accepts(event, 'disputed', 'judgment'),
+            target: 'respond',
+            actions: [accepted('judge', 'respond', 'disputed'), 'judgment'],
           },
-          { target: 'failed', actions: 'rememberInvalidResult' },
+          question('judge'),
+          invalid,
         ],
-        onError: { target: 'failed', actions: 'rememberActorError' },
       },
     },
-
-    argue: {
-      id: 'argue',
-      description:
-        "Reviewer states agreement with Coder's judgment or argues its case.",
-      tags: ['playbook.busy'],
-      meta: {
-        playbook: {
-          stateId: 'argue',
-          description:
-            "Reviewer states agreement with Coder's judgment or argues its case.",
-          role: 'reviewer',
-        },
-      },
+    respond: {
+      ...state('respond', 'Consider the judgment and argue any disagreement.', calls.respond.role),
+      tags: 'playbook.busy',
+      entry: { type: 'track', params: { id: 'respond' } },
       invoke: {
-        src: 'player',
+        src: 'player', onError,
         input: ({ context }): PlayerInput => ({
-          stateId: 'argue',
-          role: 'reviewer',
-          sourceItem: 'WORKFLOW-5',
-          prompt: [
-            "Consider Coder's judgment of your findings.",
-            'State whether you agree with it.',
-            'If you do not agree, argue your case.',
-            "Coder's judgment:",
-            '<coderJudgment>',
-          ].join('\n'),
+          ...calls.respond,
+          ...continuation(context, 'respond'),
           result: {
-            agreement:
-              "Reviewer agreed with Coder's judgment, so the two agents stop arguing.",
-            argument:
-              "Reviewer argued against Coder's judgment. Output shall include `reviewerArgument: <verbatim final text>`.",
-            needsBossReply: NEEDS_BOSS_REPLY,
+            agreed: "Reviewer agreed with Coder's judgment.",
+            disputed: "Reviewer argued against Coder's judgment. Output shall include `argument: <verbatim final text>`.",
+            needsBossReply: "The acting agent's prose surfaces a clarifying question for Boss that the agent cannot answer alone. Output shall include `question: <verbatim question text from the acting agent's prose>`.",
           },
-          ...(context.coderJudgment !== undefined
-            ? { coderJudgment: context.coderJudgment }
-            : {}),
-          ...(context.pendingBossQuestion !== undefined
-            ? { pendingBossQuestion: context.pendingBossQuestion }
-            : {}),
-          ...(context.bossReply !== undefined
-            ? { bossReply: context.bossReply }
-            : {}),
+          judgment: context.judgment!,
         }),
         onDone: [
           {
-            guard: 'playerAskedBoss',
-            target: 'awaitBossReply',
-            actions: {
-              type: 'setPendingBossQuestion',
-              params: {
-                stateId: 'argue',
-                sourceItem: 'WORKFLOW-5',
-                roleId: 'reviewer',
-              },
-            },
+            guard: ({ event }) => accepts(event, 'agreed'),
+            target: 'commit',
+            actions: [accepted('respond', 'commit', 'agreed'), 'clearBossReplyContext'],
           },
           {
-            guard: 'reviewerArgued',
-            target: 'judgeArgument',
-            actions: [
-              'clearBossReplyContext',
-              'recordReviewerArgument',
-              'countNextJudgment',
-            ],
+            guard: ({ event }) => accepts(event, 'disputed', 'argument'),
+            target: 'reconsider',
+            actions: [accepted('respond', 'reconsider', 'disputed'), 'argument'],
           },
-          {
-            guard: 'reviewerAgreed',
-            target: 'apply',
-            actions: 'clearBossReplyContext',
-          },
-          { target: 'failed', actions: 'rememberInvalidResult' },
+          question('respond'),
+          invalid,
         ],
-        onError: { target: 'failed', actions: 'rememberActorError' },
       },
     },
-
-    judgeArgument: {
-      id: 'judgeArgument',
-      description:
-        "Coder judges Reviewer's argument, accepting or rejecting it with reasons.",
-      tags: ['playbook.busy'],
-      meta: {
-        playbook: {
-          stateId: 'judgeArgument',
-          description:
-            "Coder judges Reviewer's argument, accepting or rejecting it with reasons.",
-          role: 'coder',
-        },
-      },
+    reconsider: {
+      ...state('reconsider', 'Reconsider the findings after the argument.', calls.reconsider.role),
+      tags: 'playbook.busy',
+      entry: { type: 'track', params: { id: 'reconsider' } },
       invoke: {
-        src: 'player',
+        src: 'player', onError,
         input: ({ context }): PlayerInput => ({
-          stateId: 'judgeArgument',
-          role: 'coder',
-          sourceItem: 'WORKFLOW-6',
-          prompt: [
-            "Judge Reviewer's argument.",
-            'You may accept or reject it, but you must explain why.',
-            "Reviewer's argument:",
-            '<reviewerArgument>',
-          ].join('\n'),
+          ...calls.reconsider,
+          ...continuation(context, 'reconsider'),
           result: {
-            judged:
-              "Coder judged Reviewer's argument. Output shall include `coderJudgment: <verbatim final text>`.",
-            needsBossReply: NEEDS_BOSS_REPLY,
+            agreed: "Coder's explained judgment agrees with Reviewer. Output shall include `judgment: <verbatim final text>`.",
+            disputed: "Coder's explained judgment leaves disagreement with Reviewer. Output shall include `judgment: <verbatim final text>`.",
+            needsBossReply: "The acting agent's prose surfaces a clarifying question for Boss that the agent cannot answer alone. Output shall include `question: <verbatim question text from the acting agent's prose>`.",
           },
-          ...(context.reviewerArgument !== undefined
-            ? { reviewerArgument: context.reviewerArgument }
-            : {}),
-          ...(context.pendingBossQuestion !== undefined
-            ? { pendingBossQuestion: context.pendingBossQuestion }
-            : {}),
-          ...(context.bossReply !== undefined
-            ? { bossReply: context.bossReply }
-            : {}),
+          findings: context.findings!,
+          argument: context.argument!,
         }),
         onDone: [
           {
-            guard: 'playerAskedBoss',
-            target: 'awaitBossReply',
-            actions: {
-              type: 'setPendingBossQuestion',
-              params: {
-                stateId: 'judgeArgument',
-                sourceItem: 'WORKFLOW-6',
-                roleId: 'coder',
-              },
-            },
+            guard: ({ event }) => accepts(event, 'agreed', 'judgment'),
+            target: 'commit',
+            actions: [accepted('reconsider', 'commit', 'agreed'), 'judgment'],
           },
           {
-            guard: 'coderJudgedWithRoundsLeft',
-            target: 'argue',
-            actions: ['clearBossReplyContext', 'recordCoderJudgment'],
+            guard: ({ context, event }) => accepts(event, 'disputed', 'judgment') && context.judgments === 1,
+            target: 'respond',
+            actions: [accepted('reconsider', 'respond', 'disputed'), 'judgment'],
           },
           {
-            guard: 'coderJudged',
-            target: 'apply',
-            actions: ['clearBossReplyContext', 'recordCoderJudgment'],
+            guard: ({ context, event }) => accepts(event, 'disputed', 'judgment') && context.judgments === 2,
+            target: 'commit',
+            actions: [accepted('reconsider', 'commit', 'disputed'), 'judgment'],
           },
-          { target: 'failed', actions: 'rememberInvalidResult' },
+          question('reconsider'),
+          invalid,
         ],
-        onError: { target: 'failed', actions: 'rememberActorError' },
       },
     },
-
-    apply: {
-      id: 'apply',
-      description:
-        'Coder changes the code per the concluded judgment and commits again.',
-      tags: ['playbook.busy'],
-      meta: {
-        playbook: {
-          stateId: 'apply',
-          description:
-            'Coder changes the code per the concluded judgment and commits again.',
-          role: 'coder',
-        },
-      },
+    commit: {
+      ...state('commit', 'Commit the conclusion of the review.', calls.commit.role),
+      tags: 'playbook.busy',
+      entry: { type: 'track', params: { id: 'commit' } },
       invoke: {
-        src: 'player',
+        src: 'player', onError,
         input: ({ context }): PlayerInput => ({
-          stateId: 'apply',
-          role: 'coder',
-          sourceItem: 'WORKFLOW-7',
-          prompt: [
-            'Change the code in the current directory according to the conclusion you and Reviewer reached.',
-            'Commit the change to Git again.',
-            'The concluding judgment:',
-            '<coderJudgment>',
-          ].join('\n'),
+          ...calls.commit,
+          ...continuation(context, 'commit'),
           result: {
-            done: COMPLETED_BEHAVIOR,
-            needsBossReply: NEEDS_BOSS_REPLY,
+            done: "The acting agent completed the behavior.",
+            needsBossReply: "The acting agent's prose surfaces a clarifying question for Boss that the agent cannot answer alone. Output shall include `question: <verbatim question text from the acting agent's prose>`.",
           },
-          ...(context.coderJudgment !== undefined
-            ? { coderJudgment: context.coderJudgment }
-            : {}),
-          ...(context.pendingBossQuestion !== undefined
-            ? { pendingBossQuestion: context.pendingBossQuestion }
-            : {}),
-          ...(context.bossReply !== undefined
-            ? { bossReply: context.bossReply }
-            : {}),
+          findings: context.findings!,
+          judgment: context.judgment!,
         }),
         onDone: [
           {
-            guard: 'playerAskedBoss',
-            target: 'awaitBossReply',
-            actions: {
-              type: 'setPendingBossQuestion',
-              params: {
-                stateId: 'apply',
-                sourceItem: 'WORKFLOW-7',
-                roleId: 'coder',
-              },
-            },
-          },
-          {
-            guard: 'completedWithLoopsLeft',
+            guard: ({ context, event }) => accepts(event, 'done') && context.loop === 1,
             target: 'review',
-            actions: ['clearBossReplyContext', 'startReviewLoop'],
+            actions: [accepted('commit', 'review', 'done'), 'secondReview'],
           },
           {
-            guard: 'playerCompleted',
-            target: 'loopLimitReached',
-            actions: 'clearBossReplyContext',
+            guard: ({ context, event }) => accepts(event, 'done') && context.loop === 2 && text(context.findings),
+            target: 'reviewFailed',
+            actions: [accepted('commit', 'reviewFailed', 'done'), 'clearBossReplyContext'],
           },
-          { target: 'failed', actions: 'rememberInvalidResult' },
+          question('commit'),
+          invalid,
         ],
-        onError: { target: 'failed', actions: 'rememberActorError' },
       },
     },
-
     awaitBossReply: {
-      id: 'awaitBossReply',
-      description: AWAIT_BOSS_REPLY_DESCRIPTION,
-      tags: ['playbook.parked'],
-      meta: {
-        playbook: {
-          stateId: 'awaitBossReply',
-          description: AWAIT_BOSS_REPLY_DESCRIPTION,
-        },
-      },
-      on: {
-        BOSS_REPLY: [
-          ...resumableStates(RESUMABLE_STATE_IDS),
-          { target: 'failed', actions: 'rememberInvalidBossReply' },
-        ],
-      },
+      ...state('awaitBossReply', "Waiting for Boss to answer the acting agent's question."),
+      tags: 'playbook.parked',
+      on: { START: start, BOSS_REPLY: [...resumableStates(players), invalid] },
     },
-
     failed: {
-      id: 'failed',
-      description:
-        'A call failed or returned an invalid result; parked for Boss recovery.',
-      tags: ['playbook.parked'],
-      meta: {
-        playbook: {
-          stateId: 'failed',
-          description:
-            'A call failed or returned an invalid result; parked for Boss recovery.',
-        },
-      },
-      on: {
-        START: { target: 'setup', actions: 'startRun' },
-      },
+      ...state('failed', 'Work stopped on an error and awaits recovery.'),
+      tags: 'playbook.parked', on: { START: start },
     },
-
-    reviewedClean: {
-      id: 'reviewedClean',
+    done: {
+      ...state('done', 'Review completed successfully without findings.', undefined, 'success'),
       type: 'final',
-      description: 'The review raised no findings, so the workflow finished.',
-      meta: {
-        playbook: {
-          stateId: 'reviewedClean',
-          terminal: 'success',
-          description:
-            'The review raised no findings, so the workflow finished.',
-        },
-      },
     },
-
-    loopLimitReached: {
-      id: 'loopLimitReached',
+    reviewFailed: {
+      ...state('reviewFailed', 'The second review raised findings and its follow-up commit completed.', undefined, 'failure'),
       type: 'final',
-      description:
-        'The workflow stopped at its limit of 2 loops, its last commit unreviewed.',
-      meta: {
-        playbook: {
-          stateId: 'loopLimitReached',
-          terminal: 'failure',
-          description:
-            'The workflow stopped at its limit of 2 loops, its last commit unreviewed.',
-        },
-      },
     },
   },
 });

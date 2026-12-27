@@ -35,5 +35,5 @@ Its dependency and pin provenance later moved to published 1.0 without recompila
 - The six checked deliverables and four task boundaries establish completion of the 0.10-generation adoption before its later supersession.
 - Exact 0.10.0 profile selection remains part of [[phase-execution-30](../packages/phase-execution.md#phase-execution-30)], while this record's compiled full-pipeline result remains historical completion evidence rather than a claim of current package-local 0.10 coverage.
 - Current reviewed-bundle and pin adoption is exercised by [[self-hosting-12](../packages/self-hosting.md#self-hosting-12)] and [[pinning-16](../packages/pinning.md#pinning-16)] over the later immutable 4.0.0 set.
-- Reference comparison remains exercised by [[verification-9](../packages/verification.md#verification-9)], and the three completion-time deltas remain historical compile-fidelity evidence rather than current package requirements.
+- Reference comparison remains exercised by `verification-9`, and the three completion-time deltas remain historical compile-fidelity evidence rather than current package requirements.
 - Commit `6ba8f4d` later established that 0.10.0 never reached the registry and published 1.0.0 supplied the same contract generation, so the checked local adoption state is not clean-install evidence.

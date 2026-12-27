@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
 
+import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import {
   access,
@@ -33,7 +34,6 @@ import { relayFsm, relayGears } from './fixtures/local-relay-artifact.js';
 import {
   HISTORICAL_DECLARATION,
   type RolelessDeclaration,
-  requiredOptionLinked,
   rolelessFsm,
   rolelessGears,
   rolelessLinked,
@@ -43,6 +43,28 @@ import {
   withoutCompat,
   withPrivateValidator,
 } from './fixtures/roleless-script-artifact.js';
+
+/** Changes `text`, failing where the change no longer applies to it. */
+function changed(
+  text: string,
+  from: string | RegExp,
+  to: (match: string) => string,
+): string {
+  const result = text.replace(from, to);
+  expect(result).not.toBe(text);
+  return result;
+}
+
+/** A machine whose first result arm shadows the arms after it. */
+const withShadowedArms = (fsm: string) =>
+  changed(fsm, 'onDone: [', (arms) => `${arms}{}, `);
+
+/** A linked module whose player composer is `member` over the `shipped` one. */
+const withPlayerComposer = (linked: string, member: string) =>
+  changed(linked, 'export const _internal =', () => 'const shipped =') +
+  `\nexport const _internal = { ...shipped, ${member} };\n`;
+
+const wrongComposer = "composePlayerPrompt: () => 'wrong prompt'";
 
 const exec = promisify(execFile);
 const repository = fileURLToPath(new URL('..', import.meta.url));
@@ -274,7 +296,7 @@ export function validateOptions(options: unknown) {
 }
 export default createXStatePlaybookRuntime(relayMachine, {
   label: 'Review relays',
-  compat: { artifactSchema: 3, runtimeAbi: 1 },
+  compat: { artifactSchema: 4, runtimeAbi: 1 },
   snapshotOptions: validateOptions,
   machineInput: () => ({}),
   entryEvent: { type: 'CALL_DYNAMIC', textField: 'receipt' },
@@ -394,17 +416,17 @@ export default createXStatePlaybookRuntime(relayMachine, {
       const actual = (await import(entry)).default;
       expect(actual).toMatchObject({
         intent: 'Probe — Run the probe command, then finish.',
-        artifactSchema: 3,
+        artifactSchema: 4,
         runtimeProfile: {
           kind: 'shared-factory',
-          compat: { artifactSchema: 3, runtimeAbi: 1 },
+          compat: { artifactSchema: 4, runtimeAbi: 1 },
         },
         concurrentRoleSets: [],
         requiredRoleIds: [],
       });
       const statuses = await runRolelessEntry(actual, cwd);
       expect(statuses).toContain('Executed script for probe (exit 0).');
-      expect(statuses).toContain('◇ /flow finished');
+      expect(statuses.at(-1)).toBe('terminal');
     }
     await expect(
       access(join(root, 'config', 'slc', 'config.yaml')),
@@ -453,7 +475,7 @@ export default createXStatePlaybookRuntime(relayMachine, {
     ),
     ['a schema-1 factory', '', schema1Linked] as const,
   ])(
-    'refuses %s for a schema-3 entry before derived writes under %j (completion-7)',
+    'refuses %s for a current entry before derived writes under %j (completion-7)',
     async (_case, declaration, linked) => {
       const inputsKept = await rolelessFixture(declaration, linked);
       const result = await invoke();
@@ -465,48 +487,40 @@ export default createXStatePlaybookRuntime(relayMachine, {
     },
   );
 
-  it.each([
-    ['no', ''],
-    ['an empty', 'Roles:\n\n'],
-  ] as const)(
-    'refuses an option fallback its factory cannot take, under %s role declaration, and changes no derived file (completion-7)',
-    async (_case, declaration) => {
-      await rolelessFixture(declaration, requiredOptionLinked);
-      const completed = await invoke();
-      expect(completed.ok, completed.stderr).toBe(true);
-      const support = join(bundle, '.slc-verify');
-      const derived = [
-        join(cwd, 'flow.mjs'),
-        ...(await readdir(bundle))
-          .filter((file) => file.endsWith('.test.ts'))
-          .map((file) => join(bundle, file)),
-        ...(await readdir(support)).map((file) => join(support, file)),
-      ];
-      const state = () =>
-        Promise.all(
-          derived.map(async (file) => [
-            file,
-            (await stat(file)).mtimeMs,
-            await readFile(file, 'utf8'),
-          ]),
-        );
-      const before = await state();
-      expect(before.length).toBeGreaterThan(5);
-      const linked = withPrivateValidator(requiredOptionLinked);
-      await writeFile(join(bundle, 'flow.playbook.ts'), linked);
-
-      const result = await invoke();
-      expect(result.ok, result.stderr).toBe(false);
-      expect(result.stdout).toBe('');
-      expect(result.stderr).toContain('entry type contract:');
-      expect(result.stderr).toContain('TS2741');
-      expect(await state()).toEqual(before);
-      expect(await readFile(join(bundle, 'flow.playbook.ts'), 'utf8')).toBe(
-        linked,
+  it('refuses a retained link without a public validator, and changes no derived file (completion-7)', async () => {
+    await rolelessFixture('', rolelessLinked);
+    const completed = await invoke();
+    expect(completed.ok, completed.stderr).toBe(true);
+    const support = join(bundle, '.slc-verify');
+    const derived = [
+      join(cwd, 'flow.mjs'),
+      ...(await readdir(bundle))
+        .filter((file) => file.endsWith('.test.ts'))
+        .map((file) => join(bundle, file)),
+      ...(await readdir(support)).map((file) => join(support, file)),
+    ];
+    const state = () =>
+      Promise.all(
+        derived.map(async (file) => [
+          file,
+          (await stat(file)).mtimeMs,
+          await readFile(file, 'utf8'),
+        ]),
       );
-    },
-    60_000,
-  );
+    const before = await state();
+    expect(before.length).toBeGreaterThan(5);
+    const linked = withPrivateValidator(rolelessLinked);
+    await writeFile(join(bundle, 'flow.playbook.ts'), linked);
+
+    const result = await invoke();
+    expect(result.ok, result.stderr).toBe(false);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('export public validateOptions');
+    expect(await state()).toEqual(before);
+    expect(await readFile(join(bundle, 'flow.playbook.ts'), 'utf8')).toBe(
+      linked,
+    );
+  }, 60_000);
 
   it('refuses declared players that collide by case as an artifact failure (completion-7, compiler-10)', async () => {
     const inputsKept = await rolelessFixture(
@@ -545,24 +559,8 @@ export default createXStatePlaybookRuntime(relayMachine, {
     await inputsKept();
   });
 
-  it('keeps the option fallback of a compatible roleless bundle without a public validator (completion-6)', async () => {
-    const inputsKept = await rolelessFixture(
-      '',
-      withPrivateValidator(rolelessLinked),
-    );
-    const result = await invoke();
-    expect(result.ok, result.stderr).toBe(true);
-    const entry = (await import(join(cwd, 'flow.mjs'))).default;
-    expect(entry.artifactSchema).toBe(3);
-    expect(entry.validateOptions({ cwd })).toEqual({ cwd });
-    expect(() => entry.validateOptions({ other: 'x' })).toThrow(
-      'unknown option',
-    );
-    await inputsKept();
-  });
-
   it.each(['en', 'zh'])(
-    'checks and performs the actual %s retained entry without credentials or history',
+    'completes the actual %s retained bundle into its committed entry without credentials or history',
     async (lang) => {
       await fixture(lang);
       const before = await readFile(join(bundle, `${name}.fsm.ts`));
@@ -589,30 +587,18 @@ export default createXStatePlaybookRuntime(relayMachine, {
         access(join(root, 'config', 'slc', 'config.yaml')),
       ).rejects.toThrow();
       await expect(access(join(bundle, '.slc', 'latest'))).rejects.toThrow();
-      // The unchanged maintained checker exercises real shared-factory runtime
-      // success/failure paths with Git commits, installed registry validation,
-      // all four emitted suites and independent artifact review; no agent call.
-      await copyFile(
-        join(repository, 'demo', 'reference', 'check.mjs'),
-        join(cwd, 'check.mjs'),
+      // The committed entry is the one this bundle's completion emits, less
+      // the line naming the build record, which holds this machine's paths.
+      const entry = `${name}.mjs`;
+      expect(await readFile(join(cwd, entry), 'utf8')).toBe(
+        `// @sublang/slc-build-manifest "./${name}.playbook/build-manifest.json"\n` +
+          (await readFile(
+            join(repository, 'demo', 'reference', entry),
+            'utf8',
+          )),
       );
-      await mkdir(join(root, 'scripts'));
-      await copyFile(
-        join(repository, 'scripts', 'verify-artifacts.mjs'),
-        join(root, 'scripts', 'verify-artifacts.mjs'),
-      );
-      await symlink(join(repository, 'dist'), join(root, 'dist'), 'dir');
-      const checked = await exec(
-        process.execPath,
-        [join(cwd, 'check.mjs'), lang],
-        { cwd: root, env },
-      ).catch((error) => {
-        throw new Error(String(error.stdout) + '\n' + String(error.stderr));
-      });
-      expect(checked.stdout).toContain(`all stages pass for ${lang}`);
     },
-    // This integrates compiler checks, Git effects and four emitted suites.
-    // Keep a finite case budget with room for ordinary CI scheduling variation.
+    // The English case completes twice; leave room for ordinary CI scheduling.
     60_000,
   );
 
@@ -685,7 +671,7 @@ export function validateOptions(options: unknown) {
 }
 export default createXStatePlaybookRuntime(captainMachine, {
   label: 'Captain',
-  compat: { artifactSchema: 3, runtimeAbi: 1 },
+  compat: { artifactSchema: 4, runtimeAbi: 1 },
   snapshotOptions: validateOptions,
   machineInput: () => ({ enabledPlaybooks: [] }),
   entryEvent: { type: 'BOSS_TURN', textField: 'bossText' },
@@ -783,30 +769,26 @@ export default createXStatePlaybookRuntime(captainMachine, {
       await fixture();
       const fsm = join(bundle, `${name}.fsm.ts`);
       const linked = join(bundle, `${name}.playbook.ts`);
-      const machine = (await readFile(fsm, 'utf8'))
-        .replace(
-          'export type WorkflowMachineInput = Record<string, never>;',
-          'export type WorkflowMachineInput = { readonly enabledPlaybooks: readonly unknown[] };',
-        )
-        .replace(
-          'context: { reviewLoops: 0, judgmentCount: 0 },',
-          `context: ({ input }) => {
+      const machine = changed(
+        changed(
+          await readFile(fsm, 'utf8'),
+          /(?<=export type \w*MachineInput = )[^;]+/,
+          () => '{ readonly enabledPlaybooks: readonly unknown[] }',
+        ),
+        /(?<=\n {2}context: )\(\) => \(.+\)(?=,\n)/,
+        (context) => `({ input }) => {
     if (!Array.isArray(input.enabledPlaybooks)) throw new Error('A catalog is required');
-    return { reviewLoops: 0, judgmentCount: 0 };
-  },`,
-        );
-      await writeFile(fsm, machine);
-      const originalLinked = await readFile(linked, 'utf8');
-      let adapted = originalLinked.replace(
-        'machineInput: () => ({}),',
-        'machineInput: () => ({ enabledPlaybooks: [] }),',
+    return ${context.slice('() => '.length)};
+  }`,
       );
-      expect(adapted).not.toBe(originalLinked);
-      if (drift)
-        adapted = adapted.replace(
-          'composePlayerPrompt: defaultComposePlayerPrompt,',
-          'composePlayerPrompt: () => "wrong prompt",',
-        );
+      await writeFile(fsm, machine);
+      let adapted = changed(
+        await readFile(linked, 'utf8'),
+        '(machine, runtimeSpec)',
+        () =>
+          '(machine, { ...runtimeSpec, machineInput: () => ({ enabledPlaybooks: [] }) })',
+      );
+      if (drift) adapted = withPlayerComposer(adapted, wrongComposer);
       await writeFile(linked, adapted);
       const before = await Promise.all(
         ['text.md', 'gears.md', 'fsm.ts', 'playbook.ts'].map((suffix) =>
@@ -872,10 +854,7 @@ export default createXStatePlaybookRuntime(captainMachine, {
       const fsm = join(bundle, `${name}.fsm.ts`);
       const linked = join(bundle, `${name}.playbook.ts`);
       const original = await readFile(linked, 'utf8');
-      const stale = (await readFile(fsm, 'utf8')).replace(
-        "scriptSucceeded: ({ event }) => scriptOutputOf(event)?.guard === 'ok'",
-        'scriptSucceeded: () => false',
-      );
+      const stale = withShadowedArms(await readFile(fsm, 'utf8'));
       const javascript = ts.transpileModule(stale, {
         compilerOptions: {
           target: ts.ScriptTarget.ES2022,
@@ -886,10 +865,7 @@ export default createXStatePlaybookRuntime(captainMachine, {
       if (importsJavaScript)
         await writeFile(
           linked,
-          original.replace(
-            "from './workflow.fsm.ts'",
-            "from './workflow.fsm.js'",
-          ),
+          changed(original, /(?<=from ["']\.\/workflow\.fsm\.)ts/, () => 'js'),
         );
       const before = await readFile(linked);
       const result = await invoke();
@@ -926,35 +902,28 @@ export default createXStatePlaybookRuntime(captainMachine, {
       const fsm = join(bundle, `${name}.fsm.ts`);
       const linked = join(bundle, `${name}.playbook.ts`);
       const original = await readFile(linked, 'utf8');
-      const checkedImport =
-        "import { workflowMachine } from './workflow.fsm.ts';";
-      expect(original).toContain(checkedImport);
-      // A divergent machine completion never checks: its script guard never
-      // succeeds, so an entry loading it would run unverified machine bytes.
-      const checked = await readFile(fsm, 'utf8');
-      const stale = checked.replace(
-        "scriptSucceeded: ({ event }) => scriptOutputOf(event)?.guard === 'ok'",
-        'scriptSucceeded: () => false',
-      );
-      expect(stale).not.toBe(checked);
+      const [checkedImport, machine] =
+        original.match(
+          /import \{ (\w+)(?: as \w+)? \} from ["']\.\/workflow\.fsm\.ts["'];/,
+        ) ?? [];
+      assert(checkedImport && machine);
+      const importFrom = (file: string) =>
+        original.replace(
+          checkedImport,
+          checkedImport.replace('workflow.fsm.ts', file),
+        );
+      // A divergent machine completion never checks: an entry loading it would
+      // run unverified machine bytes.
+      const stale = withShadowedArms(await readFile(fsm, 'utf8'));
       if (form === 'stale TypeScript copy') {
         await writeFile(join(bundle, `${name}.fsm.old.ts`), stale);
-        await writeFile(
-          linked,
-          original.replace(
-            checkedImport,
-            "import { workflowMachine } from './workflow.fsm.old.ts';",
-          ),
-        );
+        await writeFile(linked, importFrom('workflow.fsm.old.ts'));
       }
       if (form === 'type-only checked import') {
         await writeFile(join(bundle, `${name}.machine.ts`), stale);
         await writeFile(
           linked,
-          original.replace(
-            checkedImport,
-            "import type { workflowMachine as checkedMachine } from './workflow.fsm.ts';\nimport { workflowMachine } from './workflow.machine.ts';",
-          ),
+          `import type { ${machine} as checkedMachine } from './workflow.fsm.ts';\n${importFrom('workflow.machine.ts')}`,
         );
       }
       const before = await readFile(linked);
@@ -1011,15 +980,16 @@ export default createXStatePlaybookRuntime(captainMachine, {
     if (fault === 'composition')
       await writeFile(
         linked,
-        (await readFile(linked, 'utf8')).replace(
-          'composePlayerPrompt: defaultComposePlayerPrompt',
-          'composePlayerPrompt: () => "wrong prompt"',
-        ),
+        withPlayerComposer(await readFile(linked, 'utf8'), wrongComposer),
       );
     if (fault === 'validator')
       await writeFile(
         linked,
-        `${await readFile(linked, 'utf8')}\nexport const validateOptions = "not callable";\n`,
+        `${changed(
+          await readFile(linked, 'utf8'),
+          'export function validateOptions(',
+          () => 'function validateOptions(',
+        )}\nconst notCallable = 'not callable';\nexport { notCallable as validateOptions };\n`,
       );
     if (fault === 'import')
       await writeFile(
@@ -1030,25 +1000,21 @@ export default createXStatePlaybookRuntime(captainMachine, {
     if (fault === 'continuation')
       await writeFile(
         fsm,
-        (await readFile(fsm, 'utf8')).replaceAll(
-          '{ bossReply: context.bossReply }',
-          '{ bossReply: undefined }',
+        changed(
+          await readFile(fsm, 'utf8'),
+          /bossReply: \w+\.bossReply/g,
+          () => 'bossReply: undefined',
         ),
       );
     if (fault === 'coverage')
-      await writeFile(
-        fsm,
-        (await readFile(fsm, 'utf8')).replace(
-          "{ guard: 'scriptSucceeded', target: 'implement' }",
-          "{ guard: () => false, target: 'implement' }",
-        ),
-      );
+      await writeFile(fsm, withShadowedArms(await readFile(fsm, 'utf8')));
     if (fault === 'schema')
       await writeFile(
         linked,
-        (await readFile(linked, 'utf8')).replace(
-          'artifactSchema: 3, runtimeAbi: RUNTIME_ABI',
-          'artifactSchema: 3, runtimeAbi: 999',
+        changed(
+          await readFile(linked, 'utf8'),
+          /(?<="?runtimeAbi"?: )\w+/,
+          () => '999',
         ),
       );
     const result = await invoke();
@@ -1067,14 +1033,16 @@ export default createXStatePlaybookRuntime(captainMachine, {
       // Every check now has fresh module state. Mutate on the observed property
       // read rather than relying on counters shared by older cached modules;
       // both a completed and a throwing probe must preserve the Source.
-      const modified = original.replace(
-        'composePlayerPrompt: defaultComposePlayerPrompt,',
-        `get composePlayerPrompt() {\n    composerReads++;\n    if (composerReads >= 1) {\n      writeFileSync(new URL('./workflow.text.md', import.meta.url), 'mutated Source');\n      ${throws ? "throw new Error('probe stopped');" : ''}\n    }\n    return defaultComposePlayerPrompt;\n  },`,
+      const modified = withPlayerComposer(
+        original,
+        `get composePlayerPrompt() {
+    writeFileSync(new URL('./workflow.text.md', import.meta.url), 'mutated Source');
+    ${throws ? "throw new Error('probe stopped');" : 'return shipped.composePlayerPrompt;'}
+  }`,
       );
-      expect(modified).not.toBe(original);
       await writeFile(
         linked,
-        `import { writeFileSync } from 'node:fs';\nlet composerReads = 0;\n${modified}`,
+        `import { writeFileSync } from 'node:fs';\n${modified}`,
       );
       const result = await invoke();
       expect(result.ok, result.stderr).toBe(false);
@@ -1125,13 +1093,8 @@ export default createXStatePlaybookRuntime(captainMachine, {
     ).rejects.toThrow();
   });
 
-  it('uses a retained callable validator and rejects non-object options', async () => {
+  it('uses the retained validator, which rejects non-object options', async () => {
     await fixture();
-    const linked = join(bundle, `${name}.playbook.ts`);
-    await writeFile(
-      linked,
-      `${await readFile(linked, 'utf8')}\nexport const validateOptions = (value: unknown): PlaybookRuntimeOptions => {\n  if (value === null) throw new Error('null is not an option record');\n  return snapshotOptions(value);\n};\n`,
-    );
     const result = await invoke();
     expect(result.ok, result.stderr).toBe(true);
     const loaded = await exec(
@@ -1139,11 +1102,15 @@ export default createXStatePlaybookRuntime(captainMachine, {
       [
         '--input-type=module',
         '-e',
-        `const e = (await import(${JSON.stringify(join(cwd, `${name}.mjs`))})).default; console.log(JSON.stringify(e.validateOptions({cwd:'/tmp'}))); try { e.validateOptions(null); process.exit(2); } catch {}`,
+        `const { default: entry } = await import(${JSON.stringify(join(cwd, `${name}.mjs`))});
+const { validateOptions } = await import(${JSON.stringify(join(bundle, `${name}.playbook.ts`))});
+let refused = false;
+try { entry.validateOptions(null); } catch { refused = true; }
+console.log(entry.validateOptions === validateOptions, JSON.stringify(entry.validateOptions({})), refused);`,
       ],
       { cwd: root, env },
     );
-    expect(loaded.stdout.trim()).toBe('{"cwd":"/tmp"}');
+    expect(loaded.stdout.trim()).toBe('true {} true');
   });
 
   it('reports actual partial writes when flushing the entry fails', async () => {

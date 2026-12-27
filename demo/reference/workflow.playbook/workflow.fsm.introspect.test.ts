@@ -6,362 +6,445 @@
 // unintended structural change to the machine fails this test.
 import { describe, expect, it } from 'vitest';
 
-import { findMachineConfig, pinIntrospection } from './.slc-verify/verify.js';
-import * as fsm from './workflow.fsm.js';
+import { findMachineConfig, pinIntrospection } from "./.slc-verify/verify.js";
+import * as fsm from "./workflow.fsm.js";
 
 const PINNED = {
-  initial: 'ready',
-  captain: [
+  "initial": "ready",
+  "captain": [
     {
-      state: 'implement',
-      actor: 'player',
-      sourceItem: 'WORKFLOW-2',
-      player: '',
-      role: 'coder',
-      resultKeys: ['done', 'needsBossReply'],
-      onDone: [
-        {
-          index: 0,
-          target: 'awaitBossReply',
-          guarded: true,
-        },
-        {
-          index: 1,
-          target: 'review',
-          guarded: true,
-        },
-        {
-          index: 2,
-          target: 'failed',
-          guarded: false,
-        },
+      "state": "implement",
+      "actor": "player",
+      "sourceItem": "workflow-text-5",
+      "player": "",
+      "role": "coder",
+      "resultKeys": [
+        "done",
+        "needsBossReply"
       ],
-      onError: [
+      "onDone": [
         {
-          index: 0,
-          target: 'failed',
-          guarded: false,
+          "index": 0,
+          "target": "review",
+          "guarded": true
         },
+        {
+          "index": 1,
+          "target": "awaitBossReply",
+          "guarded": true
+        },
+        {
+          "index": 2,
+          "target": "failed",
+          "guarded": false
+        }
       ],
-      on: {},
+      "onError": [
+        {
+          "index": 0,
+          "target": "failed",
+          "guarded": false
+        }
+      ],
+      "on": {}
     },
     {
-      state: 'review',
-      actor: 'player',
-      sourceItem: 'WORKFLOW-3',
-      player: '',
-      role: 'reviewer',
-      resultKeys: ['clean', 'findings', 'needsBossReply'],
-      onDone: [
-        {
-          index: 0,
-          target: 'awaitBossReply',
-          guarded: true,
-        },
-        {
-          index: 1,
-          target: 'judgeFindings',
-          guarded: true,
-        },
-        {
-          index: 2,
-          target: 'reviewedClean',
-          guarded: true,
-        },
-        {
-          index: 3,
-          target: 'failed',
-          guarded: false,
-        },
+      "state": "review",
+      "actor": "player",
+      "sourceItem": "workflow-text-6",
+      "player": "",
+      "role": "reviewer",
+      "resultKeys": [
+        "clean",
+        "needsBossReply",
+        "withFindings"
       ],
-      onError: [
+      "onDone": [
         {
-          index: 0,
-          target: 'failed',
-          guarded: false,
+          "index": 0,
+          "target": "done",
+          "guarded": true
         },
+        {
+          "index": 1,
+          "target": "judge",
+          "guarded": true
+        },
+        {
+          "index": 2,
+          "target": "awaitBossReply",
+          "guarded": true
+        },
+        {
+          "index": 3,
+          "target": "failed",
+          "guarded": false
+        }
       ],
-      on: {},
+      "onError": [
+        {
+          "index": 0,
+          "target": "failed",
+          "guarded": false
+        }
+      ],
+      "on": {}
     },
     {
-      state: 'judgeFindings',
-      actor: 'player',
-      sourceItem: 'WORKFLOW-4',
-      player: '',
-      role: 'coder',
-      resultKeys: ['judged', 'needsBossReply'],
-      onDone: [
-        {
-          index: 0,
-          target: 'awaitBossReply',
-          guarded: true,
-        },
-        {
-          index: 1,
-          target: 'argue',
-          guarded: true,
-        },
-        {
-          index: 2,
-          target: 'failed',
-          guarded: false,
-        },
+      "state": "judge",
+      "actor": "player",
+      "sourceItem": "workflow-text-7",
+      "player": "",
+      "role": "coder",
+      "resultKeys": [
+        "agreed",
+        "disputed",
+        "needsBossReply"
       ],
-      onError: [
+      "onDone": [
         {
-          index: 0,
-          target: 'failed',
-          guarded: false,
+          "index": 0,
+          "target": "commit",
+          "guarded": true
         },
+        {
+          "index": 1,
+          "target": "respond",
+          "guarded": true
+        },
+        {
+          "index": 2,
+          "target": "awaitBossReply",
+          "guarded": true
+        },
+        {
+          "index": 3,
+          "target": "failed",
+          "guarded": false
+        }
       ],
-      on: {},
+      "onError": [
+        {
+          "index": 0,
+          "target": "failed",
+          "guarded": false
+        }
+      ],
+      "on": {}
     },
     {
-      state: 'argue',
-      actor: 'player',
-      sourceItem: 'WORKFLOW-5',
-      player: '',
-      role: 'reviewer',
-      resultKeys: ['agreement', 'argument', 'needsBossReply'],
-      onDone: [
-        {
-          index: 0,
-          target: 'awaitBossReply',
-          guarded: true,
-        },
-        {
-          index: 1,
-          target: 'judgeArgument',
-          guarded: true,
-        },
-        {
-          index: 2,
-          target: 'apply',
-          guarded: true,
-        },
-        {
-          index: 3,
-          target: 'failed',
-          guarded: false,
-        },
+      "state": "respond",
+      "actor": "player",
+      "sourceItem": "workflow-text-8",
+      "player": "",
+      "role": "reviewer",
+      "resultKeys": [
+        "agreed",
+        "disputed",
+        "needsBossReply"
       ],
-      onError: [
+      "onDone": [
         {
-          index: 0,
-          target: 'failed',
-          guarded: false,
+          "index": 0,
+          "target": "commit",
+          "guarded": true
         },
+        {
+          "index": 1,
+          "target": "reconsider",
+          "guarded": true
+        },
+        {
+          "index": 2,
+          "target": "awaitBossReply",
+          "guarded": true
+        },
+        {
+          "index": 3,
+          "target": "failed",
+          "guarded": false
+        }
       ],
-      on: {},
+      "onError": [
+        {
+          "index": 0,
+          "target": "failed",
+          "guarded": false
+        }
+      ],
+      "on": {}
     },
     {
-      state: 'judgeArgument',
-      actor: 'player',
-      sourceItem: 'WORKFLOW-6',
-      player: '',
-      role: 'coder',
-      resultKeys: ['judged', 'needsBossReply'],
-      onDone: [
-        {
-          index: 0,
-          target: 'awaitBossReply',
-          guarded: true,
-        },
-        {
-          index: 1,
-          target: 'argue',
-          guarded: true,
-        },
-        {
-          index: 2,
-          target: 'apply',
-          guarded: true,
-        },
-        {
-          index: 3,
-          target: 'failed',
-          guarded: false,
-        },
+      "state": "reconsider",
+      "actor": "player",
+      "sourceItem": "workflow-text-9",
+      "player": "",
+      "role": "coder",
+      "resultKeys": [
+        "agreed",
+        "disputed",
+        "needsBossReply"
       ],
-      onError: [
+      "onDone": [
         {
-          index: 0,
-          target: 'failed',
-          guarded: false,
+          "index": 0,
+          "target": "commit",
+          "guarded": true
         },
+        {
+          "index": 1,
+          "target": "respond",
+          "guarded": true
+        },
+        {
+          "index": 2,
+          "target": "commit",
+          "guarded": true
+        },
+        {
+          "index": 3,
+          "target": "awaitBossReply",
+          "guarded": true
+        },
+        {
+          "index": 4,
+          "target": "failed",
+          "guarded": false
+        }
       ],
-      on: {},
+      "onError": [
+        {
+          "index": 0,
+          "target": "failed",
+          "guarded": false
+        }
+      ],
+      "on": {}
     },
     {
-      state: 'apply',
-      actor: 'player',
-      sourceItem: 'WORKFLOW-7',
-      player: '',
-      role: 'coder',
-      resultKeys: ['done', 'needsBossReply'],
-      onDone: [
-        {
-          index: 0,
-          target: 'awaitBossReply',
-          guarded: true,
-        },
-        {
-          index: 1,
-          target: 'review',
-          guarded: true,
-        },
-        {
-          index: 2,
-          target: 'loopLimitReached',
-          guarded: true,
-        },
-        {
-          index: 3,
-          target: 'failed',
-          guarded: false,
-        },
+      "state": "commit",
+      "actor": "player",
+      "sourceItem": "workflow-text-10",
+      "player": "",
+      "role": "coder",
+      "resultKeys": [
+        "done",
+        "needsBossReply"
       ],
-      onError: [
+      "onDone": [
         {
-          index: 0,
-          target: 'failed',
-          guarded: false,
+          "index": 0,
+          "target": "review",
+          "guarded": true
         },
+        {
+          "index": 1,
+          "target": "reviewFailed",
+          "guarded": true
+        },
+        {
+          "index": 2,
+          "target": "awaitBossReply",
+          "guarded": true
+        },
+        {
+          "index": 3,
+          "target": "failed",
+          "guarded": false
+        }
       ],
-      on: {},
-    },
+      "onError": [
+        {
+          "index": 0,
+          "target": "failed",
+          "guarded": false
+        }
+      ],
+      "on": {}
+    }
   ],
-  quiescent: [
+  "quiescent": [
     {
-      state: 'ready',
-      final: false,
-      on: {
-        START: [
+      "state": "ready",
+      "final": false,
+      "on": {
+        "START": [
           {
-            index: 0,
-            target: 'setup',
-            guarded: false,
-          },
+            "index": 0,
+            "target": "repository",
+            "guarded": true
+          }
+        ]
+      }
+    },
+    {
+      "state": "awaitBossReply",
+      "final": false,
+      "on": {
+        "START": [
+          {
+            "index": 0,
+            "target": "repository",
+            "guarded": true
+          }
         ],
-      },
+        "BOSS_REPLY": [
+          {
+            "index": 0,
+            "target": "implement",
+            "guarded": true
+          },
+          {
+            "index": 1,
+            "target": "review",
+            "guarded": true
+          },
+          {
+            "index": 2,
+            "target": "judge",
+            "guarded": true
+          },
+          {
+            "index": 3,
+            "target": "respond",
+            "guarded": true
+          },
+          {
+            "index": 4,
+            "target": "reconsider",
+            "guarded": true
+          },
+          {
+            "index": 5,
+            "target": "commit",
+            "guarded": true
+          },
+          {
+            "index": 6,
+            "target": "failed",
+            "guarded": false
+          }
+        ]
+      }
     },
     {
-      state: 'setup',
-      final: false,
-      on: {},
+      "state": "failed",
+      "final": false,
+      "on": {
+        "START": [
+          {
+            "index": 0,
+            "target": "repository",
+            "guarded": true
+          }
+        ]
+      }
     },
     {
-      state: 'awaitBossReply',
-      final: false,
-      on: {
-        BOSS_REPLY: [
-          {
-            index: 0,
-            target: 'implement',
-            guarded: true,
-          },
-          {
-            index: 1,
-            target: 'review',
-            guarded: true,
-          },
-          {
-            index: 2,
-            target: 'judgeFindings',
-            guarded: true,
-          },
-          {
-            index: 3,
-            target: 'argue',
-            guarded: true,
-          },
-          {
-            index: 4,
-            target: 'judgeArgument',
-            guarded: true,
-          },
-          {
-            index: 5,
-            target: 'apply',
-            guarded: true,
-          },
-          {
-            index: 6,
-            target: 'failed',
-            guarded: false,
-          },
-        ],
-      },
+      "state": "done",
+      "final": true,
+      "on": {}
     },
     {
-      state: 'failed',
-      final: false,
-      on: {
-        START: [
-          {
-            index: 0,
-            target: 'setup',
-            guarded: false,
-          },
-        ],
-      },
-    },
-    {
-      state: 'reviewedClean',
-      final: true,
-      on: {},
-    },
-    {
-      state: 'loopLimitReached',
-      final: true,
-      on: {},
-    },
+      "state": "reviewFailed",
+      "final": true,
+      "on": {}
+    }
   ],
-  rootOn: {
-    BOSS_INTERRUPT: [
+  "rootOn": {
+    "BOSS_INTERRUPT": [
       {
-        index: 0,
-        target: 'implement',
-        guarded: true,
+        "index": 0,
+        "target": "ready",
+        "guarded": true
       },
       {
-        index: 1,
-        target: 'review',
-        guarded: true,
+        "index": 1,
+        "target": "repository",
+        "guarded": true
       },
       {
-        index: 2,
-        target: 'judgeFindings',
-        guarded: true,
+        "index": 2,
+        "target": "implement",
+        "guarded": true
       },
       {
-        index: 3,
-        target: 'argue',
-        guarded: true,
+        "index": 3,
+        "target": "review",
+        "guarded": true
       },
       {
-        index: 4,
-        target: 'judgeArgument',
-        guarded: true,
+        "index": 4,
+        "target": "judge",
+        "guarded": true
       },
       {
-        index: 5,
-        target: 'apply',
-        guarded: true,
+        "index": 5,
+        "target": "respond",
+        "guarded": true
       },
-    ],
+      {
+        "index": 6,
+        "target": "reconsider",
+        "guarded": true
+      },
+      {
+        "index": 7,
+        "target": "commit",
+        "guarded": true
+      }
+    ]
   },
-  interruptTargets: [
-    'implement',
-    'review',
-    'judgeFindings',
-    'argue',
-    'judgeArgument',
-    'apply',
+  "interruptTargets": [
+    "ready",
+    "repository",
+    "implement",
+    "review",
+    "judge",
+    "respond",
+    "reconsider",
+    "commit"
   ],
-};
+  "script": [
+    {
+      "state": "repository",
+      "sourceItem": "workflow-text-4",
+      "command": "[ -e .git ] || git init",
+      "keepStdout": false,
+      "resultKeys": [
+        "failed",
+        "ready"
+      ],
+      "onDone": [
+        {
+          "index": 0,
+          "target": "implement",
+          "guarded": true
+        },
+        {
+          "index": 1,
+          "target": "failed",
+          "guarded": true
+        },
+        {
+          "index": 2,
+          "target": "failed",
+          "guarded": false
+        }
+      ],
+      "onError": [
+        {
+          "index": 0,
+          "target": "failed",
+          "guarded": false
+        }
+      ],
+      "on": {}
+    }
+  ]
+} as const;
 
-describe('workflow: FSM introspection', () => {
+describe("workflow: FSM introspection", () => {
   it('matches the machine topology pinned at build time', () => {
     expect(pinIntrospection(findMachineConfig(fsm))).toEqual(PINNED);
   });

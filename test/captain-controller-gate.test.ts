@@ -445,13 +445,13 @@ describe('recorded Captain coverage (verification-87)', () => {
     return JSON.parse(await readFile(report, 'utf8'));
   }
 
-  it('accepts inferred and explicit schema 3 and runs both emitted suites after relocation', async () => {
+  it('accepts inferred and explicit schema 4 and runs both emitted suites after relocation', async () => {
     const definitions = await definitionsWith(declaration);
     const artifactDir = join(root, 'origin');
     await emitVerifierSupport(artifactDir);
     for (const [basename, schema] of [
       ['inferred', {}],
-      ['explicit', { artifactSchema: 3 }],
+      ['explicit', { artifactSchema: 4 }],
     ] as const) {
       const target = join(artifactDir, `${basename}.fsm.ts`);
       await writeFile(target, fixtures.reconciled);

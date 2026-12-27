@@ -4,30 +4,27 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createPlaybookCaptainShell } from '@sublang/playbook/playbook-captain';
-import { emptyPlaybookEffectLedger } from '@sublang/playbook/xstate-runtime';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { emitEntryModule } from '../src/entry-module.js';
 import { checkEntryOptions } from '../src/entry-options.js';
 import { loadFsmModule } from '../src/verify.js';
 import { checkFsmTypeScript } from '../src/verify-typescript.js';
 
 const linked = `
-export interface Options { readonly catalog: readonly {readonly id: string}[]; readonly enabled?: boolean; readonly count?: number; readonly cwd?: string; }
+export interface Options { readonly catalog: readonly {readonly id: string}[]; readonly enabled?: boolean; readonly count?: number; }
 export function validateOptions(value: unknown): Options {
   if (value === undefined) value = {};
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('object required');
   const fields = value as Record<string, unknown>;
-  if (Object.keys(fields).some(key => !['catalog','enabled','count','cwd'].includes(key))) throw new TypeError('unknown option');
+  if (Object.keys(fields).some(key => !['catalog','enabled','count'].includes(key))) throw new TypeError('unknown option');
   if (!Array.isArray(fields.catalog) || !fields.catalog.every(member => member !== null && typeof member === 'object' && Object.keys(member).length === 1 && typeof member.id === 'string')) throw new TypeError('catalog required');
   if (fields.enabled !== undefined && typeof fields.enabled !== 'boolean') throw new TypeError('enabled');
   if (fields.count !== undefined && (typeof fields.count !== 'number' || !Number.isFinite(fields.count))) throw new TypeError('count');
-  if (fields.cwd !== undefined && typeof fields.cwd !== 'string') throw new TypeError('cwd');
-  return Object.freeze({catalog: Object.freeze(fields.catalog.map(({id}) => Object.freeze({id}))), ...(fields.enabled === undefined ? {} : {enabled: fields.enabled}), ...(fields.count === undefined ? {} : {count: fields.count}), ...(fields.cwd === undefined ? {} : {cwd: fields.cwd})});
+  return Object.freeze({catalog: Object.freeze(fields.catalog.map(({id}) => Object.freeze({id}))), ...(fields.enabled === undefined ? {} : {enabled: fields.enabled}), ...(fields.count === undefined ? {} : {count: fields.count})});
 }
 export const calls: unknown[] = [];
 const spec = { snapshotOptions: validateOptions };
-const factory = Object.assign((input: {configuredOptions: Options; hostCapabilities: {readonly token: object}}) => { calls.push(input); return {input, spec}; }, {compat: Object.freeze({artifactSchema: 3, runtimeAbi: 1})});
+const factory = Object.assign((input: Options) => { calls.push(input); return {input, spec}; }, {compat: Object.freeze({artifactSchema: 4, runtimeAbi: 1})});
 export default factory;
 `;
 
@@ -52,7 +49,7 @@ describe('artifact-owned entry option integration (self-hosting-19)', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it('strictly delegates required structured and optional primitive options without construction or host seams', async () => {
+  it('strictly delegates required structured and optional primitive options without construction', async () => {
     expect(await checkEntryOptions({ linkedPath, fsmPath })).toEqual([]);
     const path = await emitEntryModule({
       cwd: dir,
@@ -69,11 +66,8 @@ describe('artifact-owned entry option integration (self-hosting-19)', () => {
     const { default: entry } = (await loadFsmModule(path)) as {
       default: {
         validateOptions: typeof module.validateOptions;
-        createRuntime: (
-          input: unknown,
-          host: { token: object },
-        ) => {
-          input: { configuredOptions: unknown; hostCapabilities: unknown };
+        createRuntime: (input: unknown) => {
+          input: unknown;
           spec: { snapshotOptions: unknown };
         };
       };
@@ -94,142 +88,10 @@ describe('artifact-owned entry option integration (self-hosting-19)', () => {
       { catalog: [], count: Infinity },
     ])
       expect(() => entry.validateOptions(invalid)).toThrow();
-    const host = { token: {} };
-    const runtime = entry.createRuntime(original, host);
-    expect(runtime.input.configuredOptions).toEqual(original);
-    expect(runtime.input.configuredOptions).not.toHaveProperty('cwd');
-    expect(runtime.input.hostCapabilities).toBe(host);
+    const runtime = entry.createRuntime(original);
+    expect(runtime.input).toEqual(original);
     expect(runtime.spec.snapshotOptions).toBe(entry.validateOptions);
     expect(await readFile(path, 'utf8')).not.toContain(' as RuntimeOptions');
-  });
-
-  it('starts a required-option generated entry through the installed Captain shell (self-hosting-20)', async () => {
-    await writeFile(
-      linkedPath,
-      linked.replace(
-        'return {input, spec};',
-        `return {input, spec, async init() {}, async dispose() {}, async handleBossInput() {
-          return {outcome: 'terminal', state: {value: 'done', activeStateIds: ['done'], tags: [], status: 'done', quiescent: true, stateId: 'done'}, terminal: {stateId: 'done', kind: 'success', description: 'fixture completed'}};
-        }};`,
-      ),
-    );
-    const path = await emitEntryModule({
-      cwd: dir,
-      basename: 'flow',
-      pipeline: 'playbook',
-      gearsPath: join(dir, 'flow.gears.md'),
-      textPath: join(dir, 'flow.text.md'),
-    });
-    const { default: entry } = await loadFsmModule(path);
-    const construction = vi.spyOn(entry, 'createRuntime');
-    const identity = { worktree: dir, gitDir: join(dir, '.git') };
-    const refusedEffect = vi.fn(async () => {
-      throw new Error('unexpected repository effect');
-    });
-    const ledger = emptyPlaybookEffectLedger();
-    const host = {
-      authority: {
-        playbookId: 'flow',
-        artifactSchema: 3 as const,
-        cwd: dir,
-        sessionId: '10000000-0000-4000-8000-000000000001',
-        leaseOwnerToken: 'fixture-lease',
-        canonicalWorktree: identity,
-        requiredRoleIds: ['worker'],
-        concurrentRoleSets: [],
-      },
-      repository: {
-        identity,
-        observe: refusedEffect,
-        acquire: refusedEffect,
-        runExclusive: refusedEffect,
-        runCohort: refusedEffect,
-        runDeferred: refusedEffect,
-      },
-      effectLedger: { snapshot: () => ledger, writeAhead: refusedEffect },
-    };
-    const agent = {
-      adapter: 'codex',
-      model: { kind: 'provider-default' },
-      effort: { kind: 'provider-default' },
-    };
-    const shellFor = (options: unknown) =>
-      createPlaybookCaptainShell(
-        {
-          playbooks: {
-            flow: {
-              from: 'fixture:flow',
-              roles: {
-                worker: {
-                  playerId: 'worker',
-                  model: { kind: 'provider-default' },
-                  effort: { kind: 'provider-default' },
-                },
-              },
-              options,
-            },
-          },
-          sessionAgents: { captain: agent, players: { worker: agent } },
-          captainAdapter: 'codex',
-        },
-        {
-          loadModule: async () => ({ default: entry }),
-          hostCapabilities: { flow: host },
-        },
-      );
-    const signal = new AbortController().signal;
-    const session = {
-      signal,
-      players: [{ id: 'worker', adapter: 'codex' as const }],
-      emitStatus: async () => {},
-      emitTelemetry: async () => {},
-      setVisiblePlayers: async () => {},
-    };
-    const missing = shellFor({});
-    try {
-      await expect(missing.init!(session)).rejects.toThrow('catalog required');
-      expect(construction).not.toHaveBeenCalled();
-    } finally {
-      await missing.dispose!();
-    }
-    const supplied = { catalog: [{ id: 'review' }], enabled: false, count: 0 };
-    const shell = shellFor(supplied);
-    const player = vi.fn(async () => {
-      throw new Error('unexpected player call');
-    });
-    try {
-      await shell.init!(session);
-      expect(construction).not.toHaveBeenCalled();
-      await shell.handleBossTurn(
-        { id: 1, prompt: '/flow run', timestamp: 1 },
-        {
-          signal,
-          players: session.players,
-          callPlayer: player,
-          callCaptain: async () => ({
-            status: 'ok' as const,
-            turnId: 1,
-            finalText: 'fixture completed',
-            resumeToken: 'fixture',
-          }),
-          emitReply: async () => {},
-          setVisiblePlayers: async () => {},
-        },
-      );
-      expect(construction).toHaveBeenCalledTimes(1);
-      const result = construction.mock.results[0];
-      if (result.type === 'throw') throw result.value;
-      expect(construction.mock.calls[0][0]).toEqual(supplied);
-      expect(construction.mock.calls[0][0]).not.toHaveProperty(
-        'captainOptions',
-      );
-      expect(result.value.input.configuredOptions).toEqual(supplied);
-      expect(result.value.input.hostCapabilities).toBe(host);
-      expect(player).not.toHaveBeenCalled();
-      expect(refusedEffect).not.toHaveBeenCalled();
-    } finally {
-      await shell.dispose!();
-    }
   });
 
   it('retains the nonempty historical Players option envelope (self-hosting-20)', async () => {
