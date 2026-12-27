@@ -2596,7 +2596,7 @@ function gearsFsmConformance(
  * Machine introspection (verification-4).
  *
  * `pinIntrospection` reduces a machine config to its structural facts — the
- * captain-state bindings, every transition arm, the root and quiescent event
+ * captain-, playbook- and script-state bindings, every transition arm, the root and quiescent event
  * surfaces, and the `BOSS_INTERRUPT` jumpable set — computed once at build time
  * and baked into the emitted introspection test, so any unintended topology
  * change to the artifact fails the test (DR-009).
@@ -2652,7 +2652,7 @@ export interface IntrospectionPins {
     onError: TransitionArm[];
     on: EventArms;
   }[];
-  /** Non-captain states: finality and event surface. */
+  /** States that invoke no actor: finality and event surface. */
   quiescent: { state: string; final: boolean; on: EventArms }[];
   /** Root-level event surface. */
   rootOn: EventArms;
@@ -2666,6 +2666,18 @@ export interface IntrospectionPins {
     playbookIdContext?: string;
     textContext?: string;
     sourceItem?: string;
+    onDone: TransitionArm[];
+    onError: TransitionArm[];
+    on: EventArms;
+  }[];
+  /** Script-actor bindings, omitted when a machine declares none. */
+  script?: {
+    state: string;
+    path?: string;
+    sourceItem: string;
+    command: string;
+    keepStdout: boolean;
+    resultKeys: string[];
     onDone: TransitionArm[];
     onError: TransitionArm[];
     on: EventArms;
@@ -2740,9 +2752,11 @@ export function pinIntrospection(config: MachineConfigLike): IntrospectionPins {
   const nodes = walkStateNodes(config);
   const captainBindings = enumerateCaptainBindings(config);
   const playbookBindings = enumeratePlaybookBindings(config, 'introspection');
+  const scriptBindings = enumerateScriptBindings(config);
   const invokingPaths = new Set([
     ...captainBindings.map(({ node }) => node.statePath),
     ...playbookBindings.map(({ node }) => node.statePath),
+    ...scriptBindings.map(({ node }) => node.statePath),
   ]);
   const captain: IntrospectionPins['captain'] = [];
   const quiescent: IntrospectionPins['quiescent'] = [];
@@ -2797,6 +2811,19 @@ export function pinIntrospection(config: MachineConfigLike): IntrospectionPins {
       onError: normalizeArms(binding.invoke.onError),
       on: eventArms(binding.node.state.on),
     }));
+  const script: NonNullable<IntrospectionPins['script']> = scriptBindings.map(
+    ({ state, node, invoke }) => ({
+      state: state.stateId,
+      ...(state.statePath !== undefined ? { path: state.statePath } : {}),
+      sourceItem: state.sourceItem,
+      command: state.command,
+      keepStdout: state.keepStdout,
+      resultKeys: Object.keys(state.result).sort(),
+      onDone: normalizeArms(invoke.onDone),
+      onError: normalizeArms(invoke.onError),
+      on: eventArms(node.state.on),
+    }),
+  );
   const structured = hasStructuredTopology(nodes)
     ? {
         states: nodes.map(({ path, state, statePath }) => ({
@@ -2824,6 +2851,7 @@ export function pinIntrospection(config: MachineConfigLike): IntrospectionPins {
     rootOn,
     interruptTargets,
     ...(playbook.length > 0 ? { playbook } : {}),
+    ...(script.length > 0 ? { script } : {}),
     ...(structured !== undefined ? { structured } : {}),
   };
 }
