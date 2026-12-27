@@ -3,178 +3,173 @@
 
 import { assign, fromPromise, setup } from 'xstate';
 
-/**
- * Stable working-leaf ids that may suspend on a Boss question and be resumed
- * by `BOSS_REPLY`. The machine has at most one active Captain task, so the
- * scalar Boss-reply form applies.
- */
-const RESUMABLE_STATE_IDS = ['transform'] as const;
-type ResumableStateId = (typeof RESUMABLE_STATE_IDS)[number];
+export const concurrentRoleSets = [] as const;
+const stateId = 'transform';
+const sourceItem = 'gears2fsm-1';
+const prompt = [
+  'Follow the definition relayed between the `--- DEFINITION ---` and `--- END DEFINITION ---` lines exactly, adding no rules of your own: read the named Source and write the named Target as the definition specifies.',
+  'If the Source cannot be transformed under the definition, do not guess: leave the Target unwritten and report the concrete reason.',
+  '--- DEFINITION ---',
+  '<definition>',
+  '--- END DEFINITION ---',
+].join('\n');
 
-/** Stable ids Boss may pre-empt with `BOSS_INTERRUPT`. */
-const INTERRUPT_TARGET_IDS = ['transform'] as const;
-type InterruptTargetId = (typeof INTERRUPT_TARGET_IDS)[number];
-
-/** JSON-safe normalization of a rejected invocation, retained for inspection. */
-export interface NormalizedError {
-  readonly name: string;
-  readonly message: string;
-  readonly stack?: string;
-}
-
-/** Question record raised by a suspended working leaf. */
-export interface PendingBossQuestion {
-  readonly questionId: string;
-  readonly resumeStateId: string;
-  readonly sourceItem: string;
-  readonly asker: { readonly kind: 'captain' };
-  readonly question: string;
-}
-
-/** Typed input for the direct `captain` actor. */
-export interface CaptainInput {
-  readonly stateId: string;
-  readonly sourceItem: string;
-  readonly prompt: string;
-  /** Host-supplied definition bytes backing the prompt's `<definition>` placeholder. */
-  readonly definition: string;
-  readonly result: Readonly<Record<string, string>>;
-  readonly pendingBossQuestion?: PendingBossQuestion;
-  readonly bossReply?: string;
-}
-
-/** Discriminated result contract of the direct `captain` actor. */
-export type CaptainOutput =
-  | { readonly guard: 'compiled' }
-  | { readonly guard: 'rejected' }
-  | { readonly guard: 'needsBossReply'; readonly question: string };
-
-/** Immutable, host-owned machine input for the session. */
-export interface MachineInput {
-  readonly definition: string;
-}
-
-/** Typed Boss surfaces: entry event, pre-emptive interrupt, and Boss reply. */
-export type PlaybookEvent =
-  | { type: 'TRANSFORMATION_REQUEST'; request?: string }
-  | { type: 'BOSS_INTERRUPT'; targetId: InterruptTargetId }
-  | { type: 'BOSS_REPLY'; answer: string; questionId?: string };
-
-interface PlaybookContext {
-  /** Host-owned configuration; never replaced by a Boss event or actor output. */
-  definition: string;
-  request?: string;
-  lastError?: NormalizedError;
+export type MachineInput = { readonly definition: string };
+export type PendingBossQuestion = {
+  questionId: typeof stateId;
+  resumeStateId: typeof stateId;
+  sourceItem: typeof sourceItem;
+  asker: { kind: 'captain' };
+  question: string;
+};
+type Continuation = {
   pendingBossQuestion?: PendingBossQuestion;
   bossReply?: string;
+};
+export type CaptainInput = MachineInput &
+  Continuation & {
+    stateId: typeof stateId;
+    sourceItem: typeof sourceItem;
+    prompt: string;
+    result: Record<CaptainOutput['guard'], string>;
+  };
+export type CaptainOutput =
+  | { guard: 'compiled' }
+  | { guard: 'rejected' }
+  | { guard: 'needsBossReply'; question: string };
+
+type Context = MachineInput &
+  Continuation & {
+    bossIntent?: string;
+    lastError?: { name: string; message: string; stack?: string };
+  };
+type Reply = { type: 'BOSS_REPLY'; answer: string; questionId?: string };
+type Interrupt = { type: 'BOSS_INTERRUPT'; targetId: 'ready' | 'transform' };
+export type MachineEvent =
+  Reply | Interrupt | { type: 'BOSS_INTENT'; bossIntent: string };
+
+function text(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
 }
 
-/** No parallel group in this package. */
-export const concurrentRoleSets: readonly (readonly string[])[] = [];
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+function record(
+  value: unknown,
+  keys: string[],
+): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  const proto = Object.getPrototypeOf(value);
+  return (
+    (proto === null || proto === Object.prototype) &&
+    Reflect.ownKeys(value).length === keys.length &&
+    keys.every((key) => {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      return descriptor?.enumerable && 'value' in descriptor;
+    })
+  );
 }
 
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === 'string' && value.trim() !== '';
+function outcome(event: unknown): CaptainOutput | undefined {
+  if (!event || typeof event !== 'object' || !('output' in event)) return;
+  const value = event.output;
+  if (
+    record(value, ['guard']) &&
+    (value.guard === 'compiled' || value.guard === 'rejected')
+  )
+    return { guard: value.guard };
+  if (
+    record(value, ['guard', 'question']) &&
+    value.guard === 'needsBossReply' &&
+    text(value.question)
+  )
+    return { guard: value.guard, question: value.question };
 }
 
-function isResumableStateId(value: string): value is ResumableStateId {
-  return (RESUMABLE_STATE_IDS as readonly string[]).includes(value);
+function validQuestion(q: unknown): q is PendingBossQuestion {
+  return (
+    record(q, [
+      'questionId',
+      'resumeStateId',
+      'sourceItem',
+      'asker',
+      'question',
+    ]) &&
+    q.questionId === stateId &&
+    q.resumeStateId === stateId &&
+    q.sourceItem === sourceItem &&
+    record(q.asker, ['kind']) &&
+    q.asker.kind === 'captain' &&
+    text(q.question)
+  );
 }
 
-/**
- * Narrows an unknown event's `output` structurally to the declared `captain`
- * contract. Returns `undefined` for output that does not satisfy it, including
- * `needsBossReply` without a `question`.
- */
-function captainOutputOf(event: unknown): CaptainOutput | undefined {
-  if (!isRecord(event) || !isRecord(event.output)) {
-    return undefined;
-  }
-  const output = event.output;
-  if (output.guard === 'compiled') {
-    return { guard: 'compiled' };
-  }
-  if (output.guard === 'rejected') {
-    return { guard: 'rejected' };
-  }
-  if (output.guard === 'needsBossReply' && isNonEmptyString(output.question)) {
-    return { guard: 'needsBossReply', question: output.question };
-  }
-  return undefined;
+function bossInterrupts(ids: readonly Interrupt['targetId'][]) {
+  return ids.map(
+    (id) =>
+      ({
+        guard: ({ context, event }: { context: Context; event: Interrupt }) =>
+          event.targetId === id &&
+          (id === 'ready' ||
+            (text(context.definition) && text(context.bossIntent))),
+        target: '#' + id,
+        reenter: true,
+        actions: ['clearBossReplyContext', 'clearError'],
+      }) as const,
+  );
 }
 
-/** Narrows an unknown event's `error` structurally to a JSON-safe record. */
-function normalizedErrorOf(event: unknown): NormalizedError {
-  const error = isRecord(event) ? event.error : undefined;
-  const name =
-    error instanceof Error
-      ? error.name
-      : isRecord(error) && typeof error.name === 'string'
-        ? error.name
-        : 'Error';
-  const message =
-    error instanceof Error
-      ? error.message
-      : isRecord(error) && typeof error.message === 'string'
-        ? error.message
-        : typeof error === 'string'
-          ? error
-          : 'captain actor rejected without a normalized error';
-  const stack =
-    error instanceof Error
-      ? error.stack
-      : isRecord(error)
-        ? error.stack
-        : undefined;
-  return typeof stack === 'string'
-    ? { name, message, stack }
-    : { name, message };
+function resumableStates(ids: readonly (typeof stateId)[]) {
+  return [
+    ...ids.map(
+      (id) =>
+        ({
+          guard: ({ context, event }: { context: Context; event: Reply }) =>
+            validQuestion(context.pendingBossQuestion) &&
+            context.pendingBossQuestion.resumeStateId === id &&
+            (event.questionId === undefined || event.questionId === id) &&
+            text(event.answer) &&
+            text(context.definition) &&
+            text(context.bossIntent),
+          target: '#' + id,
+          actions: 'saveReply',
+        }) as const,
+    ),
+    invalid,
+  ];
 }
 
-interface BossInterruptTransition {
-  guard: { type: 'canInterruptInto'; params: { targetId: InterruptTargetId } };
-  target: string;
-  reenter: true;
-  actions: 'clearBossReplyContext';
+function metadata(
+  stateId: string,
+  description: string,
+  terminal?: 'success' | 'failure',
+) {
+  return {
+    id: stateId,
+    description,
+    meta: {
+      playbook: {
+        stateId,
+        description,
+        ...(terminal ? { terminal } : {}),
+      },
+    },
+  };
 }
 
-/** Builds one guarded `BOSS_INTERRUPT` arm per jumpable state id. */
-function bossInterrupts(
-  ids: readonly InterruptTargetId[],
-): BossInterruptTransition[] {
-  return ids.map((id) => ({
-    guard: { type: 'canInterruptInto', params: { targetId: id } },
-    target: `#${id}`,
-    reenter: true,
-    actions: 'clearBossReplyContext',
-  }));
-}
+const invalid = {
+  target: '#failed',
+  actions: ['clearBossReplyContext', 'invalidResult'],
+} as const;
+const start = {
+  guard: 'validRequest',
+  target: '#transform',
+  actions: ['saveRequest', 'clearBossReplyContext', 'clearError'],
+} as const;
 
-interface ResumeTransition {
-  guard: { type: 'canResume'; params: { stateId: ResumableStateId } };
-  target: string;
-  reenter: true;
-  actions: 'acceptBossReply';
-}
-
-/** Builds one guarded `BOSS_REPLY` resume arm per registered working-leaf id. */
-function resumableStates(ids: readonly ResumableStateId[]): ResumeTransition[] {
-  return ids.map((id) => ({
-    guard: { type: 'canResume', params: { stateId: id } },
-    target: `#${id}`,
-    reenter: true,
-    actions: 'acceptBossReply',
-  }));
-}
-
-export const machine = setup({
+export const gears2fsmMachine = setup({
   types: {
-    context: {} as PlaybookContext,
-    events: {} as PlaybookEvent,
+    context: {} as Context,
     input: {} as MachineInput,
+    events: {} as MachineEvent,
   },
   actors: {
     captain: fromPromise<CaptainOutput, CaptainInput>(async () => {
@@ -182,149 +177,85 @@ export const machine = setup({
     }),
   },
   guards: {
-    hasTransformationRequest: ({ context, event }) => {
-      const supplied =
-        event.type === 'TRANSFORMATION_REQUEST' ? event.request : undefined;
-      return isNonEmptyString(supplied) || isNonEmptyString(context.request);
-    },
-    canInterruptInto: (
-      { context, event },
-      params: { targetId: InterruptTargetId },
-    ) =>
-      event.type === 'BOSS_INTERRUPT' &&
-      event.targetId === params.targetId &&
-      isNonEmptyString(context.request),
-    canResume: ({ context, event }, params: { stateId: ResumableStateId }) => {
-      if (event.type !== 'BOSS_REPLY' || !isNonEmptyString(event.answer)) {
-        return false;
-      }
-      const pending = context.pendingBossQuestion;
-      if (pending === undefined || pending.resumeStateId !== params.stateId) {
-        return false;
-      }
-      return (
-        event.questionId === undefined ||
-        event.questionId === pending.questionId
-      );
-    },
-    captainCompiled: ({ event }) =>
-      captainOutputOf(event)?.guard === 'compiled',
-    captainRejected: ({ event }) =>
-      captainOutputOf(event)?.guard === 'rejected',
-    captainAsksBoss: ({ event }, params: { stateId: string }) =>
-      captainOutputOf(event)?.guard === 'needsBossReply' &&
-      isResumableStateId(params.stateId),
+    validRequest: ({ context, event }) =>
+      event.type === 'BOSS_INTENT' &&
+      text(event.bossIntent) &&
+      text(context.definition),
   },
   actions: {
-    copyTransformationRequest: assign(({ event }): Partial<PlaybookContext> => {
-      if (
-        event.type !== 'TRANSFORMATION_REQUEST' ||
-        !isNonEmptyString(event.request)
-      ) {
-        return {};
-      }
-      return { request: event.request };
-    }),
-    clearBossReplyContext: assign(({ context }): Partial<PlaybookContext> =>
-      context.pendingBossQuestion === undefined &&
-      context.bossReply === undefined
-        ? {}
-        : { pendingBossQuestion: undefined, bossReply: undefined },
+    saveRequest: assign(({ event }) =>
+      event.type === 'BOSS_INTENT' ? { bossIntent: event.bossIntent } : {},
     ),
-    setPendingBossQuestion: assign(
-      (
-        { context, event },
-        params: { stateId: ResumableStateId; sourceItem: string },
-      ): Partial<PlaybookContext> => {
-        const output = captainOutputOf(event);
-        if (output === undefined || output.guard !== 'needsBossReply') {
-          return {};
-        }
-        return {
-          pendingBossQuestion: {
-            questionId: params.stateId,
-            resumeStateId: params.stateId,
-            sourceItem: params.sourceItem,
-            asker: { kind: 'captain' },
-            question: output.question,
-          },
-          ...(context.bossReply === undefined ? {} : { bossReply: undefined }),
-        };
-      },
-    ),
-    acceptBossReply: assign(({ event }): Partial<PlaybookContext> =>
+    saveReply: assign(({ event }) =>
       event.type === 'BOSS_REPLY' ? { bossReply: event.answer } : {},
     ),
-    rememberCaptainError: assign(({ event }): Partial<PlaybookContext> => ({
-      lastError: normalizedErrorOf(event),
-    })),
-    rememberMalformedCaptainOutput: assign((): Partial<PlaybookContext> => ({
+    setPendingBossQuestion: assign(({ event }): Partial<Context> => {
+      const accepted = outcome(event);
+      if (accepted?.guard !== 'needsBossReply') return {};
+      return {
+        pendingBossQuestion: {
+          questionId: stateId,
+          resumeStateId: stateId,
+          sourceItem,
+          asker: { kind: 'captain' },
+          question: accepted.question,
+        },
+        bossReply: undefined,
+      };
+    }),
+    clearBossReplyContext: assign({
+      pendingBossQuestion: undefined,
+      bossReply: undefined,
+    }),
+    clearError: assign({ lastError: undefined }),
+    invalidResult: assign({
       lastError: {
-        name: 'MalformedCaptainOutput',
-        message:
-          'Captain output did not satisfy the declared result contract of GEARS2FSM-1.',
+        name: 'TypeError',
+        message: 'Invalid Captain result or Boss reply.',
       },
-    })),
-    rememberMalformedBossReply: assign((): Partial<PlaybookContext> => ({
-      lastError: {
-        name: 'MalformedBossReply',
-        message:
-          'BOSS_REPLY carried an empty answer or named no pending question.',
-      },
-    })),
+    }),
+    rememberError: assign(({ event }) => {
+      const error = 'error' in event ? event.error : undefined;
+      return {
+        lastError:
+          error instanceof Error
+            ? {
+                name: error.name,
+                message: error.message,
+                ...(typeof error.stack === 'string'
+                  ? { stack: error.stack }
+                  : {}),
+              }
+            : { name: 'Error', message: String(error) },
+      };
+    }),
   },
 }).createMachine({
   id: 'gears2fsm',
-  context: ({ input }): PlaybookContext => ({ definition: input.definition }),
+  context: ({ input }) => ({ definition: input?.definition }),
   initial: 'ready',
-  on: {
-    BOSS_INTERRUPT: bossInterrupts(INTERRUPT_TARGET_IDS),
-  },
+  on: { BOSS_INTERRUPT: bossInterrupts(['ready', 'transform']) },
   states: {
     ready: {
-      id: 'ready',
-      description:
-        'Idle hub awaiting a transformation request naming a gears Source and an fsm Target.',
-      tags: ['playbook.parked'],
-      meta: {
-        playbook: {
-          stateId: 'ready',
-          description:
-            'Idle hub awaiting a transformation request naming a gears Source and an fsm Target.',
-        },
-      },
-      on: {
-        TRANSFORMATION_REQUEST: {
-          guard: 'hasTransformationRequest',
-          target: 'transform',
-          actions: ['copyTransformationRequest', 'clearBossReplyContext'],
-        },
-      },
+      ...metadata(
+        'ready',
+        'Waiting for a GEARS-to-FSM transformation request.',
+      ),
+      tags: 'playbook.parked',
+      on: { BOSS_INTENT: start },
     },
     transform: {
-      id: 'transform',
-      description:
-        'Captain carries out the GEARS-to-FSM transformation as the relayed definition specifies.',
-      tags: ['playbook.busy'],
-      meta: {
-        playbook: {
-          stateId: 'transform',
-          description:
-            'Captain carries out the GEARS-to-FSM transformation as the relayed definition specifies.',
-        },
-      },
+      ...metadata(
+        stateId,
+        'Captain transforms the named GEARS source into an FSM.',
+      ),
+      tags: 'playbook.busy',
       invoke: {
         src: 'captain',
         input: ({ context }): CaptainInput => ({
-          stateId: 'transform',
-          sourceItem: 'GEARS2FSM-1',
-          prompt: [
-            'Follow the definition relayed between the `--- DEFINITION ---` and `--- END DEFINITION ---` lines exactly, adding no rules of your own: read the named Source and write the named Target as the definition specifies.',
-            'If the Source cannot be transformed under the definition, do not guess: leave the Target unwritten and report the concrete reason.',
-            '--- DEFINITION ---',
-            '<definition>',
-            '--- END DEFINITION ---',
-          ].join('\n'),
+          stateId,
+          sourceItem,
+          prompt,
           definition: context.definition,
           result: {
             compiled:
@@ -343,103 +274,59 @@ export const machine = setup({
         }),
         onDone: [
           {
-            guard: 'captainCompiled',
+            guard: ({ event }) => outcome(event)?.guard === 'compiled',
             target: 'compiled',
             actions: 'clearBossReplyContext',
           },
           {
-            guard: 'captainRejected',
+            guard: ({ event }) => outcome(event)?.guard === 'rejected',
             target: 'rejected',
             actions: 'clearBossReplyContext',
           },
           {
-            guard: {
-              type: 'captainAsksBoss',
-              params: { stateId: 'transform' },
-            },
+            guard: ({ event }) => outcome(event)?.guard === 'needsBossReply',
             target: 'awaitBossReply',
-            actions: {
-              type: 'setPendingBossQuestion',
-              params: { stateId: 'transform', sourceItem: 'GEARS2FSM-1' },
-            },
+            actions: 'setPendingBossQuestion',
           },
-          {
-            target: 'failed',
-            actions: 'rememberMalformedCaptainOutput',
-          },
+          invalid,
         ],
         onError: {
           target: 'failed',
-          actions: 'rememberCaptainError',
+          actions: ['clearBossReplyContext', 'rememberError'],
         },
       },
     },
     awaitBossReply: {
-      id: 'awaitBossReply',
-      description: "Waiting for Boss to answer the acting agent's question.",
-      tags: ['playbook.parked'],
-      meta: {
-        playbook: {
-          stateId: 'awaitBossReply',
-          description:
-            "Waiting for Boss to answer the acting agent's question.",
-        },
-      },
-      on: {
-        BOSS_REPLY: [
-          ...resumableStates(RESUMABLE_STATE_IDS),
-          {
-            target: 'failed',
-            actions: 'rememberMalformedBossReply',
-          },
-        ],
-      },
+      ...metadata(
+        'awaitBossReply',
+        "Waiting for Boss to answer the acting agent's question.",
+      ),
+      tags: 'playbook.parked',
+      on: { BOSS_REPLY: resumableStates([stateId]), BOSS_INTENT: start },
     },
     failed: {
-      id: 'failed',
-      description:
-        'The transformation run failed; parked with typed context for Boss recovery.',
-      tags: ['playbook.parked'],
-      meta: {
-        playbook: {
-          stateId: 'failed',
-          description:
-            'The transformation run failed; parked with typed context for Boss recovery.',
-        },
-      },
-      on: {
-        TRANSFORMATION_REQUEST: {
-          guard: 'hasTransformationRequest',
-          target: 'transform',
-          actions: ['copyTransformationRequest', 'clearBossReplyContext'],
-        },
-      },
+      ...metadata(
+        'failed',
+        'Transformation interrupted by an error. Waiting for recovery.',
+      ),
+      tags: 'playbook.parked',
+      on: { BOSS_INTENT: start },
     },
     compiled: {
-      id: 'compiled',
-      type: 'final',
-      description:
+      ...metadata(
+        'compiled',
         'Captain wrote the named Target as the relayed definition specifies.',
-      meta: {
-        playbook: {
-          stateId: 'compiled',
-          description:
-            'Captain wrote the named Target as the relayed definition specifies.',
-        },
-      },
+        'success',
+      ),
+      type: 'final',
     },
     rejected: {
-      id: 'rejected',
-      type: 'final',
-      description:
+      ...metadata(
+        'rejected',
         'Captain reported that the Source cannot be transformed under the relayed definition and left the Target unwritten.',
-      meta: {
-        playbook: {
-          stateId: 'rejected',
-          description:
-            'Captain reported that the Source cannot be transformed under the relayed definition and left the Target unwritten.',
-        },
-      },
+        'failure',
+      ),
+      type: 'final',
     },
   },
 });

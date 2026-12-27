@@ -1002,6 +1002,7 @@ export function createCoverageInputInspector(sourceText) {
         delegated:
           Object.hasOwn(input, 'role') || Object.hasOwn(input, 'player'),
         result: readResultMap(ownChildData(input, 'result')),
+        keepStdout: ownChildData(input, 'keepStdout') === true,
       };
     }
     const fn = inputFunction(input);
@@ -1032,6 +1033,11 @@ export function createCoverageInputInspector(sourceText) {
         ['role', 'player'].some((name) => coverageMember(row, name) != null),
       ),
       result: readResultMap(fixed('result')),
+      keepStdout:
+        fixed('keepStdout') === true ||
+        (returns.every((row) => coverageMember(row, 'keepStdout') === null)
+          ? false
+          : undefined),
     };
   }
   inspect.allowsUndefined = (fn) =>

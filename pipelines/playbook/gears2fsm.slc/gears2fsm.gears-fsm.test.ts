@@ -33,7 +33,7 @@ describe('gears2fsm: GEARS↔FSM conformance', () => {
           fileURLToPath(new URL('./gears2fsm.fsm.ts', import.meta.url)),
           'utf8',
         ),
-        artifactSchema: 3,
+        artifactSchema: 4,
       }),
     ).toEqual([]);
   });

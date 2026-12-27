@@ -1,5 +1,6 @@
 import { type ControllerCompletionContract } from './controller-contract-value.js';
 import {
+  type ArtifactSchema,
   type GearsFsmConformanceOptions,
   type MachineConfigLike,
 } from './verify.js';
@@ -56,7 +57,7 @@ interface MachineLike {
 }
 export declare function findMachine(fsmModule: unknown): MachineLike;
 interface CoverageOptions {
-  artifactSchema?: 1 | 3;
+  artifactSchema?: ArtifactSchema;
   sourceText?: string;
   signal?: AbortSignal;
   timeoutMs?: number;
@@ -93,7 +94,7 @@ export declare function generateFsmCoverageTest(opts: {
   /** Physical artifact filename, relative to the suite. */
   fsmSourceFile?: string;
   verifyModule: string;
-  artifactSchema?: 1 | 3;
+  artifactSchema?: ArtifactSchema;
   coverage?: CoverageBudget;
   controllerCompletionContract?: ControllerCompletionContract;
 }): string;
@@ -101,7 +102,7 @@ export declare function emitFsmCoverageTest(opts: {
   artifactDir: string;
   basename: string;
   verifyModule?: string;
-  artifactSchema?: 1 | 3;
+  artifactSchema?: ArtifactSchema;
   coverage?: CoverageBudget;
   controllerCompletionContract?: ControllerCompletionContract;
   onAdvisory?: (finding: string) => void;

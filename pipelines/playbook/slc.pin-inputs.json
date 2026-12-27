@@ -2,7 +2,6 @@
   "schema": "sublang.slc.pin-inputs.v1",
   "closures": {
     "text2gears": [
-      "workflow-contracts.json",
       "../../node_modules/@sublang/spex/scaffold/specs/meta.md",
       "../../node_modules/@sublang/spex/scaffold/i18n/zh/specs/meta.md",
       "../../package-lock.json"
@@ -10,7 +9,6 @@
     "gears2fsm": [
       "text2gears.md",
       "link.md",
-      "workflow-contracts.json",
       "../../node_modules/@sublang/spex/scaffold/specs/meta.md",
       "../../node_modules/@sublang/spex/scaffold/i18n/zh/specs/meta.md",
       "../../package-lock.json"
@@ -18,34 +16,20 @@
     "link": [
       "text2gears.md",
       "gears2fsm.md",
-      "optimize.md",
       "materialize-link.mjs",
-      "workflow-contracts.json",
       "../../node_modules/@sublang/spex/scaffold/specs/meta.md",
       "../../node_modules/@sublang/spex/scaffold/i18n/zh/specs/meta.md",
       "../../package-lock.json"
     ],
-    "optimize": [
-      "text2gears.md",
-      "gears2fsm.md",
-      "link.md",
-      "../../node_modules/@sublang/spex/scaffold/specs/meta.md",
-      "../../node_modules/@sublang/spex/scaffold/i18n/zh/specs/meta.md",
-      "../../package-lock.json",
-      "materialize-link.mjs",
-      "workflow-contracts.json"
-    ],
     "prefix": [
       "text2gears.md",
-      "optimize.md",
       "gears2fsm.md",
       "link.md",
       "prefix-prompts.mjs",
       "../../node_modules/@sublang/spex/scaffold/specs/meta.md",
       "../../node_modules/@sublang/spex/scaffold/i18n/zh/specs/meta.md",
       "../../package-lock.json",
-      "materialize-link.mjs",
-      "workflow-contracts.json"
+      "materialize-link.mjs"
     ]
   }
 }

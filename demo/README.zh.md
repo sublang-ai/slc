@@ -49,7 +49,7 @@ git log --oneline
 ```
 
 此步骤会调用真实智能体。
-工作流先确保当前目录本身是Git仓库的根目录，必要时初始化仓库；随后编码者修改并提交，审查者检查提交，双方按源规程限定的轮数处理问题：评审循环最多两次，争论最多两轮。
+工作流先执行源规程写明的命令（`$`）：若当前目录没有Git仓库，就在此初始化；随后编码者修改并提交，审查者检查提交，双方按源规程限定的轮数处理问题：评审循环最多两次，争论最多两轮。
 提交落在你运行命令的目录里。
 
 先安装再使用`npx`：没有这些依赖时，`npx slc`与`npx playbook`可能提示安装无关的同名包。
@@ -70,20 +70,21 @@ model: gpt-6.1-sol
 effort: xhigh
 ```
 
-编译器规范化自然语言，生成GEARS规约与XState状态机，执行默认优化，再链接运行时模块。
+编译器规范化自然语言，生成GEARS规约与XState状态机，再链接运行时模块。
+其间的默认pass把每个提示词中会变的值移到指令之后，使重复调用能共享缓存前缀。
 stdout列出制品路径，stderr报告各阶段的进度与心跳。
 耗时取决于规程和模型，[性能报告](../docs/compilation-performance.md)保留实测设置和结论的适用范围。
 若源规程存在必须澄清的行为，编译以`2`退出，并列出源文件与问题；修改源文件，再运行同一命令。
 
 新入口是`./workflow.zh.mjs`，中间制品与测试在`./workflow.zh.playbook/`中。
-若要运行新编译版本，把`.spex/config/playbook.config.yaml`中中文工作流的`from`由`../../reference/workflow.zh.ts`改为`../../workflow.zh.mjs`，再重复上面的列表检查与运行命令。
+若要运行新编译版本，把`.spex/config/playbook.config.yaml`中中文工作流的`from`由`../../reference/workflow.zh.mjs`改为`../../workflow.zh.mjs`，再重复上面的列表检查与运行命令。
 英文参考入口仍然可用；编译`workflow.txt`会相应生成`workflow.mjs`。
 
 | 制品 | 用途 |
 | --- | --- |
 | `workflow.zh.text.md` | 声明角色与顺序步骤的规范化源文本。 |
-| `workflow.zh.gears.raw.md` | 优化前的GEARS规约。 |
-| `workflow.zh.gears.md` | 优化后的规约，包含固定的Git初始化脚本。 |
+| `workflow.zh.gears.raw.md` | 提示词pass之前的GEARS规约。 |
+| `workflow.zh.gears.md` | 最终规约，其中的Git初始化命令与源规程所写完全一致。 |
 | `workflow.zh.fsm.ts` | 确定性的状态机。 |
 | `workflow.zh.playbook.ts` | 链接后的运行时模块。 |
 | `workflow.zh.*.test.ts` | 将制品与规约绑定的验证测试。 |
@@ -91,7 +92,7 @@ stdout列出制品路径，stderr报告各阶段的进度与心跳。
 
 ## 角色与跨组复用
 
-schema-3入口先在配置中启用，再通过斜杠命令调用，不作为位置参数传给`playbook run`。
+编译出的入口先在配置中启用，再通过斜杠命令调用，不作为位置参数传给`playbook run`。
 中文入口声明`编码者`和`审查者`，英文入口声明`coder`和`reviewer`。
 配置模板将两个语言版本都绑定到`demo.coder`和`demo.reviewer`。
 使用不同player ID可隔离会话，也可以明确共享同一ID以复用上下文。

@@ -36,4 +36,4 @@ Playbook then dropped that section: a compiled GEARS prompt is the composition t
 
 ## References
 
-[1]: https://github.com/sublang-ai/playbook/blob/main/slc/prefix.md "Playbook — GEARS prompt-prefix pass definition"
+[1]: https://github.com/sublang-ai/playbook/blob/v23.0.0/slc/prefix.md "Playbook — GEARS prompt-prefix pass definition"

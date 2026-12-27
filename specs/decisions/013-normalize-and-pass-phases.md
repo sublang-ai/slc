@@ -60,4 +60,4 @@ Nothing in `slc` can schedule such a transformation: the chain model [[pipeline-
 
 [1]: https://clang.llvm.org/docs/DriverInternals.html "Clang driver internals"
 [2]: https://llvm.org/docs/CommandGuide/opt.html "LLVM opt command"
-[3]: https://github.com/sublang-ai/playbook/blob/main/slc/prefix.md "Playbook — GEARS prompt-prefix pass definition"
+[3]: https://github.com/sublang-ai/playbook/blob/v23.0.0/slc/prefix.md "Playbook — GEARS prompt-prefix pass definition"

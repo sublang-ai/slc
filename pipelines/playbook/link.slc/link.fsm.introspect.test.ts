@@ -15,7 +15,7 @@ const PINNED = {
     {
       state: 'linking',
       actor: 'captain',
-      sourceItem: 'LINK-1',
+      sourceItem: 'link-1',
       player: '',
       resultKeys: ['compiled', 'needsBossReply', 'rejected'],
       onDone: [
@@ -55,7 +55,7 @@ const PINNED = {
       state: 'ready',
       final: false,
       on: {
-        TRANSFORMATION_REQUEST: [
+        START: [
           {
             index: 0,
             target: 'linking',
@@ -68,6 +68,13 @@ const PINNED = {
       state: 'awaitBossReply',
       final: false,
       on: {
+        START: [
+          {
+            index: 0,
+            target: 'linking',
+            guarded: true,
+          },
+        ],
         BOSS_REPLY: [
           {
             index: 0,
@@ -86,7 +93,7 @@ const PINNED = {
       state: 'failed',
       final: false,
       on: {
-        TRANSFORMATION_REQUEST: [
+        START: [
           {
             index: 0,
             target: 'linking',
@@ -110,13 +117,23 @@ const PINNED = {
     BOSS_INTERRUPT: [
       {
         index: 0,
+        target: 'ready',
+        guarded: true,
+      },
+      {
+        index: 1,
         target: 'linking',
+        guarded: true,
+      },
+      {
+        index: 2,
+        target: 'failed',
         guarded: true,
       },
     ],
   },
-  interruptTargets: ['linking'],
-};
+  interruptTargets: ['ready', 'linking', 'failed'],
+} as const;
 
 describe('link: FSM introspection', () => {
   it('matches the machine topology pinned at build time', () => {

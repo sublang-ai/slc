@@ -2,75 +2,80 @@ import { type ControllerCompletionContract } from './controller-contract-value.j
 import { type CoverageBudget } from './verify-coverage.js';
 /** A GEARS spec item with its acting prompt and optional source-owned results. */
 export interface GearsItem {
-  id: string;
-  /** Source-spelled delegated participant; schema 3 canonicalizes it as a role. */
-  player: string;
-  prompt: string;
-  /**
-   * Direct Captain work, delegated player work, or an optimizer-introduced
-   * script item (`Captain shall run:`); absent for playbook calls and for
-   * declarative (requirement or test) items, which carry no `Captain shall`.
-   */
-  actor?: 'captain' | 'player' | 'script';
-  /** Target id when this item invokes another playbook rather than a player. */
-  playbookId?: string;
-  /** Context field selecting a dynamic nested-playbook target. */
-  playbookIdContext?: string;
-  /** Context field supplying a dynamic nested-playbook input. */
-  textContext?: string;
-  /** Source-declared parallel group, when this item is a concurrent member. */
-  parallelGroup?: string;
-  /** Ordered source-owned domain guard contract, when explicitly declared. */
-  result?: Record<string, string>;
-  /** Malformed result-metadata details retained for fail-closed reporting. */
-  resultFindings?: string[];
+    id: string;
+    /** Source-spelled delegated participant; the current generation canonicalizes it as a role. */
+    player: string;
+    prompt: string;
+    /**
+     * Direct Captain work, delegated player work, or a script item (`Captain
+     * shall run:`) carrying a command the Source states; absent for playbook
+     * calls and for declarative (requirement or test) items, which carry no
+     * `Captain shall`.
+     */
+    actor?: 'captain' | 'player' | 'script';
+    /** Target id when this item invokes another playbook rather than a player. */
+    playbookId?: string;
+    /** Context field selecting a dynamic nested-playbook target. */
+    playbookIdContext?: string;
+    /** Context field supplying a dynamic nested-playbook input. */
+    textContext?: string;
+    /** Source-declared parallel group, when this item is a concurrent member. */
+    parallelGroup?: string;
+    /** Ordered source-owned domain guard contract, when explicitly declared. */
+    result?: Record<string, string>;
+    /** Malformed result-metadata details retained for fail-closed reporting. */
+    resultFindings?: string[];
 }
 /** A Captain/player-invoking state's introspected `gears2fsm` binding. */
 export interface CaptainState {
-  stateId: string;
-  sourceItem: string;
-  /** Semantic actor kind after preserving legacy captain + player bindings. */
-  actor: 'captain' | 'player';
-  /** Immutable schema-1 delegated-player binding. */
-  player: string;
-  /** Canonical schema-3 local-role binding. */
-  role?: string;
-  prompt: string;
-  /** The state's per-state guard contract: result key to description. */
-  result: Record<string, string>;
-  /** Dot-separated config path, present only for a nested state node. */
-  statePath?: string;
-  /** Malformed binding details retained for fail-closed conformance reporting. */
-  bindingFindings?: string[];
+    stateId: string;
+    sourceItem: string;
+    /** Semantic actor kind after preserving legacy captain + player bindings. */
+    actor: 'captain' | 'player';
+    /** Immutable schema-1 delegated-player binding. */
+    player: string;
+    /** Canonical local-role binding of the current generation. */
+    role?: string;
+    prompt: string;
+    /** The state's per-state guard contract: result key to description. */
+    result: Record<string, string>;
+    /** Dot-separated config path, present only for a nested state node. */
+    statePath?: string;
+    /** Malformed binding details retained for fail-closed conformance reporting. */
+    bindingFindings?: string[];
 }
-/** A script-actor invocation recovered from an FSM state (DR-013). */
+/** A script-actor invocation recovered from an FSM state (DR-077). */
 export interface ScriptInvocationState {
-  stateId: string;
-  sourceItem: string;
-  /** The item's blockquoted shell script, verbatim. */
-  command: string;
-  /** The two declared exit-status guards, zero-exit first. */
-  result: Record<string, string>;
-  /** Dot-separated config path, present only for a nested state node. */
-  statePath?: string;
-  /** Malformed binding details retained for fail-closed conformance reporting. */
-  bindingFindings?: string[];
+    stateId: string;
+    sourceItem: string;
+    /** The item's blockquoted shell command, its placeholders unbound. */
+    command: string;
+    /** The placeholder names it supplies values for, when `values` is valid. */
+    values?: string[];
+    /** Whether the runtime keeps the command's standard output. */
+    keepStdout: boolean;
+    /** The two declared exit-status guards, zero-exit first. */
+    result: Record<string, string>;
+    /** Dot-separated config path, present only for a nested state node. */
+    statePath?: string;
+    /** Malformed binding details retained for fail-closed conformance reporting. */
+    bindingFindings?: string[];
 }
 /** A playbook-actor invocation recovered from an FSM state. */
 export interface PlaybookInvocationState {
-  stateId: string;
-  /** Literal values are empty during static introspection of a dynamic call. */
-  playbookId: string;
-  text: string;
-  /** Explicit dynamic-call metadata naming the runtime context fields. */
-  playbookIdContext?: string;
-  textContext?: string;
-  /** Optional source item emitted by linkers that retain the GEARS identity. */
-  sourceItem?: string;
-  /** Dot-separated config path, present only for a nested state node. */
-  statePath?: string;
-  /** Malformed binding details retained for fail-closed conformance reporting. */
-  bindingFindings?: string[];
+    stateId: string;
+    /** Literal values are empty during static introspection of a dynamic call. */
+    playbookId: string;
+    text: string;
+    /** Explicit dynamic-call metadata naming the runtime context fields. */
+    playbookIdContext?: string;
+    textContext?: string;
+    /** Optional source item emitted by linkers that retain the GEARS identity. */
+    sourceItem?: string;
+    /** Dot-separated config path, present only for a nested state node. */
+    statePath?: string;
+    /** Malformed binding details retained for fail-closed conformance reporting. */
+    bindingFindings?: string[];
 }
 /**
  * The Boss-reply result key `gears2fsm` adds to every captain-invoking state's
@@ -78,8 +83,8 @@ export interface PlaybookInvocationState {
  * description must carry so the runtime's judge requires a `question` payload
  * (gears2fsm.md "Boss-reply suspension"; DR-009).
  */
-export declare const NEEDS_BOSS_REPLY = 'needsBossReply';
-export declare const BOSS_QUESTION_MARKER = 'Output shall include `question:';
+export declare const NEEDS_BOSS_REPLY = "needsBossReply";
+export declare const BOSS_QUESTION_MARKER = "Output shall include `question:";
 /**
  * A Playbook engine's raw compatibility self-report — `RUNTIME_ABI` and
  * `SUPPORTED_ARTIFACT_SCHEMAS` on its `@sublang/playbook/xstate-runtime`
@@ -89,131 +94,150 @@ export declare const BOSS_QUESTION_MARKER = 'Output shall include `question:';
  * verifier copy (verification-12) carries the schema decision whole.
  */
 export interface PlaybookRuntimeDeclaration {
-  /** `@sublang/playbook@<version>` of the owning installed package. */
-  provenance: string;
-  /** Lexical root of the owning package. */
-  packageRoot: string;
-  /** The exported `RUNTIME_ABI`, or `undefined` when the engine exports none. */
-  runtimeAbi: unknown;
-  /** The exported `SUPPORTED_ARTIFACT_SCHEMAS`, or `undefined` when absent. */
-  supportedArtifactSchemas: unknown;
+    /** `@sublang/playbook@<version>` of the owning installed package. */
+    provenance: string;
+    /** Lexical root of the owning package. */
+    packageRoot: string;
+    /** The exported `RUNTIME_ABI`, or `undefined` when the engine exports none. */
+    runtimeAbi: unknown;
+    /** The exported `SUPPORTED_ARTIFACT_SCHEMAS`, or `undefined` when absent. */
+    supportedArtifactSchemas: unknown;
 }
 /**
- * True when the declaration admits the roleless schema-3 `composed-v3`
- * generation: `RUNTIME_ABI` is exactly `1` and `SUPPORTED_ARTIFACT_SCHEMAS`
- * contains `3` (DR-028).
+ * The Playbook artifact schema SLC emits and checks (DR-077). It lives here so
+ * the artifact-local verifier copy carries it (verification-12).
  */
-export declare function declaresComposedV3(
-  declaration: PlaybookRuntimeDeclaration,
-): boolean;
+export declare const ARTIFACT_SCHEMA = 4;
+/** The current schema, or the historical one of a `Players:` source. */
+export type ArtifactSchema = 1 | typeof ARTIFACT_SCHEMA;
+/**
+ * True when the declaration admits the `current`
+ * generation: `RUNTIME_ABI` is exactly `1` and `SUPPORTED_ARTIFACT_SCHEMAS`
+ * contains {@link ARTIFACT_SCHEMA} (DR-028, DR-077).
+ */
+export declare function declaresCurrentContract(declaration: PlaybookRuntimeDeclaration): boolean;
 /** Names a declaration for fail-closed diagnostics. */
-export declare function describeRuntimeDeclaration(
-  declaration: PlaybookRuntimeDeclaration,
-): string;
+export declare function describeRuntimeDeclaration(declaration: PlaybookRuntimeDeclaration): string;
 /**
  * Artifact schema recorded for an exact reviewed Playbook provenance: the
  * historical map kept as recorded (DR-028). A later release supplies its
  * schema through the installed engine's declaration instead
  * ({@link resolveArtifactSchemaForVerification}).
  */
-export declare function artifactSchemaForPlaybookProvenance(
-  provenance: unknown,
-): 1 | 3 | undefined;
+export declare function artifactSchemaForPlaybookProvenance(provenance: unknown): 1 | undefined;
 /**
  * Returns the Playbook package provenance that owns an invocation's concrete
  * link target. The first package manifest above the target owns the file; a
  * parent workspace manifest must not lend its identity to a nested local file.
  */
-export declare function playbookProvenanceForLinkTarget(
-  linkTarget: string,
-): Promise<string | undefined>;
+export declare function playbookProvenanceForLinkTarget(linkTarget: string): Promise<string | undefined>;
 /** The minimal XState machine-config shape the introspector walks (`machine.config`). */
 export interface MachineConfigLike {
-  initial?:
-    | string
-    | {
+    initial?: string | {
         target: string;
         actions?: unknown;
-      };
-  meta?: unknown;
-  tags?: string | readonly string[];
-  states?: Record<string, StateLike>;
-  on?: Record<string, unknown>;
-  /** The machine's initial context: a literal record or an input-taking factory. */
-  context?: unknown;
+    };
+    meta?: unknown;
+    tags?: string | readonly string[];
+    states?: Record<string, StateLike>;
+    on?: Record<string, unknown>;
+    /** The machine's initial context: a literal record or an input-taking factory. */
+    context?: unknown;
 }
-type InputMapper = (arg: { context: Record<string, unknown> }) => unknown;
+type InputMapper = (arg: {
+    context: Record<string, unknown>;
+}) => unknown;
 interface InvokeLike {
-  src?: unknown;
-  input?: InputMapper | Record<string, unknown>;
-  onDone?: unknown;
-  onError?: unknown;
+    src?: unknown;
+    input?: InputMapper | Record<string, unknown>;
+    onDone?: unknown;
+    onError?: unknown;
 }
 interface InvokeArrayLike extends ReadonlyArray<InvokeLike> {
-  src?: unknown;
-  input?: (arg: { context: Record<string, unknown> }) => unknown;
-  onDone?: unknown;
-  onError?: unknown;
+    src?: unknown;
+    input?: (arg: {
+        context: Record<string, unknown>;
+    }) => unknown;
+    onDone?: unknown;
+    onError?: unknown;
 }
 interface StateLike {
-  id?: string;
-  initial?: MachineConfigLike['initial'];
-  type?: string;
-  meta?: unknown;
-  tags?: string | readonly string[];
-  states?: Record<string, StateLike>;
-  invoke?: InvokeLike | InvokeArrayLike;
-  on?: Record<string, unknown>;
-  onDone?: unknown;
-  onError?: unknown;
+    id?: string;
+    initial?: MachineConfigLike['initial'];
+    type?: string;
+    meta?: unknown;
+    tags?: string | readonly string[];
+    states?: Record<string, StateLike>;
+    invoke?: InvokeLike | InvokeArrayLike;
+    on?: Record<string, unknown>;
+    onDone?: unknown;
+    onError?: unknown;
 }
 /** Both XState initial-transition forms select one immediate child key. */
-export declare function initialStateTarget(
-  initial: MachineConfigLike['initial'],
-): string | undefined;
+export declare function initialStateTarget(initial: MachineConfigLike['initial']): string | undefined;
 /**
  * Parses the GEARS items from a `gears` artifact: each `### <ID>` item's player,
  * blockquoted acting prompt, and optional ordered `Results:` metadata.
  */
 export declare function parseGearsItems(gears: string): GearsItem[];
+/** One delivery milestone a GEARS requirement item declares. */
+export interface GearsMilestone {
+    id: string;
+    /** The action item whose outcome establishes it. */
+    source: string;
+    /** The declared guard named; a nested call states its condition in words. */
+    outcome?: string;
+    key: string;
+    complete: boolean;
+    meaning: string;
+    identifiers: string[];
+}
+/**
+ * The delivery milestones a GEARS package declares and the nested calls whose
+ * milestones it relays, each the statement of an item of its own
+ * (verification-25, verification-95; DR-077).
+ */
+export declare function gearsMilestones(gears: string): {
+    milestones: GearsMilestone[];
+    relays: Array<{
+        id: string;
+        source: string;
+    }>;
+};
+/** What a milestone declares, wherever it is declared. */
+export declare function milestoneText(milestone: Pick<GearsMilestone, 'key' | 'complete' | 'meaning' | 'identifiers'>): string;
 /** Existing GEARS result-parser findings, without requiring a consumer FSM. */
 export declare function checkGearsResultContract(gears: string): string[];
 /** GEARS actor-clause findings, without changing parser classification. */
 export declare function checkGearsActorContract(gears: string): string[];
 /** The source generation and canonical role/cohort declaration of one GEARS artifact. */
 export interface GearsRoleContract {
-  generation: 'schema-1' | 'schema-3' | 'unspecified';
-  names: string[];
-  roleIds: string[];
-  concurrentRoleSets: string[][];
-  findings: string[];
+    generation: 'schema-1' | 'current' | 'unspecified';
+    names: string[];
+    roleIds: string[];
+    concurrentRoleSets: string[][];
+    findings: string[];
 }
-/** Canonical lowercase local-role id used by schema-3 artifacts. */
+/** Canonical lowercase local-role id used by current artifacts. */
 export declare function canonicalRoleId(name: string): string;
 /** Parses Roles/Players plus source-derived concurrent role sets without host bindings. */
-export declare function inspectGearsRoleContract(
-  gears: string,
-): GearsRoleContract;
+export declare function inspectGearsRoleContract(gears: string): GearsRoleContract;
 /**
  * Enumerates a machine's direct-Captain and delegated-player states, reading
  * `invoke.input` under a stub context to recover the static source binding.
  */
-export declare function enumerateCaptainStates(
-  config: MachineConfigLike,
-): CaptainState[];
+export declare function enumerateCaptainStates(config: MachineConfigLike): CaptainState[];
 /** Reads typed `playbook` actor bindings for structural introspection. */
-export declare function enumeratePlaybookStates(
-  config: MachineConfigLike,
-): PlaybookInvocationState[];
+export declare function enumeratePlaybookStates(config: MachineConfigLike): PlaybookInvocationState[];
 /**
  * Enumerates typed `script` actor calls across the complete state tree
- * (gears2fsm.md "Setup"; DR-013). A script state carries `stateId`,
- * `sourceItem`, the verbatim `command`, and exactly two exit-status guards; it
- * is not agent-invoking, so `needsBossReply` in its result map is malformed.
+ * (gears2fsm.md "Setup"; DR-077). A script state carries `stateId`,
+ * `sourceItem`, the `command` as written, the retained `values` its
+ * placeholders name, `keepStdout` where it keeps the output, and exactly two
+ * exit-status guards; it is not agent-invoking, so `needsBossReply` in its
+ * result map is malformed.
  */
-export declare function enumerateScriptStates(
-  config: MachineConfigLike,
-): ScriptInvocationState[];
+export declare function enumerateScriptStates(config: MachineConfigLike): ScriptInvocationState[];
 /**
  * A declarative item — a requirement or a test — has no unquoted `Captain
  * shall` line, so the parser assigns it no actor and no nested call; it maps to
@@ -227,140 +251,126 @@ export declare function isDeclarativeItem(item: GearsItem): boolean;
  * (verification-68; DR-065).
  */
 export declare function checkGearsPackageContract(gears: string): string[];
-/** Module-level schema-3 declarations needed beside the machine config. */
+/** Module-level declarations of the current generation needed beside the machine config. */
 export interface GearsFsmConformanceOptions {
-  concurrentRoleSets?: unknown;
-  /** Reviewed artifact schema for roleless non-controller machines. */
-  artifactSchema?: 1 | 3;
-  /** Exact source supplied by the artifact loader for this machine revision. */
-  sourceText?: string;
+    concurrentRoleSets?: unknown;
+    /** Reviewed artifact schema for roleless non-controller machines. */
+    artifactSchema?: ArtifactSchema;
+    /** Exact source supplied by the artifact loader for this machine revision. */
+    sourceText?: string;
 }
 /** Return only demonstrated conformance defects. */
-export declare function checkGearsFsmConformance(
-  gears: string,
-  config: MachineConfigLike,
-  options?: GearsFsmConformanceOptions,
-): string[];
+export declare function checkGearsFsmConformance(gears: string, config: MachineConfigLike, options?: GearsFsmConformanceOptions): string[];
 /** Classify conformance defects independently of unproved literal relays. */
-export declare function prepareGearsFsmConformance(
-  gears: string,
-  config: MachineConfigLike,
-  options?: GearsFsmConformanceOptions,
-): {
-  findings: string[];
-  advisories: string[];
+export declare function prepareGearsFsmConformance(gears: string, config: MachineConfigLike, options?: GearsFsmConformanceOptions): {
+    findings: string[];
+    advisories: string[];
 };
 /** Check literal relays at a supplied-FSM boundary without rechecking GEARS conformance. */
-export declare function checkGearsFsmChildRelays(
-  gears: string,
-  fsm: unknown,
-  options?: {
+export declare function checkGearsFsmChildRelays(gears: string, fsm: unknown, options?: {
     sourceText?: string;
     onAdvisory?: (finding: string) => void;
-  },
-): string[];
+}): string[];
 /** Exact action guards of Playbook 10's controller decision result. */
-export declare const CONTROLLER_ACTION_GUARDS: readonly [
-  'respond',
-  'resume',
-  'start',
-  'switch',
-  'dismiss',
-  'deliver',
-  'runtime',
-];
+export declare const CONTROLLER_ACTION_GUARDS: readonly ['respond', 'resume', 'start', 'switch', 'dismiss', 'deliver', 'runtime'];
 /** Exact legacy or recovery-capable controller domain. */
 export declare function isControllerDecisionResult(result: unknown): boolean;
 /** A single missing or extra key against the matching controller domain. */
-export declare function controllerDecisionNearMiss(result: unknown):
-  | {
-      missing: string[];
-      extra: string[];
-      domain: readonly string[];
-    }
-  | undefined;
+export declare function controllerDecisionNearMiss(result: unknown): {
+    missing: string[];
+    extra: string[];
+    domain: readonly string[];
+} | undefined;
 /** Whether a machine contains Playbook 10's grounded controller decision state. */
 export declare function isControllerMachine(config: MachineConfigLike): boolean;
 /** Whether an explicit direct-Captain result is one key from the controller domain. */
-export declare function hasControllerDecisionNearMiss(
-  config: MachineConfigLike,
-): boolean;
+export declare function hasControllerDecisionNearMiss(config: MachineConfigLike): boolean;
 /** Reject tags that prevent the public runtime returning a pending child. */
-export declare function checkFsmChildSuspension(
-  config: MachineConfigLike,
-): string[];
+export declare function checkFsmChildSuspension(config: MachineConfigLike): string[];
 /** The `gears2fsm`-mandated root pre-emption event name. */
-export declare const INTERRUPT_EVENT = 'BOSS_INTERRUPT';
+export declare const INTERRUPT_EVENT = "BOSS_INTERRUPT";
 /** The `gears2fsm`-mandated Boss-reply event and wait-state names. */
-export declare const BOSS_REPLY_EVENT = 'BOSS_REPLY';
-export declare const AWAIT_BOSS_REPLY_STATE = 'awaitBossReply';
+export declare const BOSS_REPLY_EVENT = "BOSS_REPLY";
+export declare const AWAIT_BOSS_REPLY_STATE = "awaitBossReply";
 /** One normalized transition arm of an `onDone`/`onError`/`on` declaration. */
 export interface TransitionArm {
-  index: number;
-  /** Target state key/id with any leading `#` stripped; null for a target-less arm. */
-  target: string | null;
-  guarded: boolean;
+    index: number;
+    /** Target state key/id with any leading `#` stripped; null for a target-less arm. */
+    target: string | null;
+    guarded: boolean;
 }
 /** Event name to its normalized transition arms. */
 export type EventArms = Record<string, TransitionArm[]>;
 /** One state node in the optional recursive topology for compound machines. */
 export interface StructuredStatePin {
-  path: string;
-  parent: string | null;
-  id: string | null;
-  publicStateId: string | null;
-  type: string | null;
-  initial: string | null;
-  tags: string[];
-  children: string[];
-  invokes: string[];
-  onDone: TransitionArm[];
-  onError: TransitionArm[];
-  on: EventArms;
+    path: string;
+    parent: string | null;
+    id: string | null;
+    publicStateId: string | null;
+    type: string | null;
+    initial: string | null;
+    tags: string[];
+    children: string[];
+    invokes: string[];
+    onDone: TransitionArm[];
+    onError: TransitionArm[];
+    on: EventArms;
 }
 /** The structural facts {@link pinIntrospection} pins for a machine (verification-4). */
 export interface IntrospectionPins {
-  initial: string | null;
-  /** Captain-invoking states, in declaration order. */
-  captain: {
-    state: string;
-    path?: string;
-    actor?: 'captain' | 'player';
-    sourceItem: string;
-    player: string;
-    /** Canonical schema-3 role; absent for historical schema-1 pins. */
-    role?: string;
-    resultKeys: string[];
-    onDone: TransitionArm[];
-    onError: TransitionArm[];
-    on: EventArms;
-  }[];
-  /** Non-captain states: finality and event surface. */
-  quiescent: {
-    state: string;
-    final: boolean;
-    on: EventArms;
-  }[];
-  /** Root-level event surface. */
-  rootOn: EventArms;
-  /** Root `BOSS_INTERRUPT` targets in arm order — the jumpable set. */
-  interruptTargets: string[];
-  /** Playbook-actor bindings, omitted when a machine declares none. */
-  playbook?: {
-    state: string;
-    path?: string;
-    playbookId?: string;
-    playbookIdContext?: string;
-    textContext?: string;
-    sourceItem?: string;
-    onDone: TransitionArm[];
-    onError: TransitionArm[];
-    on: EventArms;
-  }[];
-  /** Recursive topology, omitted to preserve flat-machine pin bytes. */
-  structured?: {
-    states: StructuredStatePin[];
-  };
+    initial: string | null;
+    /** Captain-invoking states, in declaration order. */
+    captain: {
+        state: string;
+        path?: string;
+        actor?: 'captain' | 'player';
+        sourceItem: string;
+        player: string;
+        /** Canonical current role; absent for historical schema-1 pins. */
+        role?: string;
+        resultKeys: string[];
+        onDone: TransitionArm[];
+        onError: TransitionArm[];
+        on: EventArms;
+    }[];
+    /** States that invoke no actor: finality and event surface. */
+    quiescent: {
+        state: string;
+        final: boolean;
+        on: EventArms;
+    }[];
+    /** Root-level event surface. */
+    rootOn: EventArms;
+    /** Root `BOSS_INTERRUPT` targets in arm order — the jumpable set. */
+    interruptTargets: string[];
+    /** Playbook-actor bindings, omitted when a machine declares none. */
+    playbook?: {
+        state: string;
+        path?: string;
+        playbookId?: string;
+        playbookIdContext?: string;
+        textContext?: string;
+        sourceItem?: string;
+        onDone: TransitionArm[];
+        onError: TransitionArm[];
+        on: EventArms;
+    }[];
+    /** Script-actor bindings, omitted when a machine declares none. */
+    script?: {
+        state: string;
+        path?: string;
+        sourceItem: string;
+        command: string;
+        keepStdout: boolean;
+        resultKeys: string[];
+        onDone: TransitionArm[];
+        onError: TransitionArm[];
+        on: EventArms;
+    }[];
+    /** Recursive topology, omitted to preserve flat-machine pin bytes. */
+    structured?: {
+        states: StructuredStatePin[];
+    };
 }
 /**
  * Normalizes an XState transition declaration — a string target, a
@@ -374,27 +384,24 @@ export declare function normalizeArms(raw: unknown): TransitionArm[];
  * arm, the quiescent states' event surfaces, the root event surface, and the
  * `BOSS_INTERRUPT` jumpable set.
  */
-export declare function pinIntrospection(
-  config: MachineConfigLike,
-): IntrospectionPins;
+export declare function pinIntrospection(config: MachineConfigLike): IntrospectionPins;
 /** The historical full continuation format, retained for schema-1 and old composers. */
-export declare const CONTINUATION_PREAMBLE =
-  'You previously paused this task to ask Boss a question; Boss has now replied. Continue the same task using the reply below.';
-export declare const BOSS_QUESTION_LABEL = 'Boss question:';
-export declare const BOSS_REPLY_LABEL = 'Boss reply:';
+export declare const CONTINUATION_PREAMBLE = "You previously paused this task to ask Boss a question; Boss has now replied. Continue the same task using the reply below.";
+export declare const BOSS_QUESTION_LABEL = "Boss question:";
+export declare const BOSS_REPLY_LABEL = "Boss reply:";
 /** One captain state's derived prompt contract (verification-5). */
 export interface PromptContractRow {
-  state: string;
-  sourceItem: string;
-  player: string;
-  /** Canonical schema-3 role; absent for historical schema-1 rows. */
-  role?: string;
-  /** Context fields the state's input thunk reads. */
-  reads: string[];
-  /** Input fields carrying a read context field's value, by sentinel tracing. */
-  wires: Record<string, string[]>;
-  /** `<...>` placeholder tokens in the prompt body, first-appearance order. */
-  placeholders: string[];
+    state: string;
+    sourceItem: string;
+    player: string;
+    /** Canonical current role; absent for historical schema-1 rows. */
+    role?: string;
+    /** Context fields the state's input thunk reads. */
+    reads: string[];
+    /** Input fields carrying a read context field's value, by sentinel tracing. */
+    wires: Record<string, string[]>;
+    /** `<...>` placeholder tokens in the prompt body, first-appearance order. */
+    placeholders: string[];
 }
 /** Lists the distinct `<...>` placeholder tokens in a prompt body, in order. */
 export declare function placeholdersIn(prompt: string): string[];
@@ -402,68 +409,53 @@ export declare function placeholdersIn(prompt: string): string[];
  * Traces which context fields an `invoke.input` thunk reads, via a recording
  * proxy context; reads collected up to a throw are kept.
  */
-export declare function probeContextReads(
-  inputFn: (arg: { context: Record<string, unknown> }) => unknown,
-  /** The machine's initial context, so a typed field does not truncate the trace. */
-  initial?: Record<string, unknown>,
-): string[];
+export declare function probeContextReads(inputFn: (arg: {
+    context: Record<string, unknown>;
+}) => unknown, 
+/** The machine's initial context, so a typed field does not truncate the trace. */
+initial?: Record<string, unknown>): string[];
 /**
  * Derives every captain state's prompt contract from the machine config
  * (verification-5): traced context reads, sentinel-traced input wiring, and the
  * prompt body's placeholder tokens.
  */
-export declare function capturePromptContract(
-  config: MachineConfigLike,
-): PromptContractRow[];
+export declare function capturePromptContract(config: MachineConfigLike): PromptContractRow[];
 /**
  * Derives, per captain state, which of its prompt's placeholder tokens the
  * linked composer substitutes when the wired context is present — pinned into
  * the emitted test so a token that later leaks unsubstituted fails it
  * (verification-5).
  */
-export declare function deriveSubstitutions(
-  config: MachineConfigLike,
-  compose: PromptComposer,
-  actor?: CaptainState['actor'],
-): Record<string, string[]>;
+export declare function deriveSubstitutions(config: MachineConfigLike, compose: PromptComposer, actor?: CaptainState['actor']): Record<string, string[]>;
 /** The shared runtime selects its keyed profile from direct root children. */
-export declare function usesKeyedBossQuestionContext(
-  config: MachineConfigLike,
-): boolean;
+export declare function usesKeyedBossQuestionContext(config: MachineConfigLike): boolean;
 /** Known-schema FSM input checks, without requiring a linked composer. */
-export declare function checkFsmContinuationInputs(
-  config: MachineConfigLike,
-  artifactSchema: 1 | 3,
-): string[];
+export declare function checkFsmContinuationInputs(config: MachineConfigLike, artifactSchema: ArtifactSchema): string[];
 /**
  * Checks the linked composer against the link contract for every captain state
  * (verification-5), returning findings (empty when conformant): the prompt body is
  * preserved modulo substituted placeholders, the adjudicator-facing Boss-reply
  * contract never leaks into a player prompt, no continuation appears on an
  * ordinary turn, and a Boss-reply continuation turn opens with a supported exact
- * prefix. Only an explicitly resumed schema-3 player may omit the question.
+ * prefix. Only an explicitly resumed current player may omit the question.
  */
 export declare function checkPromptComposition(opts: {
-  config: MachineConfigLike;
-  compose: PromptComposer;
-  /** Restricts the check to the states served by the matching composer. */
-  actor?: CaptainState['actor'];
-  /** Grounded linked-artifact schema for otherwise ambiguous direct Captain states. */
-  artifactSchema?: 1 | 3;
-  /** Collects observations that degrade the probe without failing the contract. */
-  diagnostics?: string[];
+    config: MachineConfigLike;
+    compose: PromptComposer;
+    /** Restricts the check to the states served by the matching composer. */
+    actor?: CaptainState['actor'];
+    /** Grounded linked-artifact schema for otherwise ambiguous direct Captain states. */
+    artifactSchema?: ArtifactSchema;
+    /** Collects observations that degrade the probe without failing the contract. */
+    diagnostics?: string[];
 }): string[];
 type PromptIdentity = (roleId: string) => string;
-type PromptComposer = (
-  input: unknown,
-  promptIdentity: PromptIdentity,
-  resuming?: boolean,
-) => string;
+type PromptComposer = (input: unknown, promptIdentity: PromptIdentity, resuming?: boolean) => string;
 /**
  * Package-export default for direct emitter callers. Full reserved-pipeline
  * runs override it with the artifact-local verifier support module.
  */
-export declare const VERIFY_MODULE = '@sublang/slc/verify';
+export declare const VERIFY_MODULE = "@sublang/slc/verify";
 /**
  * Finds the XState machine an `fsm` module exports — the export whose value has a
  * `.config.states` — so callers need not know its export name, and returns that
@@ -471,10 +463,8 @@ export declare const VERIFY_MODULE = '@sublang/slc/verify';
  *
  * @throws when the module exports no such machine.
  */
-export declare function findMachineConfig(
-  fsmModule: unknown,
-): MachineConfigLike;
-/** Reads the schema-3 cohort declaration from an imported FSM module. */
+export declare function findMachineConfig(fsmModule: unknown): MachineConfigLike;
+/** Reads the current cohort declaration from an imported FSM module. */
 export declare function findConcurrentRoleSets(fsmModule: unknown): unknown;
 /**
  * Builds a per-artifact vitest module that fails when the compiled FSM drifts
@@ -483,22 +473,22 @@ export declare function findConcurrentRoleSets(fsmModule: unknown): unknown;
  * needed), then asserts {@link checkGearsFsmConformance} finds nothing.
  */
 export declare function generateGearsFsmConformanceTest(opts: {
-  /** Basename shared by the artifacts (e.g. `code`). */
-  basename: string;
-  /** Import specifier for the compiled `fsm` module, relative to the test. */
-  fsmModule: string;
-  /** Path to the `gears` artifact, relative to the test. */
-  gearsFile: string;
-  /** Checked FSM revision containing the child input declarations. */
-  fsmSourceFile?: string;
-  /** Import specifier for this checker, relative to the test. */
-  verifyModule: string;
-  /** Reviewed schema baked into roleless artifact checks when available. */
-  artifactSchema?: 1 | 3;
-  coverage?: CoverageBudget;
-  controllerCompletionContract?: ControllerCompletionContract;
-  /** Emission-time schema evidence that must remain empty for a valid artifact. */
-  schemaFindings?: readonly string[];
+    /** Basename shared by the artifacts (e.g. `code`). */
+    basename: string;
+    /** Import specifier for the compiled `fsm` module, relative to the test. */
+    fsmModule: string;
+    /** Path to the `gears` artifact, relative to the test. */
+    gearsFile: string;
+    /** Checked FSM revision containing the child input declarations. */
+    fsmSourceFile?: string;
+    /** Import specifier for this checker, relative to the test. */
+    verifyModule: string;
+    /** Reviewed schema baked into roleless artifact checks when available. */
+    artifactSchema?: ArtifactSchema;
+    coverage?: CoverageBudget;
+    controllerCompletionContract?: ControllerCompletionContract;
+    /** Emission-time schema evidence that must remain empty for a valid artifact. */
+    schemaFindings?: readonly string[];
 }): string;
 /**
  * Emits the GEARS↔FSM conformance test as `slc` output beside a compiled
@@ -508,19 +498,19 @@ export declare function generateGearsFsmConformanceTest(opts: {
  * [DR-009](../decisions/009-slc-playbook-pipeline-compilation.md)).
  */
 export declare function emitGearsFsmConformanceTest(opts: {
-  /** The artifact directory (`<basename>.playbook/`) to emit the test into. */
-  artifactDir: string;
-  /** Basename shared by the artifacts (e.g. `code`). */
-  basename: string;
-  /** Checker import specifier; defaults to {@link VERIFY_MODULE}. */
-  verifyModule?: string;
-  /** Reviewed schema baked into roleless artifact checks when available. */
-  artifactSchema?: 1 | 3;
-  coverage?: CoverageBudget;
-  controllerCompletionContract?: ControllerCompletionContract;
-  /** Emission-time schema evidence that must remain empty for a valid artifact. */
-  schemaFindings?: readonly string[];
-  write?: (path: string, content: string) => Promise<void>;
+    /** The artifact directory (`<basename>.playbook/`) to emit the test into. */
+    artifactDir: string;
+    /** Basename shared by the artifacts (e.g. `code`). */
+    basename: string;
+    /** Checker import specifier; defaults to {@link VERIFY_MODULE}. */
+    verifyModule?: string;
+    /** Reviewed schema baked into roleless artifact checks when available. */
+    artifactSchema?: ArtifactSchema;
+    coverage?: CoverageBudget;
+    controllerCompletionContract?: ControllerCompletionContract;
+    /** Emission-time schema evidence that must remain empty for a valid artifact. */
+    schemaFindings?: readonly string[];
+    write?: (path: string, content: string) => Promise<void>;
 }): Promise<string>;
 /**
  * Imports a produced `fsm` artifact module for emission-time derivation. The
@@ -541,18 +531,18 @@ export declare function loadFsmModule(fsmPath: string): Promise<unknown>;
  * the linked source or its production import.
  */
 export declare function loadLinkedModuleForVerification(opts: {
-  linkedPath: string;
-  fsmPath: string;
+    linkedPath: string;
+    fsmPath: string;
 }): Promise<unknown>;
 /**
  * Builds a per-artifact vitest module that fails when the machine's structure
  * drifts from the topology pinned at build time (verification-4).
  */
 export declare function generateFsmIntrospectionTest(opts: {
-  basename: string;
-  fsmModule: string;
-  verifyModule: string;
-  pins: IntrospectionPins;
+    basename: string;
+    fsmModule: string;
+    verifyModule: string;
+    pins: IntrospectionPins;
 }): string;
 /**
  * Builds a per-artifact vitest module pinning the prompt contract derived from
@@ -562,43 +552,43 @@ export declare function generateFsmIntrospectionTest(opts: {
  * substitution maps.
  */
 export declare function generatePromptContractTest(opts: {
-  basename: string;
-  fsmModule: string;
-  verifyModule: string;
-  rows: PromptContractRow[];
-  /** Grounded artifact schema baked into continuation probes when available. */
-  artifactSchema?: 1 | 3;
-  /** Emission-time schema evidence that must remain empty for a valid artifact. */
-  schemaFindings?: readonly string[];
-  /** Present when the linked module beside the artifacts exposes its composer. */
-  composer?: {
-    playbookModule: string;
-    captain?: Record<string, string[]>;
-    player?: Record<string, string[]>;
-  };
+    basename: string;
+    fsmModule: string;
+    verifyModule: string;
+    rows: PromptContractRow[];
+    /** Grounded artifact schema baked into continuation probes when available. */
+    artifactSchema?: ArtifactSchema;
+    /** Emission-time schema evidence that must remain empty for a valid artifact. */
+    schemaFindings?: readonly string[];
+    /** Present when the linked module beside the artifacts exposes its composer. */
+    composer?: {
+        playbookModule: string;
+        captain?: Record<string, string[]>;
+        player?: Record<string, string[]>;
+    };
 }): string;
 /**
  * Schema decision shared by generated and standalone artifact verification
  * (verification-21). Reviewed provenance is evidence through its exact
  * historical map; any other provenance is evidence only through the engine
  * declaration read from the link target's installed package — `RUNTIME_ABI`
- * `1` with artifact schema `3` — and is otherwise reported unsupported
+ * `1` with {@link ARTIFACT_SCHEMA} — and is otherwise reported unsupported
  * (DR-028).
  */
 export declare function resolveArtifactSchemaForVerification(opts: {
-  /** Conformance before linking has no continuation composer to classify. */
-  requireContinuationSchema?: boolean;
-  artifactSchema?: 1 | 3;
-  provenance?: unknown;
-  /** The link target's installed engine declaration, when the caller read it. */
-  runtimeDeclaration?: PlaybookRuntimeDeclaration;
-  config?: MachineConfigLike;
-  linked?: {
-    default?: unknown;
-  };
+    /** Conformance before linking has no continuation composer to classify. */
+    requireContinuationSchema?: boolean;
+    artifactSchema?: ArtifactSchema;
+    provenance?: unknown;
+    /** The link target's installed engine declaration, when the caller read it. */
+    runtimeDeclaration?: PlaybookRuntimeDeclaration;
+    config?: MachineConfigLike;
+    linked?: {
+        default?: unknown;
+    };
 }): {
-  artifactSchema?: 1 | 3;
-  findings: string[];
+    artifactSchema?: ArtifactSchema;
+    findings: string[];
 };
 /**
  * The deterministic link-fidelity checks over one live linked `playbook` module
@@ -616,8 +606,8 @@ export declare function resolveArtifactSchemaForVerification(opts: {
  * diagnostic (verification-5).
  */
 export declare function checkLinkedModuleContract(opts: {
-  linkedPath: string;
-  fsmPath: string;
+    linkedPath: string;
+    fsmPath: string;
 }): Promise<string[]>;
 /**
  * Emits the prompt-contract test beside a compiled `playbook` artifact
@@ -634,20 +624,20 @@ export declare function checkLinkedModuleContract(opts: {
  * @throws when the `fsm` artifact cannot be imported or exports no machine.
  */
 export declare function emitPromptContractTest(opts: {
-  artifactDir: string;
-  basename: string;
-  verifyModule?: string;
-  /** Reviewed schema when the FSM shape alone cannot distinguish generations. */
-  artifactSchema?: 1 | 3;
-  /** Declared engine target provenance, not proof of the artifact's origin. */
-  provenance?: unknown;
-  /** The full-link target's installed engine declaration, when read (DR-028). */
-  runtimeDeclaration?: PlaybookRuntimeDeclaration;
-  write?: (path: string, content: string) => Promise<void>;
+    artifactDir: string;
+    basename: string;
+    verifyModule?: string;
+    /** Reviewed schema when the FSM shape alone cannot distinguish generations. */
+    artifactSchema?: ArtifactSchema;
+    /** Declared engine target provenance, not proof of the artifact's origin. */
+    provenance?: unknown;
+    /** The full-link target's installed engine declaration, when read (DR-028). */
+    runtimeDeclaration?: PlaybookRuntimeDeclaration;
+    write?: (path: string, content: string) => Promise<void>;
 }): Promise<{
-  path: string;
-  diagnostics: string[];
-  advisories: string[];
+    path: string;
+    diagnostics: string[];
+    advisories: string[];
 }>;
 /**
  * Emits the introspection test beside a compiled `playbook` artifact
@@ -658,9 +648,9 @@ export declare function emitPromptContractTest(opts: {
  * @throws when the `fsm` artifact cannot be imported or exports no machine.
  */
 export declare function emitFsmIntrospectionTest(opts: {
-  artifactDir: string;
-  basename: string;
-  verifyModule?: string;
-  write?: (path: string, content: string) => Promise<void>;
+    artifactDir: string;
+    basename: string;
+    verifyModule?: string;
+    write?: (path: string, content: string) => Promise<void>;
 }): Promise<string>;
 export * from './verify-coverage.js';

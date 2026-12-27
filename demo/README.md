@@ -56,8 +56,9 @@ npx playbook run "/workflow There is a bug in the median function in sample.c: t
 git log --oneline
 ```
 
-This calls real agents. The workflow initializes a Git repository rooted
-in the current directory if needed, then the coder changes and commits
+This calls real agents. The workflow runs the source's
+command (`$`) to initialize a Git repository rooted in the current directory
+if there is none, then the coder changes and commits
 code, the reviewer inspects the commit, and they resolve findings within
 the source's bounds: at most two review loops and two debate rounds.
 The agents commit into the directory where you run the command.
@@ -84,8 +85,9 @@ effort: xhigh
 ```
 
 The compiler normalizes the prose, generates GEARS requirements and an
-XState machine, applies the default optimization passes, and links a
-runtime module. Its stdout lists artifacts; stderr reports phase progress
+XState machine, and links a runtime module. In between, a default pass moves
+each prompt's changing values after its instructions, so repeated calls can
+share a cached prefix. Its stdout lists artifacts; stderr reports phase progress
 and heartbeats. Compilation time depends on the procedure and model;
 the [performance report](../docs/compilation-performance.md) records measured
 settings and their limits. If unresolved source behavior needs clarification,
@@ -93,7 +95,7 @@ exit `2` names the source and questions: edit the source and repeat the command.
 
 The fresh entry is `./workflow.mjs`, with intermediates and tests under
 `./workflow.playbook/`. To run it, change only the English entry's `from`
-in `.spex/config/playbook.config.yaml` from `../../reference/workflow.ts`
+in `.spex/config/playbook.config.yaml` from `../../reference/workflow.mjs`
 to `../../workflow.mjs`,
 then repeat the list and run commands above. The Chinese reference remains
 available; compiling `workflow.zh.txt` similarly emits `workflow.zh.mjs`.
@@ -101,8 +103,8 @@ available; compiling `workflow.zh.txt` similarly emits `workflow.zh.mjs`.
 | Artifact | Purpose |
 | --- | --- |
 | `workflow.text.md` | Normalized source with declared roles and ordered steps. |
-| `workflow.gears.raw.md` | GEARS requirements before optimization. |
-| `workflow.gears.md` | Optimized requirements, including a fixed Git setup script. |
+| `workflow.gears.raw.md` | GEARS requirements before the prompt pass. |
+| `workflow.gears.md` | Final requirements, including the Git setup command exactly as the source states it. |
 | `workflow.fsm.ts` | Deterministic state machine. |
 | `workflow.playbook.ts` | Linked runtime module. |
 | `workflow.*.test.ts` | Generated checks binding the artifacts to the requirements. |
@@ -110,7 +112,7 @@ available; compiling `workflow.zh.txt` similarly emits `workflow.zh.mjs`.
 
 ## Roles and reuse
 
-A schema-3 entry is enabled through configuration, then invoked as a slash
+A compiled entry is enabled through configuration, then invoked as a slash
 command. It is not passed as a positional filename to `playbook run`.
 English declares `coder` and `reviewer`; Chinese declares `编码者` and `审查者`.
 The template binds both languages to `demo.coder` and `demo.reviewer`.

@@ -15,7 +15,7 @@
 // these machines declare no delegated role, so no turn ever crosses
 // `callPlayer`. text2gears and gears2fsm declare a deterministic textual entry
 // event, so a fresh Boss turn enters with zero classifier calls; link declares
-// a payload-free `TRANSFORMATION_REQUEST` that the classifier judge selects.
+// a payload-free `START` that the classifier judge selects.
 
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -61,8 +61,8 @@ const CLASSIFICATION_ANCHOR =
   'Classify the following Boss message into exactly one event.';
 const ADJUDICATION_ANCHOR = 'Adjudicate the direct Captain output';
 
-/** link classifies its payload-free entry as `TRANSFORMATION_REQUEST`. */
-const TRANSFORMATION_REQUEST = '{"type":"TRANSFORMATION_REQUEST"}';
+/** link classifies its payload-free entry as `START`. */
+const START = '{"type":"START"}';
 /** Every meta phase adjudicates its Captain output into `compiled`. */
 const COMPILED = '{"guard":"compiled"}';
 
@@ -162,7 +162,7 @@ const artifacts: readonly ArtifactCase[] = [
     name: 'text2gears',
     create: createArtifact.text2gears,
     bossText: 'Compile the requested source into GEARS.',
-    // Deterministic textual entry: the only judge call adjudicates TEXT2GEARS-1.
+    // Deterministic textual entry: the only judge call adjudicates text2gears-1.
     judgeReplies: [COMPILED],
     firstJudgeAnchor: ADJUDICATION_ANCHOR,
     promptAnchor: 'Compose one GEARS item per behavior.',
@@ -171,7 +171,7 @@ const artifacts: readonly ArtifactCase[] = [
     name: 'gears2fsm',
     create: createArtifact.gears2fsm,
     bossText: 'Compile the GEARS package into an FSM.',
-    // Deterministic textual entry: the only judge call adjudicates GEARS2FSM-1.
+    // Deterministic textual entry: the only judge call adjudicates gears2fsm-1.
     judgeReplies: [COMPILED],
     firstJudgeAnchor: ADJUDICATION_ANCHOR,
     promptAnchor: 'Emit one XState v5 machine per package.',
@@ -180,8 +180,8 @@ const artifacts: readonly ArtifactCase[] = [
     name: 'link',
     create: createArtifact.link,
     bossText: 'Link /tmp/machine.fsm.ts into /tmp/machine.playbook.ts.',
-    // Classified entry, then adjudication of LINK-1.
-    judgeReplies: [TRANSFORMATION_REQUEST, COMPILED],
+    // Classified entry, then adjudication of link-1.
+    judgeReplies: [START, COMPILED],
     firstJudgeAnchor: CLASSIFICATION_ANCHOR,
     promptAnchor: 'Link the machine into a PlaybookRuntime.',
   },
@@ -202,7 +202,7 @@ describe('reviewed compiled meta-phase artifacts', () => {
       expect(checkCompiledExecutionFidelity(definition, gears)).toEqual({
         applicable: true,
         findings: [],
-        item: `${name.toUpperCase()}-1`,
+        item: `${name}-1`,
       });
       expect(gears).toContain('> <definition>');
       expect(gears).not.toContain('<boss-intent>');
@@ -368,7 +368,7 @@ describe('reviewed compiled meta-phase artifacts', () => {
       rootSession({
         callJudge: async () => {
           judgeCalls += 1;
-          return TRANSFORMATION_REQUEST;
+          return START;
         },
         callCaptain: async () => {
           started();
@@ -431,7 +431,7 @@ describe('reviewed compiled meta-phase artifacts', () => {
       rootSession({
         callJudge: async () => {
           controller.abort();
-          return TRANSFORMATION_REQUEST;
+          return START;
         },
         callCaptain: async () => {
           captainCalls += 1;
@@ -494,7 +494,7 @@ describe('reviewed compiled meta-phase artifacts', () => {
     {
       name: 'link',
       create: createArtifact.link,
-      priorReplies: [TRANSFORMATION_REQUEST] as readonly string[],
+      priorReplies: [START] as readonly string[],
       bossText: 'Link the artifact.',
     },
   ])(
@@ -699,9 +699,7 @@ describe('compiled meta-phase SLC boundary (phase-execution-26, phase-execution-
         `write only ${join(dir, 'workflow.playbook.ts')}`,
       ],
       judgeReply: (prompt) =>
-        prompt.startsWith(CLASSIFICATION_ANCHOR)
-          ? TRANSFORMATION_REQUEST
-          : COMPILED,
+        prompt.startsWith(CLASSIFICATION_ANCHOR) ? START : COMPILED,
     },
   ];
 

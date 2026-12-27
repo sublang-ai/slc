@@ -591,16 +591,16 @@ describe('format checks follow the format (DR-075)', () => {
 
     it('snapshots the named file in a managed attempt and refuses a directory (standalone-compilation-13)', async () => {
       const managed = (upstream: string) =>
-        runSlc(['playbook.optimize', gears, '--upstream', upstream], {
+        runSlc(['playbook.prefix', gears, '--upstream', upstream], {
           cwd: root,
           resolver: withReservedPipelines(
             createPipelineResolver([join(repository, 'pipelines')]),
           ),
-          executor: writing({ optimize: ALTERED }),
+          executor: writing({ prefix: ALTERED }),
         });
       const result = await managed(text);
       expect(result.ok).toBe(false);
-      expect(calls).toEqual(['optimize']);
+      expect(calls).toEqual(['prefix']);
       const attempts = join(root, 'task.playbook', '.slc', 'attempts');
       const [attempt] = await readdir(attempts);
       expect(

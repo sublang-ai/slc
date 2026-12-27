@@ -109,5 +109,5 @@ Such a name is a legal entry source today [[pipeline-6](../packages/pipeline.md#
 ## References
 
 [1]: https://github.com/sublang-ai/spex/blob/ae07cf12a648638324ec6c952efcda355931e2b3/specs/packages/environments.md#environments-1 "Spex release layout and entry kinds"
-[2]: https://github.com/sublang-ai/playbook/blob/main/slc/text2gears.md#script-behaviors "Playbook: script behaviors"
+[2]: https://github.com/sublang-ai/playbook/blob/v23.0.0/slc/text2gears.md#script-behaviors "Playbook: script behaviors"
 [3]: https://github.com/sublang-ai/playbook/blob/196f5ffff10f8399777cf115128df8debf9dd4a0/specs/packages/playbook-cli.md#playbook-cli-18 "Playbook: the non-interactive run"

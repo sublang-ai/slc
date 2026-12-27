@@ -87,7 +87,7 @@ Genuinely historical entries retain the legacy loader behavior
 ## Quick start
 
 Write a prose workflow as a `.md` or `.txt` file —
-[`demo/workflow.txt`](demo/workflow.txt) is a one-paragraph
+[`demo/workflow.txt`](demo/workflow.txt) is a short
 example — and compile it from any directory:
 
 ```bash
@@ -203,7 +203,7 @@ its earlier compilation or semantic review, or detect every coherently stale
 selection. Review manual Source/artifact amendments before using them.
 Host registration and actual workflow acceptance remain separate steps.
 `slc --help` shows all invocation forms and flags, including
-`--no-optimize` to skip the optimization passes.
+`--no-optimize` to skip the pipeline's passes.
 
 ### Incremental recompiles
 

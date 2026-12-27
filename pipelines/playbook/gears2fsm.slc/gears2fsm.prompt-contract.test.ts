@@ -18,7 +18,7 @@ import * as playbook from './gears2fsm.playbook.js';
 const CONTRACT = [
   {
     state: 'transform',
-    sourceItem: 'GEARS2FSM-1',
+    sourceItem: 'gears2fsm-1',
     player: '',
     reads: ['bossReply', 'definition', 'pendingBossQuestion'],
     wires: {
@@ -28,8 +28,8 @@ const CONTRACT = [
     },
     placeholders: ['<definition>'],
   },
-];
-const SCHEMA_FINDINGS = [];
+] as const;
+const SCHEMA_FINDINGS: readonly string[] = [];
 
 describe('gears2fsm: prompt contract', () => {
   it('uses consistent artifact-schema evidence', () => {
@@ -42,7 +42,7 @@ describe('gears2fsm: prompt contract', () => {
 
   const CAPTAIN_SUBSTITUTED = {
     transform: ['<definition>'],
-  };
+  } as const;
 
   const composeCaptain = (
     playbook as unknown as {
@@ -56,7 +56,7 @@ describe('gears2fsm: prompt contract', () => {
         config: findMachineConfig(fsm),
         compose: composeCaptain,
         actor: 'captain',
-        artifactSchema: 3,
+        artifactSchema: 4,
       }),
     ).toEqual([]);
   });

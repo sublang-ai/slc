@@ -1,9 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai> -->
 
-# Text-to-GEARS Transformation
-
-### TEXT2GEARS-1
+### text2gears-1
 
 Where the phase host supplies `<definition>` as the exact bytes of the definition file the request names, when a transformation request names a `text` Source (`.md`) and a `gears` Target (`.md`), Captain shall carry out the text-to-GEARS transformation as specified:
 
@@ -16,3 +14,4 @@ Where the phase host supplies `<definition>` as the exact bytes of the definitio
 Results:
 - `compiled`: Captain wrote the named Target as the relayed definition specifies.
 - `rejected`: Captain reported that the Source cannot be transformed under the relayed definition and left the Target unwritten.
+

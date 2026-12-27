@@ -15,7 +15,7 @@ const PINNED = {
     {
       state: 'transform',
       actor: 'captain',
-      sourceItem: 'GEARS2FSM-1',
+      sourceItem: 'gears2fsm-1',
       player: '',
       resultKeys: ['compiled', 'needsBossReply', 'rejected'],
       onDone: [
@@ -55,7 +55,7 @@ const PINNED = {
       state: 'ready',
       final: false,
       on: {
-        TRANSFORMATION_REQUEST: [
+        BOSS_INTENT: [
           {
             index: 0,
             target: 'transform',
@@ -80,13 +80,20 @@ const PINNED = {
             guarded: false,
           },
         ],
+        BOSS_INTENT: [
+          {
+            index: 0,
+            target: 'transform',
+            guarded: true,
+          },
+        ],
       },
     },
     {
       state: 'failed',
       final: false,
       on: {
-        TRANSFORMATION_REQUEST: [
+        BOSS_INTENT: [
           {
             index: 0,
             target: 'transform',
@@ -110,13 +117,18 @@ const PINNED = {
     BOSS_INTERRUPT: [
       {
         index: 0,
+        target: 'ready',
+        guarded: true,
+      },
+      {
+        index: 1,
         target: 'transform',
         guarded: true,
       },
     ],
   },
-  interruptTargets: ['transform'],
-};
+  interruptTargets: ['ready', 'transform'],
+} as const;
 
 describe('gears2fsm: FSM introspection', () => {
   it('matches the machine topology pinned at build time', () => {

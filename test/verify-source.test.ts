@@ -15,21 +15,23 @@ import {
 } from '../src/verify-source.js';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
-const sdlc = join(
+const reference = join(
   repoRoot,
   'node_modules',
   '@sublang',
   'playbook',
   'reference',
-  'sdlc',
 );
 
 const read = (path: string): string => readFileSync(path, 'utf8');
 
-const maintained = (name: string): { source: string; gears: string } => ({
-  source: read(join(sdlc, `${name}.md`)),
-  gears: read(join(sdlc, `${name}.playbook`, `${name}.gears.md`)),
-});
+const maintained = (name: string): { source: string; gears: string } => {
+  const folder = join(reference, name, 'playbooks', name);
+  return {
+    source: read(join(folder, `${name}.md`)),
+    gears: read(join(folder, `${name}.playbook`, `${name}.gears.md`)),
+  };
+};
 
 const authoredSource = (blocks: readonly (readonly string[])[]): string =>
   blocks
@@ -74,7 +76,7 @@ const fragmentRange = (
 describe('Source-fidelity conservation check (verification-25, verification-26)', () => {
   // A `\r` left on a split line defeats `/^>\s?(.*)$/` outright, which emptied
   // the fragment set and silently accepted an invented prompt (verification-25).
-  it.each(['code', 'review', 'decide', 'dev', 'branch', 'pr'])(
+  it.each(['code', 'review', 'decide', 'dev', 'branch', 'pr', 'inspect'])(
     'reads the CRLF %s pair exactly as its LF form',
     (name) => {
       const { source, gears } = maintained(name);
@@ -96,29 +98,13 @@ describe('Source-fidelity conservation check (verification-25, verification-26)'
     },
   );
 
-  it.each(['code', 'review', 'decide', 'dev', 'branch'])(
+  it.each(['code', 'review', 'decide', 'dev', 'branch', 'pr', 'inspect'])(
     'reports no finding for the maintained %s pair',
     (name) => {
       const { source, gears } = maintained(name);
       expect(checkSourceGearsContract(source, gears)).toEqual([]);
     },
   );
-
-  it('refuses the scripts an optimize pass derived, and nothing else, in the maintained pr pair', () => {
-    // Its Source quotes the commands without marking them, so each is a prompt
-    // the package dropped as well as a script the Source never stated.
-    const { source, gears } = maintained('pr');
-    expect(checkSourceGearsContract(source, gears)).toEqual([
-      ...[2, 4, 5, 6, 7].map(
-        (item) =>
-          `pr-${item}: is a script item, but the source marks no such command`,
-      ),
-      ...[68, 463, 327, 678, 899].map(
-        (line) =>
-          `source prompt fragment at line ${line} was dropped or changed`,
-      ),
-    ]);
-  });
 
   it('refuses only the derived script of a plain-prose Source that authors no fragment', () => {
     const source = read(join(repoRoot, 'demo', 'workflow.txt'));
@@ -248,7 +234,9 @@ When a fabricated condition holds, Captain shall prompt Coder:
 
   it('names a dropped authored fragment by its Source line', () => {
     const { source, gears } = maintained('code');
-    const fragment = sourcePromptFragments(source)[1];
+    const fragment = sourcePromptFragments(source).find(
+      ({ kind }) => kind === 'instruction',
+    )!;
     const lines = gears.split('\n');
     const range = fragmentRange(lines, fragment.lines);
     const dropped = [
@@ -274,9 +262,10 @@ When a fabricated condition holds, Captain shall prompt Coder:
     );
     const first = fragmentRange(lines, instructions[0].lines);
     // Newer sources also give REVIEW its own instruction after the appendix.
-    const appendix = instructions.find(
-      ({ lines }) =>
-        lines[0] === 'Keep to the original intent and follow what it asks.',
+    const appendix = instructions.find(({ lines }) =>
+      lines[0].startsWith(
+        'The original request is both the goal and the limit.',
+      ),
     );
     expect(appendix).toBeDefined();
     const second = fragmentRange(lines, appendix!.lines, first.end);
@@ -1279,15 +1268,15 @@ When a fabricated condition holds, Captain shall prompt Coder:
   );
 
   it('names a result that declares a non-identifier output property', () => {
-    const { source, gears } = maintained('decide');
+    const { source, gears } = maintained('branch');
     const quotedKebab = gears.replace(
-      '`latestCommit: <commit identity>`',
-      '`decide-commit: <commit identity>`',
+      '`branch: <proposed new branch name>`',
+      '`new-branch: <proposed new branch name>`',
     );
     expect(quotedKebab).not.toBe(gears);
 
     expect(checkSourceGearsContract(source, quotedKebab)).toEqual([
-      'decide-3: result `committed` names the non-identifier output property "decide-commit"',
+      'branch-1: result `newBranch` names the non-identifier output property "new-branch"',
     ]);
   });
 

@@ -2469,7 +2469,9 @@ describe('conformance against the reference artifacts', () => {
       'utf8',
     );
     // The package-form current reference has declarative items beside two
-    // delegated Coder phases followed by one review over all phase commits.
+    // delegated Coder phases and their one correction (code-41), the script
+    // steps before and after them (code-38, code-39, code-40), and one review
+    // over all phase commits (code-3).
     const items = parseGearsItems(referenceGears);
     const actions = items.filter(
       (item) =>
@@ -2478,8 +2480,12 @@ describe('conformance against the reference artifacts', () => {
         item.playbookIdContext !== undefined,
     );
     expect(actions.map((item) => item.id)).toEqual([
+      'code-38',
+      'code-39',
       'code-1',
       'code-2',
+      'code-40',
+      'code-41',
       'code-3',
     ]);
     expect(items.length).toBeGreaterThan(actions.length);
@@ -2666,17 +2672,19 @@ describe('pinIntrospection (verification-4)', () => {
     });
   });
 
-  it('pins the reference machine: two delegated Coder phases and one review', async () => {
+  it('pins the reference machine: two delegated Coder phases, one correction and one review', async () => {
     const pins = pinIntrospection(findMachineConfig(await referenceFsm()));
     expect(pins.initial).toBe('ready');
     // Declaration order in the reference is not item order; coverage is a set.
     expect(pins.captain.map((state) => state.sourceItem).sort()).toEqual([
-      'CODE-1',
-      'CODE-2',
+      'code-1',
+      'code-2',
+      'code-41',
     ]);
     expect(pins.captain.map((state) => state.state)).toEqual([
       'firstPhase',
-      'irTaskPhase',
+      'taskPhase',
+      'correction',
     ]);
     // Current delegation binds the canonical local role, never a player.
     for (const state of pins.captain) {
@@ -2691,31 +2699,25 @@ describe('pinIntrospection (verification-4)', () => {
       })),
     ).toEqual([
       {
-        state: 'reviewIntent',
+        state: 'review',
         playbookId: 'review',
-        sourceItem: 'CODE-3',
+        sourceItem: 'code-3',
       },
     ]);
-    // Both delegated phases expose guarded root interrupt targets.
+    // Both phases, and not the correction, are guarded root interrupt targets.
     expect(pins.rootOn).toEqual({
       BOSS_INTERRUPT: [
         { index: 0, target: 'firstPhase', guarded: true },
-        { index: 1, target: 'irTaskPhase', guarded: true },
+        { index: 1, target: 'taskPhase', guarded: true },
       ],
     });
-    expect(pins.interruptTargets).toEqual(['firstPhase', 'irTaskPhase']);
-    const contracts = JSON.parse(
-      readFileSync(
-        join(referenceDir, '../../../slc/workflow-contracts.json'),
-        'utf8',
-      ),
-    );
-    const terminals = Object.hasOwn(
-      contracts.workflows.review.output.properties ?? {},
-      'verdict',
-    )
-      ? ['reviewBlocked', 'reviewFailed', 'done', 'passedWithFindings']
-      : ['reviewFailed', 'done'];
+    expect(pins.interruptTargets).toEqual(['firstPhase', 'taskPhase']);
+    const terminals = [
+      'done',
+      'passedWithFindings',
+      'reviewBlocked',
+      'reviewFailed',
+    ];
     expect(pins.quiescent.map((state) => state.state)).toEqual([
       'ready',
       'awaitBossReply',
@@ -2730,6 +2732,31 @@ describe('pinIntrospection (verification-4)', () => {
       expect(state.resultKeys).toContain('needsBossReply');
       expect(state.onError.length).toBeGreaterThan(0);
     }
+    // A script state is pinned with its command and both exit-status arms.
+    expect(pins.script?.map(({ state }) => state)).toEqual([
+      'setup',
+      'observe',
+      'check',
+    ]);
+    for (const state of pins.script ?? []) {
+      expect(state.command).not.toBe('');
+      expect(state.resultKeys).toHaveLength(2);
+      expect(state.onDone.length).toBeGreaterThan(0);
+      expect(state.onError.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('pins a script state so that a rewired completion arm changes the pins', async () => {
+    const config = findMachineConfig(await referenceFsm());
+    const check = config.states?.check;
+    const rewired = {
+      ...config,
+      states: {
+        ...config.states,
+        check: { ...check, invoke: { ...check?.invoke, onDone: '#done' } },
+      },
+    };
+    expect(pinIntrospection(rewired)).not.toEqual(pinIntrospection(config));
   });
 });
 
@@ -4100,11 +4127,12 @@ describe('checkPromptComposition (verification-5)', () => {
     ).toEqual([
       {
         state: 'firstPhase',
-        sourceItem: 'CODE-1',
+        sourceItem: 'code-1',
         player: '',
         role: 'coder',
       },
-      { state: 'irTaskPhase', sourceItem: 'CODE-2', player: '', role: 'coder' },
+      { state: 'taskPhase', sourceItem: 'code-2', player: '', role: 'coder' },
+      { state: 'correction', sourceItem: 'code-41', player: '', role: 'coder' },
     ]);
     expect(
       checkPromptComposition({
@@ -4118,18 +4146,20 @@ describe('checkPromptComposition (verification-5)', () => {
     );
     // The published reference substitutes the relayed caller
     // input and run results on every phase, the IR number on the IR-task
-    // phase, and the Coder model on both commits.
+    // phase, the Coder model on both commits, and the check's reason on the
+    // correction.
     expect(substituted.firstPhase).toEqual([
       '<coder-llm>',
       '<caller-input>',
       '<run-results>',
     ]);
-    expect(substituted.irTaskPhase).toEqual([
+    expect(substituted.taskPhase).toEqual([
       '<coder-llm>',
       '<caller-input>',
       '<ir-number>',
       '<run-results>',
     ]);
+    expect(substituted.correction).toEqual(['<check-result>']);
   });
 });
 

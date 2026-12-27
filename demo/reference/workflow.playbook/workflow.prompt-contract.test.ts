@@ -11,92 +11,126 @@ import {
   checkPromptComposition,
   deriveSubstitutions,
   findMachineConfig,
-} from './.slc-verify/verify.js';
-import * as fsm from './workflow.fsm.js';
-import * as playbook from './workflow.playbook.js';
+} from "./.slc-verify/verify.js";
+import * as fsm from "./workflow.fsm.js";
+import * as playbook from "./workflow.playbook.js";
 
 const CONTRACT = [
   {
-    state: 'implement',
-    sourceItem: 'WORKFLOW-2',
-    player: '',
-    role: 'coder',
-    reads: ['bossReply', 'inputTask', 'pendingBossQuestion'],
-    wires: {
-      inputTask: ['inputTask'],
-      pendingBossQuestion: ['pendingBossQuestion'],
-      bossReply: ['bossReply'],
+    "state": "implement",
+    "sourceItem": "workflow-text-5",
+    "player": "",
+    "role": "coder",
+    "reads": [
+      "bossIntent",
+      "pendingBossQuestion"
+    ],
+    "wires": {
+      "bossIntent": [
+        "bossIntent"
+      ]
     },
-    placeholders: ['<input-task>'],
+    "placeholders": [
+      "<boss-intent>"
+    ]
   },
   {
-    state: 'review',
-    sourceItem: 'WORKFLOW-3',
-    player: '',
-    role: 'reviewer',
-    reads: ['bossReply', 'pendingBossQuestion'],
-    wires: {
-      pendingBossQuestion: ['pendingBossQuestion'],
-      bossReply: ['bossReply'],
-    },
-    placeholders: [],
+    "state": "review",
+    "sourceItem": "workflow-text-6",
+    "player": "",
+    "role": "reviewer",
+    "reads": [
+      "pendingBossQuestion"
+    ],
+    "wires": {},
+    "placeholders": []
   },
   {
-    state: 'judgeFindings',
-    sourceItem: 'WORKFLOW-4',
-    player: '',
-    role: 'coder',
-    reads: ['bossReply', 'pendingBossQuestion', 'reviewFindings'],
-    wires: {
-      reviewFindings: ['reviewFindings'],
-      pendingBossQuestion: ['pendingBossQuestion'],
-      bossReply: ['bossReply'],
+    "state": "judge",
+    "sourceItem": "workflow-text-7",
+    "player": "",
+    "role": "coder",
+    "reads": [
+      "findings",
+      "pendingBossQuestion"
+    ],
+    "wires": {
+      "findings": [
+        "findings"
+      ]
     },
-    placeholders: ['<reviewFindings>'],
+    "placeholders": [
+      "<findings>"
+    ]
   },
   {
-    state: 'argue',
-    sourceItem: 'WORKFLOW-5',
-    player: '',
-    role: 'reviewer',
-    reads: ['bossReply', 'coderJudgment', 'pendingBossQuestion'],
-    wires: {
-      coderJudgment: ['coderJudgment'],
-      pendingBossQuestion: ['pendingBossQuestion'],
-      bossReply: ['bossReply'],
+    "state": "respond",
+    "sourceItem": "workflow-text-8",
+    "player": "",
+    "role": "reviewer",
+    "reads": [
+      "judgment",
+      "pendingBossQuestion"
+    ],
+    "wires": {
+      "judgment": [
+        "judgment"
+      ]
     },
-    placeholders: ['<coderJudgment>'],
+    "placeholders": [
+      "<judgment>"
+    ]
   },
   {
-    state: 'judgeArgument',
-    sourceItem: 'WORKFLOW-6',
-    player: '',
-    role: 'coder',
-    reads: ['bossReply', 'pendingBossQuestion', 'reviewerArgument'],
-    wires: {
-      reviewerArgument: ['reviewerArgument'],
-      pendingBossQuestion: ['pendingBossQuestion'],
-      bossReply: ['bossReply'],
+    "state": "reconsider",
+    "sourceItem": "workflow-text-9",
+    "player": "",
+    "role": "coder",
+    "reads": [
+      "argument",
+      "findings",
+      "pendingBossQuestion"
+    ],
+    "wires": {
+      "findings": [
+        "findings"
+      ],
+      "argument": [
+        "argument"
+      ]
     },
-    placeholders: ['<reviewerArgument>'],
+    "placeholders": [
+      "<findings>",
+      "<argument>"
+    ]
   },
   {
-    state: 'apply',
-    sourceItem: 'WORKFLOW-7',
-    player: '',
-    role: 'coder',
-    reads: ['bossReply', 'coderJudgment', 'pendingBossQuestion'],
-    wires: {
-      coderJudgment: ['coderJudgment'],
-      pendingBossQuestion: ['pendingBossQuestion'],
-      bossReply: ['bossReply'],
+    "state": "commit",
+    "sourceItem": "workflow-text-10",
+    "player": "",
+    "role": "coder",
+    "reads": [
+      "findings",
+      "judgment",
+      "pendingBossQuestion"
+    ],
+    "wires": {
+      "findings": [
+        "findings"
+      ],
+      "judgment": [
+        "judgment"
+      ]
     },
-    placeholders: ['<coderJudgment>'],
-  },
-];
-const SCHEMA_FINDINGS = [];
+    "placeholders": [
+      "<findings>",
+      "<judgment>"
+    ]
+  }
+] as const;
+const SCHEMA_FINDINGS: readonly string[] = [];
 
-describe('workflow: prompt contract', () => {
+describe("workflow: prompt contract", () => {
   it('uses consistent artifact-schema evidence', () => {
     expect(SCHEMA_FINDINGS).toEqual([]);
   });
@@ -105,20 +139,32 @@ describe('workflow: prompt contract', () => {
     expect(capturePromptContract(findMachineConfig(fsm))).toEqual(CONTRACT);
   });
 
-  const PLAYER_SUBSTITUTED = {
-    implement: ['<input-task>'],
-    review: [],
-    judgeFindings: ['<reviewFindings>'],
-    argue: ['<coderJudgment>'],
-    judgeArgument: ['<reviewerArgument>'],
-    apply: ['<coderJudgment>'],
-  };
+const PLAYER_SUBSTITUTED = {
+  "implement": [
+    "<boss-intent>"
+  ],
+  "review": [],
+  "judge": [
+    "<findings>"
+  ],
+  "respond": [
+    "<judgment>"
+  ],
+  "reconsider": [
+    "<findings>",
+    "<argument>"
+  ],
+  "commit": [
+    "<findings>",
+    "<judgment>"
+  ]
+} as const;
 
-  const composePlayer = (
-    playbook as unknown as {
-      _internal: { composePlayerPrompt: (input: unknown) => string };
-    }
-  )._internal.composePlayerPrompt;
+const composePlayer = (
+  playbook as unknown as {
+    _internal: { composePlayerPrompt: (input: unknown) => string };
+  }
+)._internal.composePlayerPrompt;
 
   it('composes player prompts per the link contract', () => {
     expect(
@@ -126,14 +172,18 @@ describe('workflow: prompt contract', () => {
         config: findMachineConfig(fsm),
         compose: composePlayer,
         actor: 'player',
-        artifactSchema: 3,
+        artifactSchema: 4,
       }),
     ).toEqual([]);
   });
 
   it('substitutes the player placeholders pinned at build time', () => {
     expect(
-      deriveSubstitutions(findMachineConfig(fsm), composePlayer, 'player'),
+      deriveSubstitutions(
+        findMachineConfig(fsm),
+        composePlayer,
+        'player',
+      ),
     ).toEqual(PLAYER_SUBSTITUTED);
   });
 });

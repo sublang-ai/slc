@@ -6,382 +6,445 @@
 // unintended structural change to the machine fails this test.
 import { describe, expect, it } from 'vitest';
 
-import { findMachineConfig, pinIntrospection } from './.slc-verify/verify.js';
-import * as fsm from './workflow.zh.fsm.js';
+import { findMachineConfig, pinIntrospection } from "./.slc-verify/verify.js";
+import * as fsm from "./workflow.zh.fsm.js";
 
 const PINNED = {
-  initial: 'ready',
-  captain: [
+  "initial": "ready",
+  "captain": [
     {
-      state: 'implementChange',
-      actor: 'player',
-      sourceItem: 'WORKFLOW-2',
-      player: '',
-      role: '编码者',
-      resultKeys: ['done', 'needsBossReply'],
-      onDone: [
-        {
-          index: 0,
-          target: 'reviewCommit',
-          guarded: true,
-        },
-        {
-          index: 1,
-          target: 'cycleLimitReached',
-          guarded: true,
-        },
-        {
-          index: 2,
-          target: 'awaitBossReply',
-          guarded: true,
-        },
-        {
-          index: 3,
-          target: 'failed',
-          guarded: false,
-        },
+      "state": "implement",
+      "actor": "player",
+      "sourceItem": "workflow-zh-6",
+      "player": "",
+      "role": "编码者",
+      "resultKeys": [
+        "done",
+        "needsBossReply"
       ],
-      onError: [
+      "onDone": [
         {
-          index: 0,
-          target: 'failed',
-          guarded: false,
+          "index": 0,
+          "target": "review",
+          "guarded": true
         },
+        {
+          "index": 1,
+          "target": "awaitBossReply",
+          "guarded": true
+        },
+        {
+          "index": 2,
+          "target": "failed",
+          "guarded": false
+        }
       ],
-      on: {},
+      "onError": [
+        {
+          "index": 0,
+          "target": "failed",
+          "guarded": false
+        }
+      ],
+      "on": {}
     },
     {
-      state: 'reviewCommit',
-      actor: 'player',
-      sourceItem: 'WORKFLOW-3',
-      player: '',
-      role: '审查者',
-      resultKeys: ['clean', 'issues', 'needsBossReply'],
-      onDone: [
-        {
-          index: 0,
-          target: 'judgeFindings',
-          guarded: true,
-        },
-        {
-          index: 1,
-          target: 'reviewClean',
-          guarded: true,
-        },
-        {
-          index: 2,
-          target: 'awaitBossReply',
-          guarded: true,
-        },
-        {
-          index: 3,
-          target: 'failed',
-          guarded: false,
-        },
+      "state": "review",
+      "actor": "player",
+      "sourceItem": "workflow-zh-7",
+      "player": "",
+      "role": "审查者",
+      "resultKeys": [
+        "clean",
+        "hasIssues",
+        "needsBossReply"
       ],
-      onError: [
+      "onDone": [
         {
-          index: 0,
-          target: 'failed',
-          guarded: false,
+          "index": 0,
+          "target": "done",
+          "guarded": true
         },
+        {
+          "index": 1,
+          "target": "judge",
+          "guarded": true
+        },
+        {
+          "index": 2,
+          "target": "awaitBossReply",
+          "guarded": true
+        },
+        {
+          "index": 3,
+          "target": "failed",
+          "guarded": false
+        }
       ],
-      on: {},
+      "onError": [
+        {
+          "index": 0,
+          "target": "failed",
+          "guarded": false
+        }
+      ],
+      "on": {}
     },
     {
-      state: 'judgeFindings',
-      actor: 'player',
-      sourceItem: 'WORKFLOW-4',
-      player: '',
-      role: '编码者',
-      resultKeys: ['accept', 'needsBossReply', 'reject'],
-      onDone: [
-        {
-          index: 0,
-          target: 'reviseByConclusion',
-          guarded: true,
-        },
-        {
-          index: 1,
-          target: 'debateJudgment',
-          guarded: true,
-        },
-        {
-          index: 2,
-          target: 'reviseByConclusion',
-          guarded: true,
-        },
-        {
-          index: 3,
-          target: 'awaitBossReply',
-          guarded: true,
-        },
-        {
-          index: 4,
-          target: 'failed',
-          guarded: false,
-        },
+      "state": "judge",
+      "actor": "player",
+      "sourceItem": "workflow-zh-8",
+      "player": "",
+      "role": "编码者",
+      "resultKeys": [
+        "accepted",
+        "disputed",
+        "needsBossReply"
       ],
-      onError: [
+      "onDone": [
         {
-          index: 0,
-          target: 'failed',
-          guarded: false,
+          "index": 0,
+          "target": "commit",
+          "guarded": true
         },
+        {
+          "index": 1,
+          "target": "debate",
+          "guarded": true
+        },
+        {
+          "index": 2,
+          "target": "awaitBossReply",
+          "guarded": true
+        },
+        {
+          "index": 3,
+          "target": "failed",
+          "guarded": false
+        }
       ],
-      on: {},
+      "onError": [
+        {
+          "index": 0,
+          "target": "failed",
+          "guarded": false
+        }
+      ],
+      "on": {}
     },
     {
-      state: 'debateJudgment',
-      actor: 'player',
-      sourceItem: 'WORKFLOW-5',
-      player: '',
-      role: '审查者',
-      resultKeys: ['agreed', 'dispute', 'needsBossReply'],
-      onDone: [
-        {
-          index: 0,
-          target: 'rejudgeRebuttal',
-          guarded: true,
-        },
-        {
-          index: 1,
-          target: 'reviseByConclusion',
-          guarded: true,
-        },
-        {
-          index: 2,
-          target: 'awaitBossReply',
-          guarded: true,
-        },
-        {
-          index: 3,
-          target: 'failed',
-          guarded: false,
-        },
+      "state": "debate",
+      "actor": "player",
+      "sourceItem": "workflow-zh-9",
+      "player": "",
+      "role": "审查者",
+      "resultKeys": [
+        "agreed",
+        "countered",
+        "needsBossReply"
       ],
-      onError: [
+      "onDone": [
         {
-          index: 0,
-          target: 'failed',
-          guarded: false,
+          "index": 0,
+          "target": "commit",
+          "guarded": true
         },
+        {
+          "index": 1,
+          "target": "reconsider",
+          "guarded": true
+        },
+        {
+          "index": 2,
+          "target": "awaitBossReply",
+          "guarded": true
+        },
+        {
+          "index": 3,
+          "target": "failed",
+          "guarded": false
+        }
       ],
-      on: {},
+      "onError": [
+        {
+          "index": 0,
+          "target": "failed",
+          "guarded": false
+        }
+      ],
+      "on": {}
     },
     {
-      state: 'rejudgeRebuttal',
-      actor: 'player',
-      sourceItem: 'WORKFLOW-6',
-      player: '',
-      role: '编码者',
-      resultKeys: ['accept', 'needsBossReply', 'reject'],
-      onDone: [
-        {
-          index: 0,
-          target: 'reviseByConclusion',
-          guarded: true,
-        },
-        {
-          index: 1,
-          target: 'debateJudgment',
-          guarded: true,
-        },
-        {
-          index: 2,
-          target: 'reviseByConclusion',
-          guarded: true,
-        },
-        {
-          index: 3,
-          target: 'awaitBossReply',
-          guarded: true,
-        },
-        {
-          index: 4,
-          target: 'failed',
-          guarded: false,
-        },
+      "state": "reconsider",
+      "actor": "player",
+      "sourceItem": "workflow-zh-10",
+      "player": "",
+      "role": "编码者",
+      "resultKeys": [
+        "agreed",
+        "disputed",
+        "needsBossReply"
       ],
-      onError: [
+      "onDone": [
         {
-          index: 0,
-          target: 'failed',
-          guarded: false,
+          "index": 0,
+          "target": "commit",
+          "guarded": true
         },
+        {
+          "index": 1,
+          "target": "debate",
+          "guarded": true
+        },
+        {
+          "index": 2,
+          "target": "commit",
+          "guarded": true
+        },
+        {
+          "index": 3,
+          "target": "awaitBossReply",
+          "guarded": true
+        },
+        {
+          "index": 4,
+          "target": "failed",
+          "guarded": false
+        }
       ],
-      on: {},
+      "onError": [
+        {
+          "index": 0,
+          "target": "failed",
+          "guarded": false
+        }
+      ],
+      "on": {}
     },
     {
-      state: 'reviseByConclusion',
-      actor: 'player',
-      sourceItem: 'WORKFLOW-7',
-      player: '',
-      role: '编码者',
-      resultKeys: ['done', 'needsBossReply'],
-      onDone: [
-        {
-          index: 0,
-          target: 'reviewCommit',
-          guarded: true,
-        },
-        {
-          index: 1,
-          target: 'cycleLimitReached',
-          guarded: true,
-        },
-        {
-          index: 2,
-          target: 'awaitBossReply',
-          guarded: true,
-        },
-        {
-          index: 3,
-          target: 'failed',
-          guarded: false,
-        },
+      "state": "commit",
+      "actor": "player",
+      "sourceItem": "workflow-zh-11",
+      "player": "",
+      "role": "编码者",
+      "resultKeys": [
+        "done",
+        "needsBossReply"
       ],
-      onError: [
+      "onDone": [
         {
-          index: 0,
-          target: 'failed',
-          guarded: false,
+          "index": 0,
+          "target": "review",
+          "guarded": true
         },
+        {
+          "index": 1,
+          "target": "reportedFailure",
+          "guarded": true
+        },
+        {
+          "index": 2,
+          "target": "awaitBossReply",
+          "guarded": true
+        },
+        {
+          "index": 3,
+          "target": "failed",
+          "guarded": false
+        }
       ],
-      on: {},
-    },
+      "onError": [
+        {
+          "index": 0,
+          "target": "failed",
+          "guarded": false
+        }
+      ],
+      "on": {}
+    }
   ],
-  quiescent: [
+  "quiescent": [
     {
-      state: 'ready',
-      final: false,
-      on: {
-        BOSS_TASK: [
+      "state": "ready",
+      "final": false,
+      "on": {
+        "BOSS_INTENT": [
           {
-            index: 0,
-            target: 'ensureRepository',
-            guarded: true,
-          },
+            "index": 0,
+            "target": "prepare",
+            "guarded": true
+          }
+        ]
+      }
+    },
+    {
+      "state": "awaitBossReply",
+      "final": false,
+      "on": {
+        "BOSS_INTENT": [
+          {
+            "index": 0,
+            "target": "prepare",
+            "guarded": true
+          }
         ],
-      },
+        "BOSS_REPLY": [
+          {
+            "index": 0,
+            "target": "implement",
+            "guarded": true
+          },
+          {
+            "index": 1,
+            "target": "review",
+            "guarded": true
+          },
+          {
+            "index": 2,
+            "target": "judge",
+            "guarded": true
+          },
+          {
+            "index": 3,
+            "target": "debate",
+            "guarded": true
+          },
+          {
+            "index": 4,
+            "target": "reconsider",
+            "guarded": true
+          },
+          {
+            "index": 5,
+            "target": "commit",
+            "guarded": true
+          },
+          {
+            "index": 6,
+            "target": "failed",
+            "guarded": false
+          }
+        ]
+      }
     },
     {
-      state: 'ensureRepository',
-      final: false,
-      on: {},
+      "state": "failed",
+      "final": false,
+      "on": {
+        "BOSS_INTENT": [
+          {
+            "index": 0,
+            "target": "prepare",
+            "guarded": true
+          }
+        ]
+      }
     },
     {
-      state: 'awaitBossReply',
-      final: false,
-      on: {
-        BOSS_REPLY: [
-          {
-            index: 0,
-            target: 'implementChange',
-            guarded: true,
-          },
-          {
-            index: 1,
-            target: 'reviewCommit',
-            guarded: true,
-          },
-          {
-            index: 2,
-            target: 'judgeFindings',
-            guarded: true,
-          },
-          {
-            index: 3,
-            target: 'debateJudgment',
-            guarded: true,
-          },
-          {
-            index: 4,
-            target: 'rejudgeRebuttal',
-            guarded: true,
-          },
-          {
-            index: 5,
-            target: 'reviseByConclusion',
-            guarded: true,
-          },
-          {
-            index: 6,
-            target: 'failed',
-            guarded: false,
-          },
-        ],
-      },
+      "state": "done",
+      "final": true,
+      "on": {}
     },
     {
-      state: 'failed',
-      final: false,
-      on: {
-        BOSS_TASK: [
-          {
-            index: 0,
-            target: 'ensureRepository',
-            guarded: true,
-          },
-        ],
-      },
-    },
-    {
-      state: 'reviewClean',
-      final: true,
-      on: {},
-    },
-    {
-      state: 'cycleLimitReached',
-      final: true,
-      on: {},
-    },
+      "state": "reportedFailure",
+      "final": true,
+      "on": {}
+    }
   ],
-  rootOn: {
-    BOSS_INTERRUPT: [
+  "rootOn": {
+    "BOSS_INTERRUPT": [
       {
-        index: 0,
-        target: 'implementChange',
-        guarded: true,
+        "index": 0,
+        "target": "ready",
+        "guarded": true
       },
       {
-        index: 1,
-        target: 'reviewCommit',
-        guarded: true,
+        "index": 1,
+        "target": "prepare",
+        "guarded": true
       },
       {
-        index: 2,
-        target: 'judgeFindings',
-        guarded: true,
+        "index": 2,
+        "target": "implement",
+        "guarded": true
       },
       {
-        index: 3,
-        target: 'debateJudgment',
-        guarded: true,
+        "index": 3,
+        "target": "review",
+        "guarded": true
       },
       {
-        index: 4,
-        target: 'rejudgeRebuttal',
-        guarded: true,
+        "index": 4,
+        "target": "judge",
+        "guarded": true
       },
       {
-        index: 5,
-        target: 'reviseByConclusion',
-        guarded: true,
+        "index": 5,
+        "target": "debate",
+        "guarded": true
       },
-    ],
+      {
+        "index": 6,
+        "target": "reconsider",
+        "guarded": true
+      },
+      {
+        "index": 7,
+        "target": "commit",
+        "guarded": true
+      }
+    ]
   },
-  interruptTargets: [
-    'implementChange',
-    'reviewCommit',
-    'judgeFindings',
-    'debateJudgment',
-    'rejudgeRebuttal',
-    'reviseByConclusion',
+  "interruptTargets": [
+    "ready",
+    "prepare",
+    "implement",
+    "review",
+    "judge",
+    "debate",
+    "reconsider",
+    "commit"
   ],
-};
+  "script": [
+    {
+      "state": "prepare",
+      "sourceItem": "workflow-zh-5",
+      "command": "[ -e .git ] || git init",
+      "keepStdout": false,
+      "resultKeys": [
+        "failed",
+        "ok"
+      ],
+      "onDone": [
+        {
+          "index": 0,
+          "target": "implement",
+          "guarded": true
+        },
+        {
+          "index": 1,
+          "target": "failed",
+          "guarded": true
+        },
+        {
+          "index": 2,
+          "target": "failed",
+          "guarded": false
+        }
+      ],
+      "onError": [
+        {
+          "index": 0,
+          "target": "failed",
+          "guarded": false
+        }
+      ],
+      "on": {}
+    }
+  ]
+} as const;
 
-describe('workflow.zh: FSM introspection', () => {
+describe("workflow.zh: FSM introspection", () => {
   it('matches the machine topology pinned at build time', () => {
     expect(pinIntrospection(findMachineConfig(fsm))).toEqual(PINNED);
   });

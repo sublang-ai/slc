@@ -11,79 +11,143 @@ import {
   checkPromptComposition,
   deriveSubstitutions,
   findMachineConfig,
-} from './.slc-verify/verify.js';
-import * as fsm from './workflow.zh.fsm.js';
-import * as playbook from './workflow.zh.playbook.js';
+} from "./.slc-verify/verify.js";
+import * as fsm from "./workflow.zh.fsm.js";
+import * as playbook from "./workflow.zh.playbook.js";
 
 const CONTRACT = [
   {
-    state: 'implementChange',
-    sourceItem: 'WORKFLOW-2',
-    player: '',
-    role: '编码者',
-    reads: ['inputTask', 'pendingBossQuestion'],
-    wires: {
-      inputTask: ['inputTask'],
+    "state": "implement",
+    "sourceItem": "workflow-zh-6",
+    "player": "",
+    "role": "编码者",
+    "reads": [
+      "bossIntent",
+      "pendingBossQuestion"
+    ],
+    "wires": {
+      "bossIntent": [
+        "bossIntent"
+      ]
     },
-    placeholders: ['<inputTask>'],
+    "placeholders": [
+      "<boss-intent>"
+    ]
   },
   {
-    state: 'reviewCommit',
-    sourceItem: 'WORKFLOW-3',
-    player: '',
-    role: '审查者',
-    reads: ['pendingBossQuestion'],
-    wires: {},
-    placeholders: [],
+    "state": "review",
+    "sourceItem": "workflow-zh-7",
+    "player": "",
+    "role": "审查者",
+    "reads": [
+      "bossIntent",
+      "pendingBossQuestion"
+    ],
+    "wires": {
+      "bossIntent": [
+        "bossIntent"
+      ]
+    },
+    "placeholders": [
+      "<boss-intent>"
+    ]
   },
   {
-    state: 'judgeFindings',
-    sourceItem: 'WORKFLOW-4',
-    player: '',
-    role: '编码者',
-    reads: ['pendingBossQuestion', 'reviewFindings'],
-    wires: {
-      reviewFindings: ['reviewFindings'],
+    "state": "judge",
+    "sourceItem": "workflow-zh-8",
+    "player": "",
+    "role": "编码者",
+    "reads": [
+      "issues",
+      "pendingBossQuestion"
+    ],
+    "wires": {
+      "issues": [
+        "issues"
+      ]
     },
-    placeholders: ['<reviewFindings>'],
+    "placeholders": [
+      "<issues>"
+    ]
   },
   {
-    state: 'debateJudgment',
-    sourceItem: 'WORKFLOW-5',
-    player: '',
-    role: '审查者',
-    reads: ['coderJudgment', 'pendingBossQuestion'],
-    wires: {
-      coderJudgment: ['coderJudgment'],
+    "state": "debate",
+    "sourceItem": "workflow-zh-9",
+    "player": "",
+    "role": "审查者",
+    "reads": [
+      "issues",
+      "judgment",
+      "pendingBossQuestion"
+    ],
+    "wires": {
+      "issues": [
+        "issues"
+      ],
+      "judgment": [
+        "judgment"
+      ]
     },
-    placeholders: ['<coderJudgment>'],
+    "placeholders": [
+      "<issues>",
+      "<judgment>"
+    ]
   },
   {
-    state: 'rejudgeRebuttal',
-    sourceItem: 'WORKFLOW-6',
-    player: '',
-    role: '编码者',
-    reads: ['pendingBossQuestion', 'reviewerRebuttal'],
-    wires: {
-      reviewerRebuttal: ['reviewerRebuttal'],
+    "state": "reconsider",
+    "sourceItem": "workflow-zh-10",
+    "player": "",
+    "role": "编码者",
+    "reads": [
+      "issues",
+      "judgment",
+      "objection",
+      "pendingBossQuestion"
+    ],
+    "wires": {
+      "issues": [
+        "issues"
+      ],
+      "judgment": [
+        "judgment"
+      ],
+      "objection": [
+        "objection"
+      ]
     },
-    placeholders: ['<reviewerRebuttal>'],
+    "placeholders": [
+      "<issues>",
+      "<judgment>",
+      "<objection>"
+    ]
   },
   {
-    state: 'reviseByConclusion',
-    sourceItem: 'WORKFLOW-7',
-    player: '',
-    role: '编码者',
-    reads: ['coderJudgment', 'pendingBossQuestion'],
-    wires: {
-      coderJudgment: ['coderJudgment'],
+    "state": "commit",
+    "sourceItem": "workflow-zh-11",
+    "player": "",
+    "role": "编码者",
+    "reads": [
+      "issues",
+      "judgment",
+      "pendingBossQuestion"
+    ],
+    "wires": {
+      "issues": [
+        "issues"
+      ],
+      "judgment": [
+        "judgment"
+      ]
     },
-    placeholders: ['<coderJudgment>'],
-  },
-];
-const SCHEMA_FINDINGS = [];
+    "placeholders": [
+      "<issues>",
+      "<judgment>"
+    ]
+  }
+] as const;
+const SCHEMA_FINDINGS: readonly string[] = [];
 
-describe('workflow.zh: prompt contract', () => {
+describe("workflow.zh: prompt contract", () => {
   it('uses consistent artifact-schema evidence', () => {
     expect(SCHEMA_FINDINGS).toEqual([]);
   });
@@ -92,20 +156,36 @@ describe('workflow.zh: prompt contract', () => {
     expect(capturePromptContract(findMachineConfig(fsm))).toEqual(CONTRACT);
   });
 
-  const PLAYER_SUBSTITUTED = {
-    implementChange: ['<inputTask>'],
-    reviewCommit: [],
-    judgeFindings: ['<reviewFindings>'],
-    debateJudgment: ['<coderJudgment>'],
-    rejudgeRebuttal: ['<reviewerRebuttal>'],
-    reviseByConclusion: ['<coderJudgment>'],
-  };
+const PLAYER_SUBSTITUTED = {
+  "implement": [
+    "<boss-intent>"
+  ],
+  "review": [
+    "<boss-intent>"
+  ],
+  "judge": [
+    "<issues>"
+  ],
+  "debate": [
+    "<issues>",
+    "<judgment>"
+  ],
+  "reconsider": [
+    "<issues>",
+    "<judgment>",
+    "<objection>"
+  ],
+  "commit": [
+    "<issues>",
+    "<judgment>"
+  ]
+} as const;
 
-  const composePlayer = (
-    playbook as unknown as {
-      _internal: { composePlayerPrompt: (input: unknown) => string };
-    }
-  )._internal.composePlayerPrompt;
+const composePlayer = (
+  playbook as unknown as {
+    _internal: { composePlayerPrompt: (input: unknown) => string };
+  }
+)._internal.composePlayerPrompt;
 
   it('composes player prompts per the link contract', () => {
     expect(
@@ -113,14 +193,18 @@ describe('workflow.zh: prompt contract', () => {
         config: findMachineConfig(fsm),
         compose: composePlayer,
         actor: 'player',
-        artifactSchema: 3,
+        artifactSchema: 4,
       }),
     ).toEqual([]);
   });
 
   it('substitutes the player placeholders pinned at build time', () => {
     expect(
-      deriveSubstitutions(findMachineConfig(fsm), composePlayer, 'player'),
+      deriveSubstitutions(
+        findMachineConfig(fsm),
+        composePlayer,
+        'player',
+      ),
     ).toEqual(PLAYER_SUBSTITUTED);
   });
 });

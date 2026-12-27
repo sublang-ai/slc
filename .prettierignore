@@ -6,7 +6,9 @@ package-lock.json
 # Immutable compiler assets copied from the published Playbook release.
 pipelines/playbook/materialize-link.mjs
 pipelines/playbook/prefix-prompts.mjs
-pipelines/playbook/workflow-contracts.json
+
+# Compiled output, kept as the compiler wrote it.
+demo/reference
 
 # Archived controller fixtures are replayed byte for byte.
 test/fixtures/captain-controller/*.fsm.ts
