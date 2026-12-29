@@ -5,7 +5,6 @@
 import { lstat, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { parseSource } from './artifacts.js';
-import { checkFailureCategory } from './check-report.js';
 import { resolveDefinitionControllerContract } from './controller-contract-evidence.js';
 import { errorCode, messageOf } from './errors.js';
 import { assertSafeTarget, pathsAlias } from './execution.js';
@@ -259,7 +258,7 @@ async function checkFiles(
     await assertSafeTarget(join(dir, 'package.json'), inputs);
   }
   const environment = await prepareManagedEnvironment(dir, runtime);
-  return isolatedCheck(
+  const findings = await isolatedCheck(
     job,
     values,
     signal,
@@ -270,6 +269,17 @@ async function checkFiles(
       xstate: environment.xstate.root,
     },
   );
+  // Only the worker's leading categories report faults. Artifact text can
+  // quote adapter diagnostics, and these checks never call an agent.
+  const faults = findings.filter((finding) =>
+    /^(?:environment|unverified|checker-failed|cancell?ed):/i.test(finding),
+  );
+  if (faults.length) {
+    if (faults.length !== findings.length || information.length)
+      process.stderr.write([...findings, ...information].join('\n') + '\n');
+    throw new Error(faults.join(' '));
+  }
+  return findings;
 }
 
 const limit = 16_384;
@@ -326,14 +336,6 @@ export async function runCheck(
     if (typeof result === 'string') {
       process.stdout.write(result);
       return 0;
-    }
-    const faults = result.filter(
-      (finding) => checkFailureCategory([finding]) !== 'artifact',
-    );
-    if (faults.length) {
-      if (faults.length !== result.length || information.length)
-        process.stderr.write([...result, ...information].join('\n') + '\n');
-      throw new Error(faults.join(' '));
     }
     process.stdout.write(report(result, information));
     return result.length ? 1 : 0;

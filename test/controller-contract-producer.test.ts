@@ -32,7 +32,7 @@ import {
   reservedSlcPipelineDir,
   withReservedPipelines,
 } from '../src/resolver.js';
-import { runSlc } from '../src/runner.js';
+import { runSlc, type SlcDeps } from '../src/runner.js';
 import {
   markControllerDefinitions,
   readCaptainFixtures,
@@ -265,6 +265,82 @@ it.each(['installed peer', 'explicit checkout'] as const)(
   },
   120_000,
 );
+
+it('reports directory producer and pass receipts and refuses a conflicting receipt at link (verification-87)', async () => {
+  const cwd = await mkdtemp(join(root, 'directory-'));
+  const definitions = join(cwd, 'controller');
+  const source = join(cwd, 'captain.gears.md');
+  const artifact = join(cwd, 'captain.controller');
+  const raw = join(artifact, 'captain.fsm.raw.ts');
+  const target = join(artifact, 'captain.fsm.ts');
+  await mkdir(definitions);
+  for (const name of definitionNames)
+    await copyFile(join(checkout, name), join(definitions, name));
+  await writeFile(
+    join(definitions, 'tidy.md'),
+    `# Tidy
+
+## Formats
+
+| Role | Format | Extension |
+| --- | --- | --- |
+| source | fsm | .ts |
+| target | fsm | .ts |
+`,
+  );
+  await writeFile(source, captain.gears);
+  await symlink(
+    join(repository, 'node_modules'),
+    join(cwd, 'node_modules'),
+    'junction',
+  );
+  const calls: string[] = [];
+  const deps: SlcDeps = {
+    cwd,
+    resolver: createPipelineResolver([cwd]),
+    executor: {
+      async run(request) {
+        calls.push(request.kind);
+        if (request.kind !== 'compile') throw new Error('unexpected link');
+        if (request.source === raw) {
+          const input = await readFile(request.source, 'utf8');
+          await writeFile(request.target, `${input}\n// Tidied.\n`);
+        } else await writeFile(request.target, captain.reconciled);
+        return { status: 'ok' };
+      },
+    },
+  };
+  const built = await runSlc(['controller', source], deps);
+  expect(built.ok, built.diagnostics.join('\n')).toBe(true);
+  const passed = await readFile(target);
+  expect(passed).not.toEqual(captain.reconciled);
+  for (const fsm of [raw, target]) {
+    const receipt = controllerContractEvidencePath(fsm);
+    expect(built.outputs).toContain(receipt);
+    expect(JSON.parse(await readFile(receipt, 'utf8'))).toEqual({
+      schema: 'sublang.slc.controller-contract.v1',
+      fsmSha256: hashBytes(await readFile(fsm)),
+      controllerCompletionContract: CONTROLLER_COMPLETION_V1,
+    });
+  }
+  await writeFile(
+    controllerContractEvidencePath(target),
+    serializeControllerContractEvidence(passed, null),
+  );
+  const linked = await runSlc(
+    ['controller.link', target, join(lockedPeer, 'src', 'runtime.ts')],
+    deps,
+  );
+  expect(linked.diagnostics.join('\n')).toContain(
+    'declares unmarked, conflicting with',
+  );
+  expect(linked).toMatchObject({
+    ok: false,
+    outputs: [],
+    cause: { category: 'environment' },
+  });
+  expect(calls).toEqual(['compile', 'compile']);
+}, 30_000);
 
 it.each([
   {

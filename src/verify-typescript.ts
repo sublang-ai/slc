@@ -4,7 +4,7 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { createRequire, findPackageJSON } from 'node:module';
-import { dirname, resolve, sep } from 'node:path';
+import { basename, dirname, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { resolveRuntimePackage } from './runtime-package.js';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -16,9 +16,15 @@ export interface CheckRuntime {
 
 /** Node detects ESM syntax in ambiguous standalone .ts and .js files. */
 function standaloneEsm(path: string): boolean {
-  if (/\.[cm][jt]s$/.test(path)) return false;
+  if (!/\.[jt]s$/.test(path) || /[/\\]node_modules[/\\]/.test(path))
+    return false;
   const manifest = findPackageJSON(pathToFileURL(path));
-  return !manifest || !JSON.parse(readFileSync(manifest, 'utf8')).type;
+  // Node can return the source path itself when no package scope exists.
+  return (
+    !manifest ||
+    basename(manifest) !== 'package.json' ||
+    !JSON.parse(readFileSync(manifest, 'utf8')).type
+  );
 }
 
 /** Strict standalone FSM check without changing source or dependency resolution. */
@@ -119,22 +125,36 @@ function check(
   ]);
   const host = ts.createCompilerHost(parsed.options);
   const getSourceFile = host.getSourceFile.bind(host);
-  host.getSourceFile = (name, languageVersion, ...rest) =>
-    roots.has(resolve(name)) && (!runtime || standaloneEsm(name))
-      ? ts.createSourceFile(
-          name,
-          prepared !== undefined && resolve(name) === target
-            ? prepared
-            : readFileSync(name, 'utf8'),
-          {
-            ...(typeof languageVersion === 'object'
-              ? languageVersion
-              : { languageVersion }),
-            impliedNodeFormat: ts.ModuleKind.ESNext,
-          },
-          true,
-        )
-      : getSourceFile(name, languageVersion, ...rest);
+  host.getSourceFile = (name, languageVersion, ...rest) => {
+    if (!runtime && roots.has(resolve(name)))
+      return ts.createSourceFile(
+        name,
+        prepared !== undefined && resolve(name) === target
+          ? prepared
+          : readFileSync(name, 'utf8'),
+        {
+          ...(typeof languageVersion === 'object'
+            ? languageVersion
+            : { languageVersion }),
+          impliedNodeFormat: ts.ModuleKind.ESNext,
+        },
+        true,
+      );
+    // A public check follows the entire import graph, even when the only
+    // root is the entry. Leave explicit formats and declarations to NodeNext.
+    const source = getSourceFile(name, languageVersion, ...rest);
+    if (
+      runtime &&
+      source &&
+      !source.isDeclarationFile &&
+      source.impliedNodeFormat !== ts.ModuleKind.ESNext &&
+      standaloneEsm(name)
+    )
+      source.impliedNodeFormat = ts.ModuleKind.ESNext;
+    return source;
+  };
+  // Match missing-module diagnostics to the literal, not the rendered text.
+  const packageImports = new Set<string>();
   if (runtime) {
     // Follow NodeNext's import/require mode. Both the executable import and
     // its declarations must belong to the pair selected by this compiler.
@@ -152,6 +172,12 @@ function check(
     ) =>
       imports.map((literal) => {
         const specifier = literal.text;
+        if (
+          !source.isDeclarationFile &&
+          !ts.isExternalModuleNameRelative(specifier) &&
+          !URL.canParse(specifier)
+        )
+          packageImports.add(`${from}:${literal.getStart(source)}`);
         const mode = ts.getModeForUsageLocation(source, literal, options);
         const result = ts.resolveModuleName(
           specifier,
@@ -196,7 +222,10 @@ function check(
         ? file
         : `${file}:${location.line + 1}:${location.character + 1}`;
     const prefix =
-      runtime && [1295, 1287, 2307, 2688, 7016].includes(diagnostic.code)
+      runtime &&
+      ([1295, 1287, 2688].includes(diagnostic.code) ||
+        ([2307, 7016].includes(diagnostic.code) &&
+          packageImports.has(`${file}:${diagnostic.start}`)))
         ? 'environment: '
         : '';
     return `${prefix}${at}: TS${diagnostic.code}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')}`;

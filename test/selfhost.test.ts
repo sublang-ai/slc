@@ -956,31 +956,30 @@ describe('playbook pipeline interpreted end to end (self-hosting-8, self-hosting
     );
   });
 
-  it('refuses a verifier output that aliases the link target before any phase executes (phase-execution-43)', async () => {
-    await mkdir(artDir);
-    const verifierAndLinkTarget = join(artDir, 'code.gears-fsm.test.ts');
-    const original = await readFile(defaultPlaybookLinkTarget(), 'utf8');
-    await writeFile(verifierAndLinkTarget, original);
-    const prompts: string[] = [];
+  it.each(['code.gears-fsm.test.ts', 'build-manifest.json'])(
+    'refuses %s that aliases the link target before any phase executes (phase-execution-42, phase-execution-43)',
+    async (filename) => {
+      await mkdir(artDir);
+      const target = join(artDir, filename);
+      const original = await readFile(defaultPlaybookLinkTarget(), 'utf8');
+      await writeFile(target, original);
+      const prompts: string[] = [];
 
-    const result = await runSlc(
-      ['playbook', source, '--link', verifierAndLinkTarget],
-      {
-        resolver: withReservedPipelines(() => []),
+      const result = await runSlc(['playbook', source, '--link', target], {
+        ...deps(),
         executor: createInterpretedExecutor({
           agent: writingAgent({ prompts }),
         }),
-        cwd: work,
-      },
-    );
+      });
 
-    expect(result.ok).toBe(false);
-    expect(prompts).toEqual([]);
-    expect(await readFile(verifierAndLinkTarget, 'utf8')).toBe(original);
-    expect(result.diagnostics.join('\n')).toContain(
-      `target "${verifierAndLinkTarget}" aliases protected input "${verifierAndLinkTarget}"`,
-    );
-  });
+      expect(result.ok).toBe(false);
+      expect(prompts).toHaveLength(0);
+      expect(await readFile(target, 'utf8')).toBe(original);
+      expect(result.diagnostics.join('\n')).toContain(
+        `target "${target}" aliases protected input "${target}"`,
+      );
+    },
+  );
 
   it('classifies occupied managed metadata as environment failure before any Agent call', async () => {
     await mkdir(artDir, { recursive: true });

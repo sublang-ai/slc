@@ -187,10 +187,16 @@ describe('agentless file checks (cli-58)', () => {
       source = join(cwd, 'flow.text.md'),
       gears = join(cwd, 'flow.gears.md');
     await writeFile(raw, rolelessSource(''));
-    await writeFile(source, 'Roles:\n- Risk Officer\n\nRun this (`$`):\n');
+    await writeFile(
+      source,
+      'Roles:\n- Risk Officer\n- Adapter requires @example\n\nRun this (`$`):\n',
+    );
     const invalid = await report(1, 'source', source);
     expect(invalid).toContain('RiskOfficer');
     expect(invalid).toMatch(/command/i);
+    expect(await report(1, 'normalized', raw, source)).toContain(
+      'Adapter requires @example',
+    );
     await writeFile(source, '# Flow\n\nOmitted the command.\n');
     expect(await report(1, 'normalized', raw, source)).toMatch(/command/i);
     await writeFile(source, rolelessSource(''));
@@ -208,15 +214,15 @@ describe('agentless file checks (cli-58)', () => {
       '# Task\n\n### TASK-1\n\nWhen work starts, Captain shall act:\n\n> Do the work exactly as authored.\n';
     await writeFile(gears, prefix);
     await report(0, 'gears', gears, source);
-    await writeFile(gears, prefix + '> Invented instruction.\n');
+    await writeFile(gears, prefix + '> Adapter requires @example.\n');
     await report(0, 'gears', gears);
     expect(await report(1, 'gears', gears, source)).toMatch(
-      /TASK-1.*Invented instruction/,
+      /TASK-1.*Adapter requires @example/,
     );
   });
 
-  async function bundle() {
-    const dir = join(cwd, 'flow.playbook');
+  async function bundle(directory = 'flow.playbook') {
+    const dir = join(cwd, directory);
     await mkdir(dir);
     const fsm = join(dir, 'flow.fsm.ts'),
       linked = join(dir, 'flow.playbook.ts'),
@@ -256,6 +262,45 @@ describe('agentless file checks (cli-58)', () => {
     await writeFile(gears, rolelessGears('').replace('exit 0', 'exit 1'));
     expect(await report(1, 'fsm', fsm)).toMatch(/FLOW-1|command/);
   }, 90_000);
+
+  it('follows ESM imports in external files with no manifest or no declared module type', async () => {
+    const { dir, fsm, linked, gears, source } = await bundle('project');
+    await symlink(modules, join(dir, 'node_modules'), 'junction');
+    await report(0, 'types', fsm);
+    await writeFile(
+      fsm,
+      rolelessFsm + '\nexport const wrong: number = "text";\n',
+    );
+    expect(await report(1, 'types', fsm)).toContain('TS2322');
+    expect(await readdir(dir)).not.toContain('package.json');
+
+    await writeFile(fsm, rolelessFsm);
+    await writeFile(join(dir, 'package.json'), '{}');
+    const entry = await emitEntryModule({
+      cwd,
+      basename: 'flow',
+      pipeline: 'playbook',
+      artifactDir: dir,
+      gearsPath: gears,
+      textPath: source,
+    });
+    await report(0, 'types', linked);
+    await report(0, 'link', linked, fsm);
+    await report(0, 'entry', entry, fsm);
+    expect(await readFile(join(dir, 'package.json'), 'utf8')).toBe('{}');
+  });
+
+  it('reports a missing relative FSM edge but stops on a missing package', async () => {
+    const { linked, fsm } = await bundle();
+    const wrong = rolelessLinked.replace('./flow.fsm.ts', './other.fsm.ts');
+    await writeFile(linked, wrong);
+    const findings = await report(1, 'link', linked, fsm);
+    expect(findings).toMatch(/TS2307.*other\.fsm\.ts/);
+    expect(findings).toContain('value import of the checked TypeScript FSM');
+    expect(await readFile(linked, 'utf8')).toBe(wrong);
+    await writeFile(linked, wrong + "\nexport * from 'absent-package';\n");
+    await refusal(/TS2307.*absent-package/, 'link', linked, fsm);
+  });
 
   it('checks entry requirements only for eligible current links and never rewrites an incorrect edge', async () => {
     const { dir, linked, fsm, gears, source } = await bundle();
@@ -308,6 +353,12 @@ describe('agentless file checks (cli-58)', () => {
     const runtime = join(cwd, 'custom-runtime.ts');
     await symlink(join(peer, 'src/runtime.ts'), runtime);
     await report(0, 'fsm', fsm, '--runtime', runtime);
+    const otherRuntime = join(cwd, 'other-runtime.ts');
+    const changed =
+      (await readFile(runtime, 'utf8')) + '\n// changed runtime\n';
+    await writeFile(otherRuntime, changed);
+    await refusal(/runtime identity/i, 'fsm', fsm, '--runtime', otherRuntime);
+    expect(await readFile(otherRuntime, 'utf8')).toBe(changed);
     await refusal(
       /missing-runtime/i,
       'fsm',
@@ -315,6 +366,14 @@ describe('agentless file checks (cli-58)', () => {
       '--runtime',
       'missing-runtime.ts',
     );
+    const busyChild = rolelessFsm
+      .replace('script: fromPromise', 'playbook: fromPromise')
+      .replace("src: 'script'", "src: 'playbook'");
+    await writeFile(fsm, busyChild);
+    expect(await report(1, 'fsm', fsm, '--runtime', runtime)).toMatch(
+      /probe: playbook\.busy.*suspended child call/,
+    );
+    expect(await readFile(fsm, 'utf8')).toBe(busyChild);
     await writeFile(fsm, mistyped);
     expect(await report(1, 'types', fsm)).toMatch(/TS2322/);
     expect(await readFile(fsm, 'utf8')).toBe(mistyped);

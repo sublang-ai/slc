@@ -669,7 +669,9 @@ async function runFullLink(
     incremental: incrementalRun(invocation, artDir, source),
     hostTargets: [
       ...verificationHostTargets(verification),
-      ...(entryPath === null ? [] : [{ path: entryPath }]),
+      ...(entryPath === null
+        ? []
+        : [{ path: entryPath }, { path: join(artDir, 'build-manifest.json') }]),
     ],
     complete: async (result, guardTarget) => {
       const verified = await emitVerification(
