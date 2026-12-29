@@ -589,7 +589,7 @@ describe('format checks follow the format (DR-075)', () => {
       else expect(result.cause?.category).toBe(category);
     });
 
-    it('snapshots the named file in a managed attempt and refuses a directory (standalone-compilation-13)', async () => {
+    it('checks the named upstream file and refuses a directory', async () => {
       const managed = (upstream: string) =>
         runSlc(['playbook.prefix', gears, '--upstream', upstream], {
           cwd: root,
@@ -601,14 +601,10 @@ describe('format checks follow the format (DR-075)', () => {
       const result = await managed(text);
       expect(result.ok).toBe(false);
       expect(calls).toEqual(['prefix']);
-      const attempts = join(root, 'task.playbook', '.slc', 'attempts');
-      const [attempt] = await readdir(attempts);
-      expect(
-        await readFile(
-          join(attempts, attempt, '0002-upstream-authored.md'),
-          'utf8',
-        ),
-      ).toBe(SOURCE);
+      expect(await readFile(text, 'utf8')).toBe(SOURCE);
+      await expect(
+        readdir(join(root, 'task.playbook', '.slc', 'attempts')),
+      ).rejects.toMatchObject({ code: 'ENOENT' });
       calls.length = 0;
       const refused = await managed(pipeline);
       expect(refused.ok).toBe(false);

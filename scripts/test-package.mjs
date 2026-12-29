@@ -33,7 +33,9 @@ function passedLifecycle(build) {
     ({ name }) => name === 'entry-initialize-dispose',
   );
   assert.equal(lifecycle?.status, 'passed');
-  return lifecycle;
+  assert.equal(build.verification.attemptRecord, 'build-manifest.json');
+  for (const check of build.verification.checks)
+    assert.equal(check.evidence, 'build-manifest.json');
 }
 
 function verifyFreshGlobalCompilation(installArgs) {
@@ -183,48 +185,18 @@ for (const Adapter of [CodexAdapter, ClaudeCodeAdapter]) {
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.schema, 'sublang.slc.build.v1');
   assert.equal(manifest.entry.format, 'esm-javascript');
-  const lifecycle = passedLifecycle(manifest);
-  const events = readFileSync(join(artifactDir, lifecycle.evidence), 'utf8')
-    .trimEnd()
-    .split('\n')
-    .map((line) => JSON.parse(line));
-  const advisory = events.findIndex(
-    ({ kind, data }) =>
-      kind === 'checker-report' &&
-      data.job === 'fsm' &&
-      data.information.some((finding) => /state .*unproved/i.test(finding)),
-  );
-  assert.ok(advisory >= 0, 'expected an informational FSM checker obligation');
-  const accepted = events
-    .slice(advisory + 1)
-    .find(({ kind, data }) => kind === 'checker-finish' && data.job === 'fsm');
-  assert.deepEqual(accepted?.data.findings, []);
-  const operations = events
-    .find(
-      ({ kind, data }) => kind === 'checker-report' && data.job === 'lifecycle',
-    )
-    ?.data.observations.filter(({ status }) => status === 'passed')
-    .map(({ operation }) => operation);
-  assert.ok(operations?.includes('initialize'));
-  assert.ok(operations.includes('dispose'));
+  passedLifecycle(manifest);
+  assert.equal(existsSync(join(artifactDir, '.slc', 'attempts')), false);
+  assert.match(result.stderr, /state .*unproved/i);
   assert.match(
     result.stderr,
     /FSM coverage information for .*workflow\.fsm\.ts/,
   );
   // A deliberately newer usable runtime and an absent unselected built-in
   // must both admit fresh generation through the ordinary selection path.
-  const preflight = events.find(({ kind }) => kind === 'agent-preflight');
-  const [runtime] = preflight.data.readiness;
-  assert.equal(runtime.target.package, codex.name);
-  assert.equal(runtime.state, 'untested');
-  assert.equal(runtime.installed, untested);
-  assert.ok(
-    !events.some(
-      ({ kind, data }) =>
-        kind === 'agent-preflight' && data.agent === 'claude-code',
-    ),
-  );
   const priorCalls = readFileSync(calls, 'utf8');
+  for (const line of priorCalls.trim().split('\n'))
+    assert.equal(JSON.parse(line).agent, 'codex');
   function refusedBeforePhase(label, sdk, env = {}, version) {
     const fresh = join(scratch, label);
     mkdirSync(fresh);
@@ -464,6 +436,22 @@ try {
       `installed executable reported ${JSON.stringify(reportedVersion)}`,
     );
   }
+
+  // Run the same direct and Playbook script checks against the packed CLI
+  // and the consumer's own peer, including a fresh workflow environment.
+  execFileSync(
+    process.execPath,
+    [
+      join(repoRoot, 'node_modules/vitest/vitest.mjs'),
+      'run',
+      'test/check-cli.test.ts',
+    ],
+    {
+      cwd: repoRoot,
+      stdio: 'inherit',
+      env: { ...process.env, SLC_TEST_CONSUMER: consumer },
+    },
+  );
 
   cpSync(
     join(repoRoot, 'demo', 'reference', 'workflow.playbook'),

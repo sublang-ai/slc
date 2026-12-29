@@ -355,6 +355,7 @@ it('uses a later list to explain an earlier string without excusing a bad join',
 it('does not borrow the closed function from a decoy machine', async () => {
   const gears = childItem(authored);
   const decoy = childMachine(`() => (${childInput(JSON.stringify(authored))})`)
+    .replace('export const concurrentRoleSets = [] as const;', '')
     .replace('export const machine =', 'const decoy =')
     .replace("import { setup, fromPromise } from 'xstate';", '');
   const source = childMachine(

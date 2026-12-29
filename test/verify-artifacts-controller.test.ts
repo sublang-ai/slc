@@ -6,6 +6,7 @@ import {
   access,
   mkdir,
   mkdtemp,
+  readFile,
   rm,
   symlink,
   writeFile,
@@ -135,91 +136,53 @@ export const machine = setup({ actors: { captain: fromPromise(async () => ({})) 
     });
   }
 
-  it('honors matching artifact provenance with or without an explicit target', async () => {
+  it.each(['absent', 'conflicting', 'malformed'] as const)(
+    'uses the locked or explicitly selected pair when the receipt is %s',
+    async (scenario) => {
+      for (const [args, expected] of [
+        [[], DEFAULT_CONTROLLER_COMPLETION_CONTRACT],
+        [['--definitions', definitions], CONTROLLER_COMPLETION_V1],
+      ] as const) {
+        const receipt =
+          scenario === 'malformed'
+            ? '{ invalid json'
+            : serializeControllerContractEvidence(
+                fsmSource,
+                expected === null ? CONTROLLER_COMPLETION_V1 : null,
+              );
+        if (scenario !== 'absent') await writeFile(evidence, receipt);
+        const { stdout } = await review(...args);
+        expect(stdout).toContain(
+          `controller completion contract: ${expected ?? 'unmarked'}`,
+        );
+        expect(stdout).toContain('PASS: no findings');
+        expect(stdout).toMatch(
+          /"information":\s*\[.*state deciding:.*unproved/i,
+        );
+        await expect(access(invocation)).rejects.toMatchObject({
+          code: 'ENOENT',
+        });
+        if (scenario === 'absent')
+          await expect(access(evidence)).rejects.toMatchObject({
+            code: 'ENOENT',
+          });
+        else expect(await readFile(evidence, 'utf8')).toBe(receipt);
+      }
+    },
+  );
+
+  it('refuses an unavailable selected definition even beside a matching receipt', async () => {
     await writeFile(
       evidence,
       serializeControllerContractEvidence(fsmSource, CONTROLLER_COMPLETION_V1),
     );
-    for (const args of [[], ['--definitions', definitions]]) {
-      const { stdout } = await review(...args);
-      expect(stdout).toContain(
-        `controller completion contract: ${CONTROLLER_COMPLETION_V1}`,
-      );
-      expect(stdout).toContain('PASS: no findings');
-      expect(stdout).toMatch(/"information":\s*\[.*state deciding:.*unproved/i);
-      await expect(access(invocation)).rejects.toMatchObject({
-        code: 'ENOENT',
-      });
-    }
-  });
-
-  it('uses the reviewed default when neither a target nor recorded evidence is supplied', async () => {
-    const { stdout } = await review();
-    expect(stdout).toContain(
-      `controller completion contract: ${DEFAULT_CONTROLLER_COMPLETION_CONTRACT ?? 'unmarked'}`,
-    );
-    expect(stdout).toContain('PASS: no findings');
-    expect(stdout).toMatch(/"information":\s*\[.*state deciding:.*unproved/i);
+    await rm(join(definitions, 'link.md'));
+    await expect(review('--definitions', definitions)).rejects.toMatchObject({
+      code: 1,
+      stdout: expect.stringMatching(
+        /environment: unsupported controller completion contract.*link\.md: unreadable/s,
+      ),
+    });
     await expect(access(invocation)).rejects.toMatchObject({ code: 'ENOENT' });
   });
-
-  it.each([
-    ['unavailable target definition', /link\.md: unreadable/],
-    ['unreadable evidence', /cannot read recorded evidence/],
-    ['malformed evidence', /recorded evidence.*invalid JSON/],
-    ['unbound evidence', /recorded evidence.*mismatched FSM SHA-256/],
-    [
-      'conflicting evidence',
-      /conflicting with .+gears2fsm\.md and .+link\.md \(both unmarked\)/,
-    ],
-  ] as const)(
-    'refuses %s as an environment failure before checking the machine',
-    async (scenario, detail) => {
-      const markedEvidence = serializeControllerContractEvidence(
-        fsmSource,
-        CONTROLLER_COMPLETION_V1,
-      );
-      switch (scenario) {
-        case 'unavailable target definition':
-          await writeFile(evidence, markedEvidence);
-          await rm(join(definitions, 'link.md'));
-          break;
-        case 'unreadable evidence':
-          await mkdir(evidence);
-          break;
-        case 'malformed evidence':
-          await writeFile(evidence, '{ invalid json');
-          break;
-        case 'unbound evidence':
-          await writeFile(
-            evidence,
-            serializeControllerContractEvidence(
-              `${fsmSource}\n`,
-              CONTROLLER_COMPLETION_V1,
-            ),
-          );
-          break;
-        case 'conflicting evidence':
-          await Promise.all([
-            writeFile(evidence, markedEvidence),
-            writeFile(join(definitions, 'gears2fsm.md'), '# Unmarked producer'),
-            writeFile(join(definitions, 'link.md'), '# Unmarked linker'),
-          ]);
-          break;
-      }
-      const reviewed = review('--definitions', definitions);
-      await expect(reviewed).rejects.toMatchObject({
-        code: 1,
-        stdout: expect.stringMatching(
-          /environment: unsupported controller completion contract/,
-        ),
-      });
-      await expect(reviewed).rejects.toMatchObject({
-        stdout: expect.stringMatching(detail),
-      });
-      await expect(access(invocation)).rejects.toMatchObject({
-        code: 'ENOENT',
-      });
-    },
-  );
 });

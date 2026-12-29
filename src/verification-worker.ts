@@ -8,6 +8,7 @@ import {
 } from 'node:module';
 import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import type { CheckRuntime } from './verify-typescript.js';
 import type { EntryRequirements } from './entry-options.js';
 import { messageOf } from './errors.js';
 
@@ -24,7 +25,11 @@ const observe = (operation: string, status: string, detail?: unknown) =>
     detail,
   });
 
-async function check(job: string, args: unknown[]): Promise<readonly string[]> {
+async function check(
+  job: string,
+  args: unknown[],
+  runtime?: CheckRuntime,
+): Promise<readonly string[]> {
   const target =
     args[['fsm', 'linked', 'entry', 'lifecycle'].includes(job) ? 1 : 0];
   if (typeof target === 'string' && job !== 'types') {
@@ -46,7 +51,9 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
     }
   }
   const { checkFsmTypeScript } = await import('./verify-typescript.js');
-  const { checkLinkedModuleContract, loadFsmModule } =
+  const typesFor = (file: string, roots: string[] = []) =>
+    checkFsmTypeScript(file, undefined, roots, runtime);
+  const { checkLinkedModuleContract, loadFsmModule, findMachineConfig } =
     await import('./verify.js');
   const { checkEntryFactory, checkEntryOptions } =
     await import('./entry-options.js');
@@ -55,13 +62,13 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
 
   if (job === 'fsm') {
     const [source, target, linkTarget, definitionsDir, fresh] = args as [
-      string,
+      string | undefined,
       string,
       string | undefined,
       string | undefined,
       boolean | undefined,
     ];
-    const types = await checkFsmTypeScript(target);
+    const types = await typesFor(target);
     return types.length
       ? types
       : fsmConformanceFindings(
@@ -80,11 +87,12 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
         );
   }
   if (job === 'continuation') {
-    const [source, target, definitionsDir, gears] = args as [
+    const [source, target, definitionsDir, gears, fresh] = args as [
       string,
       string | undefined,
       string | undefined,
       string | undefined,
+      boolean | undefined,
     ];
     return fsmContinuationFindings(
       source,
@@ -93,6 +101,7 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
       definitionsDir,
       gears,
       onAdvisory,
+      fresh,
     );
   }
   const entryFindings = async (
@@ -113,20 +122,49 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
       string,
       EntryRequirements | undefined,
     ];
-    const { linkObjectEdges } = await import('./emitted-imports.js');
+    const { linkObjectEdges, unresolvableRelativeImports } =
+      await import('./emitted-imports.js');
     const edges = await linkObjectEdges(linkedPath, fsmPath);
+    const types = await typesFor(linkedPath, [fsmPath]);
     if (edges.javascript.length)
       return [
+        ...types,
         `artifact: linked runtime imports an unchecked JavaScript FSM sibling (${edges.javascript.join(', ')}); import the actual checked TypeScript FSM ${fsmPath}`,
       ];
+    if (runtime) {
+      if (!edges.typescript.length)
+        return [
+          ...types,
+          `artifact: linked module needs a value import of the checked TypeScript FSM ${fsmPath}`,
+        ];
+      const missing = await unresolvableRelativeImports(linkedPath);
+      if (missing.length)
+        return [
+          ...types,
+          `artifact: unresolved relative imports in ${linkedPath}: ${missing.join(', ')}`,
+        ];
+      if (types.length) return types;
+      // The directory gate can defer an unavailable FSM to a later phase.
+      // An explicit file check has no later opportunity to verify fidelity.
+      try {
+        findMachineConfig(await loadFsmModule(fsmPath));
+      } catch (error) {
+        return [
+          `unverified: cannot inspect the selected FSM ${fsmPath}: ${messageOf(error)}`,
+        ];
+      }
+    }
     return [
-      ...(await checkFsmTypeScript(linkedPath, undefined, [fsmPath])),
+      ...types,
       ...(await checkLinkedModuleContract({ linkedPath, fsmPath })),
       ...(entry ? await entryFindings(linkedPath, fsmPath, entry) : []),
     ];
   }
-  if (job === 'types') return checkFsmTypeScript(args[0] as string);
+  if (job === 'types') return typesFor(args[0] as string);
   if (job === 'lifecycle') {
+    const [entryPath, fsmPath, supplied] = args as [string, string, unknown];
+    const types = await typesFor(entryPath);
+    if (types.length) return types;
     try {
       const denyNetwork = () => {
         throw new Error(
@@ -148,9 +186,6 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
       }
       globalThis.fetch = denyNetwork;
       syncBuiltinESMExports();
-      const [entryPath, fsmPath, supplied] = args as [string, string, unknown];
-      const types = await checkFsmTypeScript(entryPath);
-      if (types.length) return types;
       const entry = (await import(pathToFileURL(entryPath).href)).default;
       if (
         !entry ||
@@ -252,7 +287,12 @@ if (sendReport) {
   });
   process.once(
     'message',
-    (message: { job: string; args: unknown[]; token: string }) => {
+    (message: {
+      job: string;
+      args: unknown[];
+      token: string;
+      runtime?: CheckRuntime;
+    }) => {
       const { job, args, token } = message;
       delete (message as Partial<typeof message>).token;
       const complete = (findings: readonly string[]) =>
@@ -274,7 +314,7 @@ if (sendReport) {
             ]);
             return;
           }
-          complete(await check(job, args));
+          complete(await check(job, args, message.runtime));
         } catch (error) {
           complete([
             messageOf(error).startsWith('environment:')

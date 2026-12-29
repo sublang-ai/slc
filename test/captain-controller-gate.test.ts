@@ -190,59 +190,71 @@ describe('recorded Captain coverage (verification-87)', () => {
   }
 
   async function expectStandaloneRefusal(target: string, definitions: string) {
-    const options = ['--definitions', definitions];
-    const refusal = await standalone(target, options);
-    expect(refusal).toMatchObject({
-      code: 1,
-      report: {
-        status: 'failed',
-        category: 'environment',
-        findings: [
-          expect.stringContaining(
-            'environment: unsupported controller completion contract',
-          ),
-        ],
+    const { stdout } = await invoke(
+      process.execPath,
+      [
+        join(repository, 'dist', 'cli.js'),
+        'check',
+        'fsm',
+        join(root, 'captain.gears.md'),
+        target,
+        '--definitions',
+        definitions,
+      ],
+      { cwd: root, timeout: 30_000 },
+    ).then(
+      () => {
+        throw new Error('accepted invalid controller definitions');
       },
-    });
-    expect(await standalone(target, [runtime, ...options])).toEqual(refusal);
-    expect(await standalone(target, options, markedCompiler)).toEqual(refusal);
-    expect(
-      await standalone(target, [runtime, ...options], markedCompiler),
-    ).toEqual(refusal);
-    const [finding] = refusal.report.findings;
-    expect(finding).toMatch(/compatible (?:.+ )?definition pair and checker/);
-    return finding as string;
+      (error) => {
+        expect(error.code).toBe(2);
+        return error;
+      },
+    );
+    expect(stdout).toMatch(
+      /^.*unsupported controller completion contract.*compatible (?:.+ )?definition pair and checker\.\n?$/,
+    );
+    return stdout.trimEnd() as string;
   }
 
-  it('enforces the CLI definition modes and their usage rules (cli-55)', async () => {
+  it('uses either selected pair without creating or changing a receipt (cli-55)', async () => {
     const definitions = await definitionsWith(declaration);
-    const { source, target } = await stageStandalone(fixtures.reconciled);
+    const { target } = await stageStandalone(fixtures.reconciled);
     const receipt = controllerContractEvidencePath(target);
     const evidence = serializeControllerContractEvidence(
       fixtures.reconciled,
       null,
     );
-    await mkdir(join(root, '.slc-verify'));
-    await writeFile(receipt, evidence);
+    for (const stale of [false, true]) {
+      if (stale) {
+        await mkdir(dirname(receipt), { recursive: true });
+        await writeFile(receipt, evidence);
+      }
+      for (const option of ['--definitions', '--producer-definitions']) {
+        expect(await standalone(target, [option, definitions])).toMatchObject({
+          code: 0,
+          report: {
+            status: 'verified',
+            findings: [],
+            information: expect.arrayContaining([
+              expect.stringMatching(
+                /state deciding:.*result "runtime".*settlement rejected.*unproved/i,
+              ),
+            ]),
+          },
+        });
+        if (stale) expect(await readFile(receipt, 'utf8')).toBe(evidence);
+        else
+          await expect(readFile(receipt)).rejects.toMatchObject({
+            code: 'ENOENT',
+          });
+      }
+    }
+  }, 90_000);
 
-    expect(
-      await standalone(target, ['--producer-definitions', definitions]),
-    ).toMatchObject({
-      code: 0,
-      report: { status: 'verified', findings: [] },
-    });
-    expect(await readFile(receipt, 'utf8')).toBe(evidence);
-    expect(
-      await standalone(target, ['--definitions', definitions]),
-    ).toMatchObject({
-      code: 1,
-      report: {
-        category: 'environment',
-        findings: [expect.stringContaining('conflicting with')],
-      },
-    });
-    expect(await readFile(receipt, 'utf8')).toBe(evidence);
-
+  it('explains both definition spellings on usage errors (cli-55)', async () => {
+    const definitions = lockedDefinitions;
+    const { source, target } = await stageStandalone(fixtures.reconciled);
     const fsm = ['fsm', source, target];
     const link = ['link', join(root, 'captain.playbook.ts'), target];
     for (const args of [
@@ -266,10 +278,9 @@ describe('recorded Captain coverage (verification-87)', () => {
         ),
         args.join(' '),
       ).rejects.toMatchObject({
-        code: 1,
-        stdout: '',
-        stderr: expect.stringContaining(
-          'usage: slc check fsm accepts either --definitions <directory> or --producer-definitions <directory>',
+        code: 2,
+        stdout: expect.stringMatching(
+          /^usage: .*--definitions .*--producer-definitions .*\n?$/i,
         ),
       });
     }
@@ -397,22 +408,24 @@ describe('recorded Captain coverage (verification-87)', () => {
     60_000,
   );
 
-  it('refuses recorded evidence conflicting with the target definitions before checking the controller', async () => {
-    const definitions = await definitionsWith(declaration);
-    const { target } = await stageStandalone(fixtures.reconciled);
-    const receipt = controllerContractEvidencePath(target);
-    await mkdir(dirname(receipt), { recursive: true });
-    await writeFile(
-      receipt,
-      serializeControllerContractEvidence(fixtures.reconciled, null),
-    );
-    const finding = await expectStandaloneRefusal(target, definitions);
-    const producer = join(definitions, 'gears2fsm.md');
-    const linker = join(definitions, 'link.md');
-    expect(finding).toContain(
-      `${receipt} declares unmarked, conflicting with ${producer} and ${linker} (both "${CONTROLLER_COMPLETION_V1}")`,
-    );
-  }, 60_000);
+  it('keeps unproved obligations beside a contradictory local guard (cli-55)', async () => {
+    const mixed = fixtures.reconciled
+      .toString()
+      .replace('onDone: [', "onDone: [{ guard: () => false, target: 'hub' },");
+    const { target } = await stageStandalone(Buffer.from(mixed));
+    expect(await standalone(target)).toMatchObject({
+      code: 1,
+      report: {
+        status: 'failed',
+        findings: expect.arrayContaining([
+          expect.stringMatching(/state deciding:.*guard cannot accept/i),
+        ]),
+        information: expect.arrayContaining([
+          expect.stringMatching(/state deciding:.*unproved/i),
+        ]),
+      },
+    });
+  }, 30_000);
 
   async function runRelocatedEmission(artifactDir: string) {
     const relocated = join(root, 'relocated');

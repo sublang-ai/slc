@@ -29,7 +29,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadBuildHistory, recordBuild } from '../src/build-history.js';
 import { verifierSupportFiles } from '../src/verify-support.js';
 import { hashBytes } from '../src/hash.js';
-import { readCaptainFixtures } from './captain-controller-fixture.js';
+import {
+  readCaptainFixtures,
+  stageMarkedControllerCompiler,
+} from './captain-controller-fixture.js';
 import { relayFsm, relayGears } from './fixtures/local-relay-artifact.js';
 import {
   HISTORICAL_DECLARATION,
@@ -131,12 +134,12 @@ describe('public retained-bundle completion (completion-6/7)', () => {
     }
   }
 
-  async function invoke(args: string[] = [], from = cwd) {
+  async function invoke(args: string[] = [], from = cwd, executable = cli) {
     try {
       const result = await exec(
         process.execPath,
         [
-          cli,
+          executable,
           'playbook',
           join(bundle, `${name}.text.md`),
           '--complete',
@@ -373,23 +376,7 @@ export default createXStatePlaybookRuntime(relayMachine, {
           `FSM coverage information for ${checkedFsm}: RELAY-1:`,
         ),
       ).toBe(variant !== 'defect');
-      const attempts = join(bundle, '.slc', 'attempts');
-      const [attempt] = await readdir(attempts);
-      const saved = JSON.parse(
-        await readFile(join(attempts, attempt, 'result.json'), 'utf8'),
-      );
-      expect(saved.ok).toBe(accepted);
-      expect(saved.coverageInformation).toEqual(
-        variant === 'defect'
-          ? undefined
-          : expect.arrayContaining(
-              information.map((finding) => ({
-                fsm: checkedFsm,
-                finding,
-              })),
-            ),
-      );
-      if (!accepted) expect(saved.cause?.category).toBe('artifact');
+      await expect(access(join(bundle, '.slc', 'attempts'))).rejects.toThrow();
     },
     30_000,
   );
@@ -532,16 +519,7 @@ export default createXStatePlaybookRuntime(relayMachine, {
     expect(result.stderr).toContain(
       'entry emission failed: declared players "Writer" and "writer" collide',
     );
-    const attempts = join(bundle, '.slc', 'attempts');
-    const [attempt] = await readdir(attempts);
-    const record = await readFile(
-      join(attempts, attempt, 'result.json'),
-      'utf8',
-    );
-    expect(JSON.parse(record).cause).toEqual({
-      category: 'artifact',
-      source: 'compiler-diagnostic',
-    });
+    await expect(access(join(bundle, '.slc', 'attempts'))).rejects.toThrow();
     await noDerivedFiles();
     await inputsKept();
   });
@@ -602,10 +580,64 @@ export default createXStatePlaybookRuntime(relayMachine, {
     60_000,
   );
 
+  it.each(['flow.mjs', 'original file.md'])(
+    'protects the original input %s after normalization and skips entry-only checks for its alias',
+    async (filename) => {
+      const inputsKept = await rolelessFixture(
+        '',
+        withPrivateValidator(rolelessLinked),
+      );
+      const entry = join(cwd, 'flow.mjs');
+      const original = join(cwd, filename);
+      const raw = 'raw user text';
+      await writeFile(original, raw);
+      if (original !== entry) await symlink(original, entry);
+      await writeFile(join(cwd, 'slc.config.yaml'), 'invalid: [');
+      env.SLC_COVERAGE_MAX_INVOCATIONS = 'invalid';
+      const result = await invoke(['--original', basename(original)]);
+      expect(result.ok, result.stderr).toBe(true);
+      expect(result.stderr).toContain('aliases the original input');
+      expect(result.stdout).toContain('flow.gears-fsm.test.ts');
+      expect(result.stdout).not.toContain('flow.mjs');
+      expect(await readFile(entry, 'utf8')).toBe(raw);
+      await expect(
+        access(join(bundle, 'build-manifest.json')),
+      ).rejects.toThrow();
+      await inputsKept();
+    },
+  );
+
+  it.each(['build-manifest.json', 'flow.gears-fsm.test.ts'])(
+    'refuses to overwrite --original at %s before emitting',
+    async (filename) => {
+      await rolelessFixture('');
+      const original = join(bundle, filename);
+      await writeFile(original, 'original input');
+      const result = await invoke(['--original', original]);
+      expect(result.ok).toBe(false);
+      expect(result.stderr).toContain(filename);
+      expect(await readFile(original, 'utf8')).toBe('original input');
+      await expect(access(join(bundle, '.slc-verify'))).rejects.toThrow();
+      await expect(access(join(cwd, 'flow.mjs'))).rejects.toThrow();
+    },
+  );
+
+  it('refuses malformed installed compiler metadata before emitting any outputs', async () => {
+    await fixture();
+    const { compiler, peer } = await stageMarkedControllerCompiler(root);
+    await writeFile(join(peer, 'slc/slc.pin-inputs.json'), '{');
+    const result = await invoke([], cwd, join(compiler, 'dist/cli.js'));
+    expect(result.ok).toBe(false);
+    expect(result.stderr).toContain('cannot prepare completion');
+    await noDerivedFiles();
+  });
+
   it('completes, reviews and relocates the recorded Captain with the selected contract', async () => {
     const captain = await readCaptainFixtures();
     name = 'captain';
     bundle = join(cwd, `${name}.playbook`);
+    const { compiler, peer } = await stageMarkedControllerCompiler(root);
+    const executable = join(compiler, 'dist', 'cli.js');
     const checkout = join(root, 'checkout');
     const definitions = join(checkout, 'playbook');
     const target = join(checkout, 'runtime.ts');
@@ -641,18 +673,7 @@ export default createXStatePlaybookRuntime(relayMachine, {
         ),
         target,
       ),
-      ...['text2gears.md', 'gears2fsm.md', 'link.md'].map(async (file) => {
-        const published = await readFile(
-          new URL(import.meta.resolve(`@sublang/playbook/slc/${file}`)),
-          'utf8',
-        );
-        await writeFile(
-          join(definitions, file),
-          file === 'text2gears.md'
-            ? published
-            : `${published}\n\n## Controller completion contract\n\n${identifier}\n`,
-        );
-      }),
+      writeFile(join(definitions, 'slc.pins.json'), 'stale invalid pins'),
       writeFile(gears, retainedGears),
       writeFile(
         linked,
@@ -681,18 +702,12 @@ export default createXStatePlaybookRuntime(captainMachine, {
 `,
       ),
     ]);
-    const result = await invoke(['--link', target]);
+    const result = await invoke(['--link', target], cwd, executable);
     expect(result.ok, result.stderr).toBe(true);
-    expect(result.stdout).toContain(receipt);
+    expect(result.stdout).not.toContain(receipt);
+    await expect(access(receipt)).rejects.toThrow();
     expect(await readFile(fsm)).toEqual(captain.reconciled);
     expect(await readFile(gears, 'utf8')).toBe(retainedGears);
-    const receiptText = await readFile(receipt, 'utf8');
-    const recorded = JSON.parse(receiptText);
-    expect(recorded).toEqual({
-      schema: 'sublang.slc.controller-contract.v1',
-      fsmSha256: hashBytes(captain.reconciled),
-      controllerCompletionContract: identifier,
-    });
     expect(await readFile(coverage, 'utf8')).toContain(
       `controllerCompletionContract: ${JSON.stringify(identifier)},`,
     );
@@ -713,48 +728,30 @@ export default createXStatePlaybookRuntime(captainMachine, {
       );
     }
 
-    for (const args of [[], ['--definitions', definitions]]) {
-      const { stdout } = await review(...args);
-      expect(stdout).toContain(`controller completion contract: ${identifier}`);
-      expect(stdout).toContain('PASS: no findings');
-    }
-    await rm(receipt);
+    const { stdout } = await review('--definitions', join(peer, 'slc'));
+    expect(stdout).toContain(`controller completion contract: ${identifier}`);
+    expect(stdout).toContain('PASS: no findings');
     const { stdout: defaultReview } = await review();
     expect(defaultReview).toContain('controller completion contract: unmarked');
     expect(defaultReview).toContain('PASS: no findings');
     expect(defaultReview).toMatch(
       /"information":\s*\[.*state deciding:.*unproved/i,
     );
-    await writeFile(receipt, receiptText);
     const relocated = join(root, 'relocated');
     await cp(bundle, relocated, { recursive: true });
-    await rm(join(relocated, '.slc-verify', basename(receipt)));
-
-    const conflict = JSON.stringify({
-      ...recorded,
-      controllerCompletionContract: null,
-    });
+    const conflict = 'invalid stale controller receipt';
     await Promise.all([
       writeFile(receipt, conflict),
       rm(coverage),
       rm(conformance),
       rm(entry),
     ]);
-    const refused = await invoke(['--link', target]);
-    expect(refused.ok, refused.stderr).toBe(false);
-    expect(refused.stdout).toBe('');
-    expect(refused.stderr).toContain(
-      'environment: unsupported controller completion contract',
-    );
-    expect(refused.stderr).toContain(
-      `${receipt} declares unmarked, conflicting with`,
-    );
-    expect(refused.stderr).toContain(join(definitions, 'gears2fsm.md'));
-    expect(refused.stderr).toContain(join(definitions, 'link.md'));
+    const repeated = await invoke(['--link', target], cwd, executable);
+    expect(repeated.ok, repeated.stderr).toBe(true);
+    expect(repeated.stdout).not.toContain(receipt);
     expect(await readFile(receipt, 'utf8')).toBe(conflict);
-    await expect(access(coverage)).rejects.toThrow();
-    await expect(access(conformance)).rejects.toThrow();
-    await expect(access(entry)).rejects.toThrow();
+    expect(await readFile(coverage, 'utf8')).toContain(identifier);
+    expect(await readFile(conformance, 'utf8')).toContain(identifier);
 
     await Promise.all([
       rm(checkout, { recursive: true, force: true }),
@@ -1082,6 +1079,18 @@ export default createXStatePlaybookRuntime(captainMachine, {
       ['playbook.gears2fsm', 'source.md', '--complete'],
       ['playbook.link', 'object.ts', 'runtime.ts', '--complete'],
       ['playbook', 'source.txt', '--complete'],
+      ['playbook', 'source.md', '--original', 'raw.md'],
+      ['playbook', 'source.md', '--original', '--complete'],
+      ['playbook', 'source.md', '--complete', '--original'],
+      [
+        'playbook',
+        'source.md',
+        '--complete',
+        '--original',
+        'one',
+        '--original',
+        'two',
+      ],
     ]) {
       await expect(
         exec(process.execPath, [cli, ...args], { cwd, env }),

@@ -1,0 +1,412 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
+
+import { execFile } from 'node:child_process';
+import {
+  cp,
+  link,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+import { createXStatePlaybookRuntime } from '@sublang/playbook/xstate-runtime';
+import { fromPromise, setup } from 'xstate';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { emitEntryModule } from '../src/entry-module.js';
+import {
+  HISTORICAL_DECLARATION,
+  rolelessFsm,
+  rolelessGears,
+  rolelessLinked,
+  rolelessSource,
+  runRolelessEntry,
+  withPrivateValidator,
+  withoutCompat,
+} from './fixtures/roleless-script-artifact.js';
+
+const repository = fileURLToPath(new URL('../', import.meta.url));
+const consumer = process.env.SLC_TEST_CONSUMER;
+const modules = join(consumer ?? repository, 'node_modules');
+const compiler = consumer ? join(modules, '@sublang/slc') : repository;
+const cli = join(compiler, 'dist', 'cli.js');
+const peer = join(modules, '@sublang/playbook');
+const invoke = promisify(execFile);
+
+describe('agentless file checks (cli-58)', () => {
+  let cwd: string;
+  beforeEach(async () => {
+    cwd = await mkdtemp(join(tmpdir(), 'slc check-'));
+    await writeFile(join(cwd, 'slc.config.yaml'), 'stale: [');
+  });
+  afterEach(async () => rm(cwd, { recursive: true, force: true }));
+
+  async function check(code: number, ...args: string[]) {
+    const result = await invoke(process.execPath, [cli, 'check', ...args], {
+      cwd,
+      env: {
+        ...process.env,
+        SLC_AGENT: 'invalid',
+        SLC_PIPELINE_PATH: cwd,
+        XDG_CONFIG_HOME: join(cwd, 'config'),
+      },
+      timeout: 30_000,
+    }).then(
+      ({ stdout, stderr }) => ({ code: 0, stdout, stderr }),
+      (error) => {
+        if (error.code !== 1 && error.code !== 2) throw error;
+        return {
+          code: error.code,
+          stdout: error.stdout as string,
+          stderr: error.stderr as string,
+        };
+      },
+    );
+    expect(
+      result.code,
+      [...args, result.stdout, result.stderr].join('\n'),
+    ).toBe(code);
+    expect(Buffer.byteLength(result.stdout)).toBeLessThanOrEqual(16_384);
+    return result;
+  }
+
+  async function report(code: 0 | 1, ...args: string[]) {
+    const { stdout } = await check(code, ...args);
+    const json = JSON.parse(stdout);
+    expect(json).toMatchObject({
+      schema: 'sublang.slc.check.v1',
+      status: code ? 'failed' : 'verified',
+      findings: code ? expect.arrayContaining([expect.any(String)]) : [],
+      information: expect.any(Array),
+    });
+    return json.findings.join('\n') as string;
+  }
+
+  async function refusal(reason: RegExp, ...args: string[]) {
+    const { stdout } = await check(2, ...args);
+    expect(stdout).toMatch(/^[^\r\n]+\n?$/);
+    expect(stdout).not.toContain('findings');
+    expect(stdout).toMatch(reason);
+  }
+
+  it('resolves the installed definitions and their adjacent helpers verbatim', async () => {
+    const definitions = join(peer, 'slc');
+    for (const [phase, path] of [
+      ['normalize', join(compiler, 'dist', 'normalize.md')],
+      ...['text2gears', 'prefix', 'gears2fsm', 'link'].map((name) => [
+        name,
+        join(definitions, name + '.md'),
+      ]),
+      ['runtime', join(peer, 'src/runtime.ts')],
+    ]) {
+      const { stdout } = await check(0, 'definition', phase);
+      expect(stdout).toBe(await realpath(path));
+    }
+    expect(await readdir(definitions)).toEqual(
+      expect.arrayContaining([
+        'prefix-prompts.mjs',
+        'scaffold-fsm.mjs',
+        'materialize-link.mjs',
+      ]),
+    );
+  });
+
+  it('compares ordered files and rejects unsafe destinations, including aliases via parents', async () => {
+    const first = "raw '稿' $.md",
+      second = 'extra.md';
+    await writeFile(join(cwd, first), 'one');
+    await writeFile(join(cwd, second), 'two');
+    await mkdir(join(cwd, 'outputs'));
+    await symlink(join(cwd, 'outputs'), join(cwd, 'alias'), 'junction');
+    await writeFile(join(cwd, 'existing'), 'keep');
+    const { stdout: fingerprint } = await check(
+      0,
+      'input',
+      '--target',
+      'outputs/new',
+      '--target',
+      'existing',
+      first,
+      second,
+    );
+    expect(fingerprint).toMatch(/^\S+$/);
+    expect(
+      (await check(0, 'input', '--same', fingerprint, first, second)).stdout,
+    ).toBe('');
+    const changed = (...files: string[]) =>
+      refusal(/chang|differ|match/i, 'input', '--same', fingerprint, ...files);
+    await changed(second, first);
+    await writeFile(join(cwd, second), 'new');
+    await changed(first, second);
+    await rm(join(cwd, second));
+    await refusal(/extra\.md/, 'input', '--same', fingerprint, first, second);
+    await refusal(/extra\.md/, 'input', first, second);
+    await link(join(cwd, 'existing'), join(cwd, 'hardlink'));
+    await symlink(join(cwd, first), join(cwd, 'symbolic'));
+    for (const path of [
+      first,
+      'hardlink',
+      'symbolic',
+      'outputs',
+      '.slc/new',
+      '.slc-verify/new',
+    ]) {
+      await refusal(
+        /target|destination|reserved|alias|link|regular/i,
+        'input',
+        '--target',
+        path,
+        first,
+      );
+    }
+    await refusal(
+      /target|destination|alias|same/i,
+      'input',
+      '--target',
+      'alias/new',
+      '--target',
+      'outputs/new',
+      first,
+    );
+    expect(await readdir(join(cwd, 'outputs'))).toEqual([]);
+    expect(await readFile(join(cwd, 'existing'), 'utf8')).toBe('keep');
+  });
+
+  it('identifies Source, normalization, GEARS and prefix defects against the supplied files', async () => {
+    const raw = join(cwd, 'raw.md'),
+      source = join(cwd, 'flow.text.md'),
+      gears = join(cwd, 'flow.gears.md');
+    await writeFile(raw, rolelessSource(''));
+    await writeFile(source, 'Roles:\n- Risk Officer\n\nRun this (`$`):\n');
+    const invalid = await report(1, 'source', source);
+    expect(invalid).toContain('RiskOfficer');
+    expect(invalid).toMatch(/command/i);
+    await writeFile(source, '# Flow\n\nOmitted the command.\n');
+    expect(await report(1, 'normalized', raw, source)).toMatch(/command/i);
+    await writeFile(source, rolelessSource(''));
+    await report(0, 'source', source);
+    await report(0, 'normalized', raw, source);
+    await writeFile(gears, rolelessGears('') + '\nRepeat until done.\n');
+    expect(await report(1, 'gears', gears)).toMatch(
+      /FLOW-1.*malformed Results/,
+    );
+    await writeFile(
+      source,
+      '# Task\n\n```markdown\nDo the work exactly as authored.\n```\n',
+    );
+    const prefix =
+      '# Task\n\n### TASK-1\n\nWhen work starts, Captain shall act:\n\n> Do the work exactly as authored.\n';
+    await writeFile(gears, prefix);
+    await report(0, 'gears', gears, source);
+    await writeFile(gears, prefix + '> Invented instruction.\n');
+    await report(0, 'gears', gears);
+    expect(await report(1, 'gears', gears, source)).toMatch(
+      /TASK-1.*Invented instruction/,
+    );
+  });
+
+  async function bundle() {
+    const dir = join(cwd, 'flow.playbook');
+    await mkdir(dir);
+    const fsm = join(dir, 'flow.fsm.ts'),
+      linked = join(dir, 'flow.playbook.ts'),
+      gears = join(dir, 'flow.gears.md'),
+      source = join(dir, 'flow.text.md');
+    await Promise.all([
+      writeFile(fsm, rolelessFsm),
+      writeFile(linked, rolelessLinked),
+      writeFile(gears, rolelessGears('')),
+      writeFile(source, rolelessSource('')),
+    ]);
+    return { dir, fsm, linked, gears, source };
+  }
+
+  it('prepares a fresh canonical environment and checks the bundle through the real entry', async () => {
+    const { dir, fsm, linked, gears, source } = await bundle();
+    await report(0, 'types', fsm);
+    for (const name of ['xstate', '@sublang/playbook'])
+      expect(await realpath(join(dir, 'node_modules', name))).toBe(
+        await realpath(join(modules, name)),
+      );
+    await report(0, 'fsm', gears, fsm);
+    await report(0, 'link', linked, fsm, '--original', source);
+    const entry = await emitEntryModule({
+      cwd,
+      basename: 'flow',
+      pipeline: 'playbook',
+      gearsPath: gears,
+      textPath: source,
+    });
+    await report(0, 'entry', entry, fsm);
+    expect((await readdir(cwd)).sort()).toEqual([
+      'flow.mjs',
+      'flow.playbook',
+      'slc.config.yaml',
+    ]);
+    await writeFile(gears, rolelessGears('').replace('exit 0', 'exit 1'));
+    expect(await report(1, 'fsm', fsm)).toMatch(/FLOW-1|command/);
+  }, 90_000);
+
+  it('checks entry requirements only for eligible current links and never rewrites an incorrect edge', async () => {
+    const { dir, linked, fsm, gears, source } = await bundle();
+    const args = ['link', linked, fsm];
+    await writeFile(linked, withoutCompat(rolelessLinked));
+    expect(await report(1, ...args, '--original', source)).toMatch(/compat/i);
+    await writeFile(linked, withPrivateValidator(rolelessLinked));
+    expect(await report(1, ...args, '--original', source)).toMatch(
+      /validateOptions/,
+    );
+    await report(0, ...args);
+    await link(source, join(cwd, 'flow.mjs'));
+    await report(0, ...args, '--original', source);
+    await rm(join(cwd, 'flow.mjs'));
+    await writeFile(gears, rolelessGears(HISTORICAL_DECLARATION));
+    await report(0, ...args, '--original', source);
+    const wrong = rolelessLinked.replace('./flow.fsm.ts', './flow.fsm.js');
+    await writeFile(linked, wrong);
+    await writeFile(join(dir, 'flow.fsm.js'), 'export const flowMachine = {};');
+    expect(await report(1, ...args)).toMatch(/JavaScript FSM|flow\.fsm\.js/);
+    expect(await readFile(linked, 'utf8')).toBe(wrong);
+  }, 120_000);
+
+  it('checks standalone files in place and refuses unresolved imports without provisioning the project', async () => {
+    const manifest = join(cwd, 'package.json'),
+      fsm = join(cwd, 'external.fsm.ts');
+    const pkg = '{"type":"module"}';
+    await writeFile(manifest, pkg);
+    const mistyped = rolelessFsm + '\nexport const wrong: number = "text";\n';
+    // Missing dependencies take precedence over a local TypeScript defect.
+    await writeFile(fsm, mistyped);
+    await refusal(/xstate/i, 'fsm', fsm);
+    await writeFile(fsm, rolelessFsm);
+    expect(await readdir(cwd)).not.toContain('node_modules');
+    const dependencies = join(cwd, 'node_modules');
+    const xstate = join(dependencies, 'xstate');
+    await mkdir(join(dependencies, '@sublang'), { recursive: true });
+    await symlink(
+      join(modules, '@sublang/playbook'),
+      join(dependencies, '@sublang/playbook'),
+      'junction',
+    );
+    await cp(join(modules, 'xstate'), xstate, { recursive: true });
+    await refusal(/xstate/i, 'fsm', fsm);
+    expect(await realpath(xstate)).not.toBe(
+      await realpath(join(modules, 'xstate')),
+    );
+    await rm(xstate, { recursive: true });
+    await symlink(join(modules, 'xstate'), xstate, 'junction');
+    const runtime = join(cwd, 'custom-runtime.ts');
+    await symlink(join(peer, 'src/runtime.ts'), runtime);
+    await report(0, 'fsm', fsm, '--runtime', runtime);
+    await refusal(
+      /missing-runtime/i,
+      'fsm',
+      fsm,
+      '--runtime',
+      'missing-runtime.ts',
+    );
+    await writeFile(fsm, mistyped);
+    expect(await report(1, 'types', fsm)).toMatch(/TS2322/);
+    expect(await readFile(fsm, 'utf8')).toBe(mistyped);
+    expect(await readFile(manifest, 'utf8')).toBe(pkg);
+    expect(await realpath(xstate)).toBe(
+      await realpath(join(modules, 'xstate')),
+    );
+    await writeFile(manifest, '{"type":"commonjs"}');
+    await refusal(/commonjs/i, 'types', fsm);
+    expect(await readFile(manifest, 'utf8')).toBe('{"type":"commonjs"}');
+  });
+
+  it('keeps a bounded UTF-8 report through Playbook scripts and sends all findings to stderr', async () => {
+    const path = join(cwd, "角色 '一'.md");
+    const roles = Array.from({ length: 300 }, (_, i) => '无效 角色' + i);
+    await writeFile(
+      path,
+      'Roles:\n' + roles.map((role) => '- ' + role).join('\n'),
+    );
+    const { stdout, stderr } = await check(1, 'source', path);
+    for (const role of roles) expect(stderr).toContain(role);
+    const summary = JSON.parse(stdout);
+    expect(summary.findings.length).toBeGreaterThan(0);
+    expect(summary.omitted).toBeGreaterThan(0);
+    expect(summary.omitted + summary.findings.length).toBe(roles.length);
+
+    // Consume the actor's retained stdout, independently of the telemetry tail.
+    type Output = { exitStatus: number; stdout: string };
+    let retained: Output | undefined;
+    const machine = setup({
+      actors: {
+        script: fromPromise<Output>(async () => {
+          throw new Error('unbound script');
+        }),
+      },
+    }).createMachine({
+      id: 'flow',
+      initial: 'ready',
+      states: {
+        ready: {
+          tags: ['playbook.parked'],
+          meta: { playbook: { stateId: 'ready' } },
+          on: { START: 'probe' },
+        },
+        probe: {
+          tags: ['playbook.busy'],
+          meta: { playbook: { stateId: 'probe' } },
+          invoke: {
+            src: 'script',
+            input: {
+              stateId: 'probe',
+              sourceItem: 'FLOW-1',
+              command: "'<node>' '<cli>' check source '<source>'",
+              values: { node: process.execPath, cli, source: path },
+              keepStdout: true,
+              result: { ok: 'Succeeded', failed: 'Failed' },
+            },
+            onDone: {
+              target: 'done',
+              actions: ({ event }) => {
+                retained = event.output;
+              },
+            },
+            onError: 'done',
+          },
+        },
+        done: {
+          type: 'final',
+          meta: { playbook: { stateId: 'done', terminal: 'success' } },
+        },
+      },
+    });
+    const factory = createXStatePlaybookRuntime(machine, {
+      label: 'flow',
+      compat: { artifactSchema: 4, runtimeAbi: 1 },
+      snapshotOptions: () => ({}),
+      machineInput: () => ({}),
+      entryEvent: { type: 'START', textField: 'task' },
+      roleStates: {},
+      outcomeAuthority: { governedPlayerStates: {} },
+    });
+    const run = () =>
+      runRolelessEntry(
+        { validateOptions: () => ({}), createRuntime: () => factory({}) },
+        cwd,
+      );
+    await run();
+    expect(retained).toMatchObject({ exitStatus: 1, stdout });
+    await rm(path);
+    const missing = await check(2, 'source', path);
+    expect(missing.stdout).toContain(path);
+    await run();
+    expect(retained).toMatchObject({ exitStatus: 2, stdout: missing.stdout });
+  });
+});

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
-import { auditEvent, compilationAudit } from './compilation-audit.js';
-import { createHash, randomUUID } from 'node:crypto';
-import { readFile, writeFile, mkdtemp, rm, lstat } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import type { CheckRuntime } from './verify-typescript.js';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { existsSync } from 'node:fs';
 import { fork } from 'node:child_process';
@@ -15,44 +15,13 @@ export async function isolatedCheck(
   signal?: AbortSignal,
   recordControllerEvidence?: (evidence: string) => void,
   onAdvisory?: (finding: string) => void,
+  runtime?: CheckRuntime,
 ): Promise<string[]> {
   signal?.throwIfAborted();
   if (!process.allowedNodeEnvironmentFlags.has('--allow-net'))
     return [
       'environment: compiler verification requires Node >=25.5.0 with native network permissions; upgrade Node before compiling',
     ];
-  const started = performance.now(),
-    audit = compilationAudit.getStore();
-  const snapshots: { path: string; sha256: string; snapshot: string }[] = [];
-  if (audit)
-    for (const path of args.filter(
-      (arg): arg is string => typeof arg === 'string',
-    )) {
-      try {
-        const info = await lstat(path);
-        if (!info.isFile() || info.nlink !== 1) continue;
-        const content = await readFile(path),
-          snapshot = join(
-            dirname(audit.path),
-            `check-${randomUUID()}-${basename(path)}`,
-          );
-        await writeFile(snapshot, content, { mode: 0o600 });
-        snapshots.push({
-          path,
-          sha256: createHash('sha256').update(content).digest('hex'),
-          snapshot,
-        });
-      } catch (error) {
-        if (!(
-          error &&
-          typeof error === 'object' &&
-          'code' in error &&
-          ['ENOENT', 'EISDIR'].includes(String(error.code))
-        ))
-          throw error;
-      }
-    }
-  await auditEvent('checker-start', { job, args, snapshots });
   const built = new URL('./verification-worker.js', import.meta.url),
     workerUrl = existsSync(built)
       ? built
@@ -69,7 +38,7 @@ export async function isolatedCheck(
           ...(!lifecycle ? ['--allow-fs-write=' + scratch] : []),
         ],
         serialization: 'advanced',
-        stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+        stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
         env: {
           ...process.env,
           NODE_OPTIONS: '',
@@ -78,11 +47,9 @@ export async function isolatedCheck(
           TMP: scratch,
         },
       });
-      let stdout = '',
-        stderr = '',
+      let stderr = '',
         settled = false,
         foreignMessages = 0;
-      child.stdout?.on('data', (data) => (stdout += String(data)));
       child.stderr?.on('data', (data) => (stderr += String(data)));
       const end = (error?: unknown, findings?: string[]) => {
         if (settled) return;
@@ -95,16 +62,6 @@ export async function isolatedCheck(
               child.once('exit', () => done());
               child.kill('SIGKILL');
             });
-          await auditEvent('checker-finish', {
-            job,
-            args,
-            elapsedMs: Math.round(performance.now() - started),
-            findings,
-            stdout,
-            stderr,
-            foreignMessages,
-            error: error instanceof Error ? error.message : error,
-          });
           if (findings === undefined) reject(error);
           else resolve(findings);
         })().catch(reject);
@@ -160,30 +117,15 @@ export async function isolatedCheck(
           end(new Error('checker-failed: incomplete lifecycle report'));
           return;
         }
-        // An authenticated report owns completion before async evidence drains.
-        // Exit/abort cannot replace the actual completed check during that drain.
-        settled = true;
-        clearTimeout(timer);
-        signal?.removeEventListener('abort', abort);
-        void auditEvent('checker-report', {
-          job,
-          information,
-          observations: value.observations,
-        })
-          .then(() => {
-            settled = false;
-            for (const finding of information) onAdvisory?.(finding);
-            if (
-              !findings.length &&
-              typeof value.controllerEvidence === 'string'
-            )
-              recordControllerEvidence?.(value.controllerEvidence);
-            end(undefined, findings);
-          })
-          .catch((error) => {
-            settled = false;
-            end(error);
-          });
+        if (settled) return;
+        try {
+          for (const finding of information) onAdvisory?.(finding);
+          if (!findings.length && typeof value.controllerEvidence === 'string')
+            recordControllerEvidence?.(value.controllerEvidence);
+          end(undefined, findings);
+        } catch (error) {
+          end(error);
+        }
       });
       child.once('error', (error) => end(error));
       child.once('exit', (code) => {
@@ -196,7 +138,7 @@ export async function isolatedCheck(
       });
       signal?.addEventListener('abort', abort, { once: true });
       if (signal?.aborted) abort();
-      else child.send({ job, args, token });
+      else child.send({ job, args, token, runtime });
     });
   } finally {
     await rm(scratch, { recursive: true, force: true });

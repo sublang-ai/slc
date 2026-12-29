@@ -17,6 +17,7 @@
 
 import { createRequire } from 'node:module';
 
+import { checkUsage } from './check-cli.js';
 import { messageOf } from './errors.js';
 import {
   resolveCoverageBudget,
@@ -154,26 +155,17 @@ export async function buildSlcDeps(
     signal,
     progress,
     coverage,
-    auditConfiguration: { selection, pipelinePath, stallTimeoutMs, coverage },
   };
 }
 
 /** Resolver-only dependencies: no agent selection, construction, or seeding. */
 async function buildCompletionDeps({
-  env,
   cwd,
   signal,
-  configPath,
   progress,
 }: Parameters<DepsBuilder>[0]): Promise<SlcDeps> {
-  const file = await loadConfigFile({ cwd, configPath, env, seed: false });
-  const pipelinePath =
-    nonBlank(env.SLC_PIPELINE_PATH) ?? file.config.pipelinePath;
-  const coverage = resolveCoverageConfig(env, file.config);
   return {
-    resolver: withReservedPipelines(
-      createPipelineResolver(pipelineSearchRoots(pipelinePath, cwd)),
-    ),
+    resolver: withReservedPipelines(() => []),
     executor: {
       run: async () => {
         throw new Error('completion cannot execute a compiler phase');
@@ -182,7 +174,6 @@ async function buildCompletionDeps({
     cwd,
     signal,
     progress,
-    coverage,
   };
 }
 
@@ -314,7 +305,11 @@ export function usageText(): string {
     '  slc <pipeline>[.<phase>] <source> [-o <target>] [--upstream <path>]',
     '  slc <pipeline> <source> [--normalize] [--no-optimize] [--link <target>] [--link-option name=value]...',
     '  slc <pipeline>.link <object>... <target> [-o <linked>] [--link-option name=value]...',
-    '  slc playbook <entry-form-source> --complete [--link <retained-target>]',
+    '  slc playbook <entry-form-source> --complete [--link <retained-target>] [--original <path>]',
+    '',
+    'Agentless checks:',
+    ...checkUsage.map((form) => '  slc check ' + form),
+    '  Either fsm form accepts --definitions <directory> or --producer-definitions <directory>.',
     '',
     'Artifacts land in the working directory (<cwd>/<basename>.<pipeline>/);',
     'an entry source with a foreign extension is normalized first, and the',
@@ -339,6 +334,7 @@ export function usageText(): string {
     '  --rebuild                 recompile every phase, ignoring recorded build history',
     '  --complete                check a retained canonical playbook bundle and emit',
     '                            verification files and its entry; no agents or history',
+    '  --original <path>         protect the original input during completion',
     '  --config <path>           load configuration from <path> (disables discovery)',
     '  -v, --version             print version and exit',
     '  -h, --help                print this help and exit',
@@ -399,11 +395,11 @@ function extractConfigFlag(argv: readonly string[]): {
   return { configPath, rest };
 }
 
-/** Recognizes the mode flag without treating an ordinary option value as it. */
+/** Recognizes completion flags without treating ordinary option values as flags. */
 function requestsCompletion(argv: readonly string[]): boolean {
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--complete') return true;
-    if (['-o', '--link', '--link-option'].includes(argv[i])) i++;
+    if (argv[i] === '--complete' || argv[i] === '--original') return true;
+    if (['-o', '--link', '--link-option', '--upstream'].includes(argv[i])) i++;
   }
   return false;
 }

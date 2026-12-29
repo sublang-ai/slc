@@ -23,6 +23,7 @@ export type Invocation =
       kind: 'complete';
       pipeline: 'playbook';
       source: string;
+      original?: string;
       /** Declares the retained bundle's target; completion never links. */
       linkTarget: string | null;
     }
@@ -113,6 +114,7 @@ export function parseInvocation(argv: readonly string[]): Invocation {
   let normalize = false;
   let rebuild = false;
   let complete = false;
+  let original: string | undefined;
   const options: LinkOption[] = [];
 
   for (let i = 0; i < argv.length; i++) {
@@ -140,6 +142,12 @@ export function parseInvocation(argv: readonly string[]): Invocation {
     } else if (arg === '--rebuild') {
       if (rebuild) throw new CliError('duplicate-option', 'repeated --rebuild');
       rebuild = true;
+    } else if (arg === '--original') {
+      if (original !== undefined)
+        throw new CliError('duplicate-option', 'repeated --original');
+      original = takeValue(argv, ++i, '--original');
+      if (!original || original.startsWith('--'))
+        throw new CliError('option-value', 'missing value for --original');
     } else if (arg === '--complete') {
       if (complete)
         throw new CliError('duplicate-option', 'repeated --complete');
@@ -184,11 +192,20 @@ export function parseInvocation(argv: readonly string[]): Invocation {
     ) {
       throw new CliError(
         'unexpected-flag',
-        '--complete requires the full-form playbook invocation with only a Source and optional --link target',
+        '--complete requires the full-form playbook invocation with only a Source and optional --link target and --original input',
       );
     }
     requireSingleSource(rest);
-    return { kind: 'complete', pipeline, source: rest[0], linkTarget: link };
+    return {
+      kind: 'complete',
+      pipeline,
+      source: rest[0],
+      linkTarget: link,
+      ...(original === undefined ? {} : { original }),
+    };
+  }
+  if (original !== undefined) {
+    throw new CliError('unexpected-flag', '--original requires --complete');
   }
 
   if (optimize && noOptimize) {

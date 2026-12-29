@@ -51,6 +51,7 @@ export function childMachine(
   },`;
   return `import { setup, fromPromise } from 'xstate';
 ${extra}
+export const concurrentRoleSets = [] as const;
 export const machine = setup({
   types: {} as { context: { receipt?: string } },
   actors: { playbook: fromPromise(async () => undefined) },
