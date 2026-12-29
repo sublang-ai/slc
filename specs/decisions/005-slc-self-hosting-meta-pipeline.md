@@ -6,7 +6,7 @@
 ## Status
 
 Accepted.
-Amended by [DR-011](011-playbook-1-0-captain-contract-adoption.md), [DR-024](024-playbook-10-schema-3-adoption.md), [DR-077](077-playbook-schema-4-adoption.md).
+Amended by [DR-011](011-playbook-1-0-captain-contract-adoption.md), [DR-024](024-playbook-10-schema-3-adoption.md), [DR-077](077-playbook-schema-4-adoption.md), [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -23,8 +23,9 @@ Implementation sequencing across these DRs is tracked in intent records, not in 
 
 The pipeline name `slc` shall be reserved for the meta pipeline that compiles phase and link definitions into runnable phase artifacts.
 Its source is a phase or link definition rather than a domain workflow, so a single `slc.text2gears` accepts any phase definition (for example `text2gears.md`, `gears2fsm.md`, or `link.md`).
-The reserved `slc` resolves to Playbook's authored `slc/` definitions, which the `playbook` domain pipeline also uses ([DR-009](009-slc-playbook-pipeline-compilation.md)), so the reservation fixes the name's resolution and the source semantics rather than a phase-file set unique to `slc`.
-Where the `slc` pipeline directory resolves from is consumer-defined per [DR-001](001-slc-pipeline-layout-naming-invocation.md).
+The reserved `slc` resolves Playbook’s authored definitions from a `playbook` directory on the pipeline search roots, requiring a unique match when present ([DR-001](001-slc-pipeline-layout-naming-invocation.md)).
+With no match it uses the installed `@sublang/playbook` definitions.
+The directory name has no effect on public `slc playbook` commands ([DR-078](078-public-compiler-playbooks.md)).
 
 The `slc` pipeline is named explicitly like any other pipeline, so it claims no default and leaves the [DR-001](001-slc-pipeline-layout-naming-invocation.md) grammar unchanged.
 `slc slc <source>` runs it end-to-end and `slc slc.<phase> <source>` runs one named phase, per [DR-001](001-slc-pipeline-layout-naming-invocation.md).
@@ -38,7 +39,7 @@ This DR constrains only the properties self-hosting depends on:
 
 ### Compiled phase execution
 
-A non-`slc` pipeline may execute its phases through compiled phase artifacts produced by the `slc` pipeline.
+A directory pipeline may execute its phases through compiled phase artifacts produced by the `slc` pipeline.
 Compilation is chosen for phases that need the properties named in [Context](#context).
 Compiled execution shall build on Playbook source code [[1]]: a compiled phase artifact is a playbook, a state-machine agent orchestrating coding agents through Playbook's maintained host-supplied ports rather than an SLC-specific duplicate port layer.
 Interpreted execution ([DR-004](004-slc-interpreted-phase-execution.md)) remains available for phases without a pinned compiled artifact.
@@ -108,7 +109,7 @@ Compiled execution relies on the same [DR-003](003-slc-phase-execution.md) gener
 
 ### Strategy selection
 
-`slc` interprets every phase by default ([DR-004](004-slc-interpreted-phase-execution.md)).
+`slc` interprets every directory pipeline phase by default ([DR-004](004-slc-interpreted-phase-execution.md)).
 When a pipeline pins a compiled artifact for a phase (see [Pinning](#pinning)), `slc` runs that artifact instead of interpreting.
 Selection shall be explicit and reproducible: a pinned phase whose artifact is missing or stale fails with a diagnostic rather than silently interpreting, so a pinned pipeline runs the same way every time.
 
@@ -116,7 +117,7 @@ Selection shall be explicit and reproducible: a pinned phase whose artifact is m
 
 A pin associates a phase with a compiled artifact and the inputs that produced that artifact: the phase definition's semantic input closure and the `slc.link` target it was linked against.
 The closure is the definition together with the cited or referenced content its rules depend on, so a current pin stays behavior-equivalent to interpreting the definition ([DR-004](004-slc-interpreted-phase-execution.md)), which may read that content.
-Every `playbook` artifact is produced by `slc.link`, so the link-target input applies to all of them, not only compiled link phases.
+Every pinned phase artifact is produced by `slc.link`, so the link-target input applies to all of them, not only compiled link phases.
 The execution-time `linkTarget` a compiled link phase receives in `PhaseInput` is a `run` input, not a producing input, and is not part of the pin.
 A pin is current when the artifact exists and those inputs are unchanged; `slc` then runs the artifact.
 A pin whose artifact is missing or whose inputs changed is stale, and `slc` fails per [Strategy selection](#strategy-selection).
@@ -136,8 +137,8 @@ Phase artifacts shall be built once, reviewed, and committed per pipeline versio
 Artifacts for the `slc` pipeline follow [DR-001](001-slc-pipeline-layout-naming-invocation.md).
 For example:
 
-- `slc slc playbook/text2gears.md` writes `playbook/text2gears.slc/text2gears.gears.md` and `playbook/text2gears.slc/text2gears.fsm.ts`.
-- `slc slc.link playbook/text2gears.slc/text2gears.fsm.ts <link-target>` writes `playbook/text2gears.slc/text2gears.playbook.ts`, unless `-o` overrides.
+- `slc slc playbook/text2gears.md` writes `text2gears.slc/text2gears.gears.md` and `text2gears.slc/text2gears.fsm.ts`.
+- `slc slc.link text2gears.slc/text2gears.fsm.ts <link-target>` writes `text2gears.slc/text2gears.playbook.ts`, unless `-o` overrides.
 
 ## Consequences
 

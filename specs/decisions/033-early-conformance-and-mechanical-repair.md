@@ -7,7 +7,7 @@
 
 Accepted.
 Amends [DR-004](004-slc-interpreted-phase-execution.md), [DR-029](029-source-fidelity-gate.md), [DR-030](030-link-fidelity-gate.md).
-Amended by [DR-039](039-strict-fsm-boundary.md), [DR-040](040-early-continuation-input-contract.md), [DR-071](071-fsm-coverage-scope.md), [DR-075](075-format-checks-follow-the-format.md).
+Amended by [DR-039](039-strict-fsm-boundary.md), [DR-040](040-early-continuation-input-contract.md), [DR-071](071-fsm-coverage-scope.md), [DR-075](075-format-checks-follow-the-format.md), [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -21,13 +21,14 @@ Deterministic findings currently reach the Coder only when an independent Review
 - Only established coverage findings enter the mechanical correction loop. Coverage gaps remain informational, including when the same check has findings ([DR-071](071-fsm-coverage-scope.md)).
 - Use the actual full-link target's contract as schema evidence when available, otherwise the generated FSM's structural evidence; never substitute a compiler phase pin or a previous linked artifact.
 - A missing continuation generation remains unclassified at pre-link conformance, which has no continuation composer to check; it still reports conflicting or invalid supplied schema evidence.
-- Make mechanical correction available with the same Coder independently of optional semantic review: at most three checking rounds and two corrections, with the existing numbered findings and private correction envelope.
-- A clean mechanical result returns immediately without an independent Reviewer; otherwise create the Reviewer lazily and retain the existing shared round bound and review contract.
+- Make mechanical correction available with the same Coder independently of optional semantic review: at most three checking rounds and two corrections, with numbered findings and, for directory pipelines, the existing private correction envelope.
+- A clean mechanical result returns immediately unless independent review is enabled.
+- Invoke review only after mechanical acceptance, within the same round bound, using a distinct bound Reviewer player in a compiler playbook and the lazily created Reviewer in a directory pipeline.
 - Preserve control-call bypass, clarification stopping, cancellation, source and definition immutability, generic checks, and final deterministic gate rechecks.
 - Retain the repair default only after a live compile demonstrates useful recovery with artifact validation; report early rejection separately from successful compilation performance.
 
 ## Consequences
 
 Invalid FSMs stop before expensive linking, and mechanically repairable mistakes can recover without an additional agent identity.
-Already-valid unreviewed phases use one agent invocation; defects add at most two calls.
+An already-valid unreviewed transformation needs one Coder call, and defects add at most two correction calls.
 The compiler gains no new transformation semantics: phase definitions remain authoritative and boundary checks reuse existing artifact verification.

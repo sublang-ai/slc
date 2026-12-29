@@ -6,7 +6,7 @@
 ## Status
 
 Accepted.
-Amended by [DR-023](023-host-settled-link-object-imports.md).
+Amended by [DR-023](023-host-settled-link-object-imports.md), [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -20,10 +20,13 @@ Some transformations require judgment suitable for a coding agent; others, inclu
 Without that boundary, phase-specific rules leak into the `slc` command as hard-coded validators, prompt fragments, or repair loops.
 That would make new phases require command changes and create duplicate sources of truth.
 
-This DR fixes that boundary.
+This DR fixes that boundary for directory pipelines.
 How a phase actually runs is a separate decision: interpreted ([DR-004](004-slc-interpreted-phase-execution.md)) or compiled ([DR-005](005-slc-self-hosting-meta-pipeline.md)).
 
 ## Decision
+
+The execution strategies and metadata rules here apply to directory pipelines.
+Public compiler playbooks share the write scope and generic checks ([DR-078](078-public-compiler-playbooks.md)).
 
 ### Generic vs phase-specific
 

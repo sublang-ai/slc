@@ -7,6 +7,7 @@
 
 Accepted (2026-12-23).
 Amends [DR-015](015-first-run-config-seeding.md), [DR-063](063-adapter-model-defaults-and-subagent-selection.md), [DR-064](064-runtime-owned-model-defaults.md).
+Amended by [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -21,6 +22,8 @@ A fresh installation therefore pinned a subagent model its user never chose.
 Published Cligent 0.41 still returns a child model from `defaultAgentModels` [[3]].
 
 ## Decision
+
+These choices govern directory pipelines configured by SLC.
 
 - `modelDefaults: true` fills only an omitted primary model [[cli-49](../packages/cli.md#cli-49)].
   SLC takes no subagent model from Cligent's `defaultAgentModels`, whether or not the installed Cligent returns one.

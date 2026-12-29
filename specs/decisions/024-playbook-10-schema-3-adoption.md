@@ -1,13 +1,13 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai> -->
 
-# DR-024: The Current Playbook Contract: Roleless Phase Host, Local Roles and Registry Entries
+# DR-024: The Current Playbook Contract: Directory Phase Host, Local Roles and Registry Entries
 
 ## Status
 
 Accepted; revised (2026-12-26).
 Amends [DR-005](005-slc-self-hosting-meta-pipeline.md), [DR-014](014-cwd-output-invocation-defaults-entry-emission.md), [DR-017](017-playbook-2-0-thin-runtime-adoption.md), [DR-020](020-playbook-4-0-adoption.md).
-Amended by [DR-026](026-slc-owned-pin-input-declarations.md), [DR-027](027-complete-playbook-10-activation.md), [DR-028](028-contract-based-adoption-without-recompilation.md), [DR-053](053-recovery-controller-discrimination.md), [DR-077](077-playbook-schema-4-adoption.md).
+Amended by [DR-026](026-slc-owned-pin-input-declarations.md), [DR-027](027-complete-playbook-10-activation.md), [DR-028](028-contract-based-adoption-without-recompilation.md), [DR-053](053-recovery-controller-discrimination.md), [DR-077](077-playbook-schema-4-adoption.md), [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -15,7 +15,7 @@ A Source declares the workers of its playbook as local `Roles`, and the machine 
 A Playbook host binds each role to one of its players through its configuration and starts a playbook by its slash command [[3]].
 SLC has to do three things under this contract:
 
-- run its own compiled phases without being such a host;
+- run pinned directory phases through a restricted host and public compiler workflows through a Playbook host;
 - emit entries that such a host accepts;
 - keep the meaning of artifacts compiled under the contracts before it.
 
@@ -30,9 +30,9 @@ SLC has to do three things under this contract:
 - A linked factory carries its compatibility as an immutable own `compat` record of the current artifact schema and runtime ABI 1.
   The phase host refuses a factory without that record before constructing it.
 
-### The phase host
+### The directory phase host
 
-- SLC runs a compiled `current` phase as a non-interactive root without roles.
+- SLC runs a pinned `current` directory phase as a non-interactive root without roles.
 - It runs any artifact with the required `compat` record that completes with the options the host offers ([DR-028](028-contract-based-adoption-without-recompilation.md)), and keeps no list of permitted artifacts.
 - An artifact that needs a delegated role or another option fails the phase.
   A playbook with roles runs through a Playbook host.
@@ -80,7 +80,8 @@ SLC has to do three things under this contract:
 
 ## Consequences
 
-- A phase that delegates to a role cannot run compiled as `current`: it runs interpreted, gives the work to Captain, or runs through a Playbook host.
+- Public compiler playbooks run through the ordinary Playbook host with role bindings and nested calls ([DR-078](078-public-compiler-playbooks.md)).
+  The roleless restriction applies only to the directory phase host.
 - A current entry needs no hand-written wiring, but nothing runs before it is enabled and its roles are bound.
 - A schema-1 artifact stays evidence of its own dependencies and does not run on the current engine.
 

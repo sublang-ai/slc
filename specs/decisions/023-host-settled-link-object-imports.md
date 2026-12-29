@@ -7,6 +7,7 @@
 
 Accepted.
 Amends [DR-003](003-slc-phase-execution.md).
+Amended by [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -20,6 +21,9 @@ Where only the declared TypeScript object exists, the only immediately loadable 
 A clean destination that will later build JavaScript is observationally identical to a source-only destination at link time, so its future output mode cannot be inferred reliably from current sibling files, build configuration, or scripts.
 
 ## Decision
+
+These rules settle imports for directory pipelines.
+The public compiler links the selected TypeScript FSM directly ([DR-078](078-public-compiler-playbooks.md)).
 
 - After a link phase successfully writes a `.ts` or `.js` module, and before the output is accepted or hashed into build history, `slc` shall settle extension-bearing relative imports of the declared link objects against the files that currently exist from the linked module's location.
 - Matching is limited to relative `.js` and `.ts` specifiers whose extensionless resolved path equals a declared link object's extensionless resolved path.

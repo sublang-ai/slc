@@ -5,7 +5,9 @@
 
 ## Intent
 
-This package specifies the generic pipeline mechanics of the `slc` command: pipeline and phase resolution, format and filename validation, chain inference, source-name validation, artifact-path computation, CLI parsing, link-phase handling, and host settlement of declared link-object import extensions, per [DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md), [DR-002](../decisions/002-slc-link-phases.md), and [DR-023](../decisions/023-host-settled-link-object-imports.md).
+Here `<pipeline>` names a directory pipeline, including the reserved `slc` bootstrap.
+The public `playbook` invocations of [DR-078](../decisions/078-public-compiler-playbooks.md) use only the mechanics their contracts cite.
+This package specifies pipeline and phase resolution, format and filename validation, chain inference, source-name validation, artifact-path computation, CLI parsing, link-phase handling, and host settlement of declared link-object import extensions, per [DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md), [DR-002](../decisions/002-slc-link-phases.md), and [DR-023](../decisions/023-host-settled-link-object-imports.md).
 A full-pipeline link accepts only the chain exit that `link.md` declares as its object source, under [DR-075](../decisions/075-format-checks-follow-the-format.md).
 These are the generic half of the execution boundary in [DR-003](../decisions/003-slc-phase-execution.md); phase transformation behavior is specified in the `phase-execution` package apart from [DR-023](../decisions/023-host-settled-link-object-imports.md)'s narrow post-link completion exception.
 Verification exercises the `slc` command end to end over sample pipelines.
@@ -17,11 +19,11 @@ Essential project-specific reference: `slc`, this project's compiler CLI.
 
 #### pipeline-16
 
-When a `<pipeline>` reference cannot be resolved to exactly one pipeline directory through the consumer-provided resolution, the slc command shall stop with a diagnostic naming the reference ([DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md)).
+When a directory pipeline reference cannot be resolved to exactly one directory through the consumer-provided resolution, the slc command shall stop with a diagnostic naming the reference ([DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md)).
 
 #### pipeline-17
 
-Where a pipeline directory is resolved, the slc command shall treat each `.md` file directly inside it as a phase file, reserve `link.md` as the link phase [[pipeline-10](#pipeline-10)], and shall not descend into subdirectories ([DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md)).
+When discovering phases of a directory pipeline, including the reserved `slc` resolved to a search root’s `playbook` directory or the installed Playbook definitions [[self-hosting-9](self-hosting.md#self-hosting-9)], the slc command shall treat every direct `.md` file and no other file as a phase, reserving `link.md` for linking [[pipeline-10](#pipeline-10)] ([DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md)).
 
 ### Phases and formats
 
@@ -73,7 +75,7 @@ When writing artifacts, the slc command shall write each intermediate to `<art-d
 
 #### pipeline-9
 
-When invoked, the slc command shall parse `slc <pipeline>[.<phase>] <source> [-o <target>] [--rebuild]`, running the pipeline end to end for `<pipeline>`, a single named phase for `<pipeline>.<phase>`, and accepting `--rebuild` only for a full or full-link invocation without `-o` ([DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md), [DR-021](../decisions/021-incremental-compilation.md)).
+When invoked for a directory pipeline, the slc command shall parse `slc <pipeline>[.<phase>] <source> [-o <target>] [--rebuild]`, running the pipeline end to end for `<pipeline>`, a single named phase for `<pipeline>.<phase>`, and accepting `--rebuild` only for a full or full-link invocation without `-o` ([DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md), [DR-021](../decisions/021-incremental-compilation.md)).
 
 ### Link phases
 
@@ -83,7 +85,7 @@ Where a pipeline directory contains `link.md`, the slc command shall load it as 
 
 #### pipeline-11
 
-When loading `link.md`, the slc command shall read its `## Formats` (the object source format and the linked target format) and its `## Link Targets` section, whose target-form table is required — except when the linked target format is the Playbook-owned `playbook` format used by the reserved `slc` and the `playbook` pipeline, whose target validation Playbook owns and which therefore declares none, so the exception keys on that linked format and not on the pipeline name [[self-hosting-2](self-hosting.md#self-hosting-2)], [[self-hosting-6](self-hosting.md#self-hosting-6)] — and whose required symbols, supported `--link-option` names, and validation rules are optional ([DR-002](../decisions/002-slc-link-phases.md), [DR-009](../decisions/009-slc-playbook-pipeline-compilation.md)).
+When loading `link.md`, the slc command shall read its `## Formats` (the object source format and the linked target format) and its `## Link Targets` section, whose target-form table is required — except when the linked target format is `playbook`, for which Playbook owns target validation regardless of pipeline name — and whose required symbols, supported `--link-option` names, and validation rules are optional ([DR-002](../decisions/002-slc-link-phases.md), [DR-009](../decisions/009-slc-playbook-pipeline-compilation.md)).
 
 #### pipeline-19
 
@@ -95,7 +97,7 @@ When invoked as `slc <pipeline>.link <object>... <target> [-o <linked-target>]`,
 
 #### pipeline-13
 
-When invoked as `slc <pipeline> <source> --link <target>`, the slc command shall run the compile chain to its exit artifact and then the link phase; when invoked without `--link`, the slc command shall stop at the compile-chain output, except where the resolved pipeline supplies a default link target [[self-hosting-13](self-hosting.md#self-hosting-13)], in which case the slc command shall run the full-link form against that default ([DR-002](../decisions/002-slc-link-phases.md), [DR-014](../decisions/014-cwd-output-invocation-defaults-entry-emission.md)).
+When invoked as `slc <pipeline> <source> --link <target>`, the slc command shall run the compile chain to its exit artifact and then the link phase; when invoked without `--link`, the slc command shall stop at the compile-chain output, with no implicit link for a directory pipeline [[self-hosting-13](self-hosting.md#self-hosting-13)] ([DR-002](../decisions/002-slc-link-phases.md), [DR-014](../decisions/014-cwd-output-invocation-defaults-entry-emission.md)).
 
 #### pipeline-14
 
@@ -115,7 +117,7 @@ When invoked as `slc <pipeline>.link` with exactly one object, the slc command s
 
 #### pipeline-40
 
-When a link phase has successfully written a `.ts` or `.js` module, the slc command shall settle each relative `.js` or `.ts` import whose extensionless resolved path matches a declared link object: an existing regular `.js` sibling wins, otherwise an existing regular `.ts` sibling wins, and otherwise the specifier remains unchanged; the linked module itself shall not count as a sibling, imports unrelated to declared link objects shall remain unchanged, and each changed specifier shall produce a successful diagnostic naming the module, original specifier, and replacement before the settled output is accepted or copied verbatim into successful build history [[incremental-compilation-1](incremental-compilation.md#incremental-compilation-1)] ([DR-023](../decisions/023-host-settled-link-object-imports.md)).
+When a directory link phase has successfully written a `.ts` or `.js` module, the slc command shall settle each relative `.js` or `.ts` import whose extensionless resolved path matches a declared link object: an existing regular `.js` sibling wins, otherwise an existing regular `.ts` sibling wins, and otherwise the specifier remains unchanged; the linked module itself shall not count as a sibling, imports unrelated to declared link objects shall remain unchanged, and each changed specifier shall produce a successful diagnostic naming the module, original specifier, and replacement before the settled output is accepted or, for eligible directory pipelines, copied verbatim into successful build history [[incremental-compilation-1](incremental-compilation.md#incremental-compilation-1)] ([DR-023](../decisions/023-host-settled-link-object-imports.md)).
 
 ### Passes and normalization
 
@@ -154,7 +156,7 @@ When `-O`/`--optimize`, `--no-optimize`, or `--normalize` accompanies a single-p
 
 #### pipeline-20
 
-Where a pipeline directory holds a valid linear chain [[pipeline-4](#pipeline-4)], when the slc command runs the full pipeline on a conforming source, the slc command shall write each intermediate and the output to their canonical `<art-dir>` paths [[pipeline-8](#pipeline-8)] and exit zero after discovering only the direct phase files [[pipeline-17](#pipeline-17)].
+Where a directory pipeline, including `slc` resolved to a search root’s `playbook` directory, holds a valid linear chain [[pipeline-4](#pipeline-4)], when the slc command runs the full pipeline on a conforming source, the slc command shall write each intermediate and the output to their canonical `<art-dir>` paths [[pipeline-8](#pipeline-8)] and exit zero after discovering only the direct phase files [[pipeline-17](#pipeline-17)].
 
 #### pipeline-21
 

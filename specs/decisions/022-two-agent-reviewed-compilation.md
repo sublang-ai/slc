@@ -7,7 +7,7 @@
 
 Accepted.
 Amends [DR-004](004-slc-interpreted-phase-execution.md).
-Amended by [DR-062](062-independent-ultracode-configuration.md).
+Amended by [DR-062](062-independent-ultracode-configuration.md), [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -15,10 +15,13 @@ An executing phase can produce a structurally complete artifact with a material 
 The existing one-call interpreted boundary under [DR-004](004-slc-interpreted-phase-execution.md) deliberately provides no automatic independent review, and compiled transformation-performing calls have the same gap.
 Incremental Reuse under [DR-021](021-incremental-compilation.md), by contrast, accepts existing live output without executing a transformation.
 
-Delegating this loop to a compiled Playbook is not currently practical.
+The directory pipeline host cannot delegate this loop to the following compiled workflows.
 The installed `@sublang/playbook` v4.0.0 package exposes no standalone `review` playbook [[1]] and its `code` playbook owns a commit-oriented workflow [[2]], while the v9.0.0 SDLC reference nests the same commit-oriented review workflow [[3]]; both conflict with [DR-004](004-slc-interpreted-phase-execution.md)'s no-commit and single-target write rules, and SLC's compiled host deliberately lacks a child-playbook stack under [DR-010](010-playbook-runtime-contract-evolution.md).
 
 ## Decision
+
+This review wrapper applies to directory pipelines.
+Public compiler playbooks perform optional review through role bindings ([DR-078](078-public-compiler-playbooks.md)).
 
 - The existing `agent`, `model`, and `effort` selection remains the Coder.
   An optional independent `reviewerAgent`, `reviewerModel`, and `reviewerEffort` selection enables review; Reviewer model or effort without Reviewer agent is invalid.
@@ -47,7 +50,7 @@ The phase definition remains the semantic authority, and review adds no phase-sp
 - Review is disabled by default and no-review call count and semantics remain unchanged.
 - Reviewed execution costs at least one additional agent call for each transformation that runs and may cost more when findings require repair.
 - Reuse under [DR-021](021-incremental-compilation.md) is intentionally not re-reviewed because it performs no transformation and preserves the accepted live artifact byte-for-byte.
-- Review orchestration belongs at the generic agent-client boundary, not in pipeline history or generated Playbook artifacts, because neither the installed v4.0.0 CODE workflow [[1]][[2]] nor the v9.0.0 nested CODE/REVIEW workflow [[3]] can satisfy SLC's phase host boundary.
+- Directory pipeline review orchestration belongs at the generic agent-client boundary, not in pipeline history or generated Playbook artifacts, because neither the installed v4.0.0 CODE workflow [[1]][[2]] nor the v9.0.0 nested CODE/REVIEW workflow [[3]] can satisfy SLC's phase host boundary.
 
 ## References
 

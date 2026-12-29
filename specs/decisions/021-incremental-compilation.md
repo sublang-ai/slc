@@ -6,7 +6,7 @@
 ## Status
 
 Accepted.
-Amended by [DR-026](026-slc-owned-pin-input-declarations.md), [DR-054](054-deterministic-bundle-completion.md).
+Amended by [DR-026](026-slc-owned-pin-input-declarations.md), [DR-054](054-deterministic-bundle-completion.md), [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -20,8 +20,10 @@ The host therefore needs versioned memory and a per-phase execution choice, not 
 
 ### Scope and history
 
-- Canonical full and full-link runs use incremental history, except for the reserved `slc` meta-pipeline.
-  Invocations with `-o`, single-phase or standalone-pass invocations, direct-link invocations, and `--complete` runs ([DR-054](054-deterministic-bundle-completion.md)) never select from or publish history; immediately before such an invocation overwrites a target recorded by a usable active build in that target's parent directory, it removes that build's marker solely to keep rejected bytes from inheriting its authority.
+- Canonical full and full-link directory pipeline runs use incremental history, except for the reserved `slc` meta-pipeline.
+  Other directory pipeline runs (the reserved `slc`, runs with `-o`, single phases, standalone passes and direct links) never select from or publish history.
+  Immediately before such a run overwrites a target recorded by a usable active build in that target's parent directory, it removes that build's marker solely to keep rejected bytes from inheriting its authority.
+- Public compiler playbooks ([DR-078](078-public-compiler-playbooks.md)) and `--complete` ([DR-054](054-deterministic-bundle-completion.md)) operate without build history.
 - A successful eligible run that executes at least one phase publishes one complete numbered build under `<art-dir>/.slc/`:
 
 | Path | Content |
@@ -72,15 +74,16 @@ The host walks the current schedule in order and compares it with the active bui
   It remains while phases only Reuse and is removed immediately before the first Update or Ordinary executor may write.
 - If that run fails, is cancelled, or is interrupted, it publishes no build and leaves no active marker.
   The next eligible invocation therefore runs ordinarily; crash resume and completed-prefix salvage are deliberately not implemented.
-  A failed run that accepted at least one phase reports those phases' live targets and the single-phase invocation that resumes from the last accepted target, so manual salvage needs no recovery state.
+  A failed eligible directory run that accepted at least one phase reports those phases' live targets and the single-phase invocation that resumes from the last accepted target, so manual salvage needs no recovery state.
 - After every phase and required deterministic post-processing succeeds, the host copies the source and every current phase output into one new build and commits `latest` last.
   A recording failure does not turn a successful compile into a failed compile, but leaves history inactive and reports a diagnostic.
-- `--rebuild` is valid only for canonical full and full-link invocations.
-  It selects Ordinary for every phase, still applies normal pin validation, and publishes one complete build only on success.
+- `--rebuild` is valid only for canonical full and full-link directory pipeline invocations.
+  It selects Ordinary for every phase and still applies normal pin validation.
+  A successful run publishes one complete build if eligible.
 
 ## Consequences
 
-- An unchanged run incurs no agent cost; a local edit pays only for phases whose inputs have not converged back to their recorded bytes.
+- An unchanged eligible run incurs no agent cost; a local edit pays only for phases whose inputs have not converged back to their recorded bytes.
 - Hand-edited artifacts remain products: they are reused while their inputs match and become the live baseline for the next update.
 - Reliability comes from a very small boundary: complete snapshots, marker removal before execution, and success-only publication.
   There is no recovery state machine, partial-build merge, conflict taxonomy, adoption command, or concurrency protocol.

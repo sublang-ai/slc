@@ -7,7 +7,7 @@
 
 Accepted (2026-12-10).
 Amends [DR-009](009-slc-playbook-pipeline-compilation.md), [DR-011](011-playbook-1-0-captain-contract-adoption.md), [DR-033](033-early-conformance-and-mechanical-repair.md), [DR-040](040-early-continuation-input-contract.md), [DR-041](041-composed-child-input-fidelity.md), [DR-047](047-child-call-quiescence.md), [DR-050](050-required-child-relay-substitution.md), [DR-053](053-recovery-controller-discrimination.md), [DR-054](054-deterministic-bundle-completion.md), [DR-058](058-topology-bound-boss-questions.md), [DR-066](066-string-list-child-input-relay.md), [DR-067](067-empty-labelled-relay-omission.md), [DR-068](068-standalone-compilation-environment.md), [DR-069](069-controller-completion-coverage.md).
-Amended by [DR-077](077-playbook-schema-4-adoption.md).
+Amended by [DR-077](077-playbook-schema-4-adoption.md), [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -66,4 +66,5 @@ Successful compilation establishes that the mandatory checks passed and that cov
 Some genuinely dead transitions will remain unproved.
 Detecting a defect that depends on a later visit, an actual Boss question or sibling completion order requires a separately specified workflow assertion with a public entry and expected result.
 The emitted coverage test keeps its filename and checks the new contract.
-Existing valid coverage-limit settings remain accepted and have no effect on the verdict.
+Directory pipelines still accept valid coverage limits without affecting the verdict.
+Compiler playbooks, `slc check` and `--complete` ignore SLC coverage settings.

@@ -8,7 +8,7 @@
 This package specifies how `slc` verifies that a compiled `playbook` artifact faithfully represents its source, per [DR-009](../decisions/009-slc-playbook-pipeline-compilation.md) and the Playbook 1.0 actor and dynamic-call adoption of [DR-011](../decisions/011-playbook-1-0-captain-contract-adoption.md).
 A compiled routing workflow also separates source-owned result metadata from acting prose per [DR-012](../decisions/012-playbook-routing-control-separation.md).
 Current checks use the Roles and runtime contracts of [DR-024](../decisions/024-playbook-10-schema-3-adoption.md) and [DR-077](../decisions/077-playbook-schema-4-adoption.md); under [DR-028](../decisions/028-contract-based-adoption-without-recompilation.md), a release is current evidence through its installed engine's declaration, and a bundle is retained across adoptions by the compiled-execution fidelity check.
-A compiled artifact is judgment-produced, so `slc` re-checks it deterministically against the `gears` and `fsm` it was built from and emits that check as a test beside the artifacts under `<basename>.playbook/`, so each build re-verifies faithfulness.
+A compiled artifact is judgment-produced, so `slc` re-checks it deterministically against the `gears` and `fsm` it was built from and can emit those checks as tests beside the artifacts.
 The package covers GEARS↔FSM conformance, FSM introspection, prompt contracts, local FSM coverage per [DR-071](../decisions/071-fsm-coverage-scope.md), Source fidelity under [DR-029](../decisions/029-source-fidelity-gate.md) with the relay marker of [DR-057](../decisions/057-language-neutral-relay-marker.md), Source role names under [DR-056](../decisions/056-source-role-names.md), stated commands, delivery milestones and script actors under [DR-077](../decisions/077-playbook-schema-4-adoption.md), link fidelity under [DR-030](../decisions/030-link-fidelity-gate.md), and emitted-module load integrity.
 Verification exercises those deterministic checks against the manual reference artifacts `@sublang/playbook` ships, detects injected drift, and runs generated tests beside reserved-pipeline artifacts.
 Essential project-specific references: `slc`, this project's compiler CLI; and `@sublang/playbook`, whose installed package provides the manual reference artifacts, compiler definitions, and linked runtime contract.
@@ -139,16 +139,17 @@ When checking a TypeScript FSM, linked module, or emitted entry, SLC shall apply
 
 #### verification-2
 
-When the slc command handles a compiled `playbook` artifact relative to the canonical artifact placement [[pipeline-7](pipeline.md#pipeline-7)] and output override [[pipeline-8](pipeline.md#pipeline-8)], it shall apply the corresponding verification-test outcome ([DR-009](../decisions/009-slc-playbook-pipeline-compilation.md)):
+When preparing outputs for a successful invocation, SLC shall apply one eligibility rule to all four verification suites and their checker support ([DR-009](../decisions/009-slc-playbook-pipeline-compilation.md), [DR-014](../decisions/014-cwd-output-invocation-defaults-entry-emission.md)):
 
-| Case | Verification-test outcome |
+| Invocation | Verification-test outcome |
 | --- | --- |
-| The artifact's `gears` and `fsm` are produced at their canonical `<basename>.playbook/` locations. | Emit a test beside them, in `<basename>.playbook/`, that runs the GEARS↔FSM conformance check [[verification-1](#verification-1)] over the artifact's `gears` file and the machine its `fsm` module exports, so each build re-checks faithfulness. Every emitted TypeScript verification test passes strict NodeNext type checking with unused-local and unused-parameter checks, including empty or populated pinned data and schema findings, and imports sibling TypeScript FSM and linked-runtime artifacts through NodeNext `.js` module specifiers; where a generated test also reads an artifact as source text, it keeps a separate physical `.ts` filename for that file operation rather than reading the `.js` specifier. |
-| `-o` relocates the `fsm` out of the canonical directory. | Emit no verification test. |
+| A full `slc` bootstrap [[self-hosting-2](self-hosting.md#self-hosting-2)] with canonical GEARS and FSM [[pipeline-7](pipeline.md#pipeline-7)] [[pipeline-8](pipeline.md#pipeline-8)], a full public `playbook` run without a linked output override [[compiler-playbooks-11](compiler-playbooks.md#compiler-playbooks-11)], or agentless `--complete` [[completion-2](completion.md#completion-2)] over a checked retained bundle [[completion-5](completion.md#completion-5)] | Generate the suites and support beside the artifacts, including a conformance test that runs the GEARS↔FSM check [[verification-1](#verification-1)] over the GEARS file and the machine the FSM module exports. Every emitted TypeScript verification test passes strict NodeNext type checking with unused-local and unused-parameter checks, including empty or populated pinned data and schema findings, and imports sibling TypeScript FSM and linked-runtime artifacts through NodeNext `.js` module specifiers; where a generated test also reads an artifact as source text, it keeps a separate physical `.ts` filename for that file operation rather than reading the `.js` specifier. |
+| A public pipeline with an explicit linked output (`-o` or request `target`) [[compiler-playbooks-2](compiler-playbooks.md#compiler-playbooks-2)] [[compiler-playbooks-6](compiler-playbooks.md#compiler-playbooks-6)] | Skip all four suites and their checker support even if the output path is canonical and GEARS and FSM remain in place. |
+| Other invocations, including an independent phase [[compiler-playbooks-3](compiler-playbooks.md#compiler-playbooks-3)] or a bootstrap with a relocated FSM [[pipeline-8](pipeline.md#pipeline-8)] | Emit no verification tests or checker support. |
 
 #### verification-4
 
-When a compiled `playbook` artifact's `gears` and `fsm` are produced at their canonical `<basename>.playbook/` locations [[pipeline-7](pipeline.md#pipeline-7)], [[pipeline-8](pipeline.md#pipeline-8)], the slc command shall apply the applicable introspection-test outcome ([DR-009](../decisions/009-slc-playbook-pipeline-compilation.md)):
+When generating verification tests for an eligible invocation [[verification-2](#verification-2)], SLC shall apply the applicable introspection-test outcome ([DR-009](../decisions/009-slc-playbook-pipeline-compilation.md)):
 
 | FSM module | Introspection-test outcome |
 | --- | --- |
@@ -157,7 +158,7 @@ When a compiled `playbook` artifact's `gears` and `fsm` are produced at their ca
 
 #### verification-5
 
-When a compiled `playbook` artifact's `gears` and `fsm` are produced at their canonical `<basename>.playbook/` locations [[pipeline-7](pipeline.md#pipeline-7)], [[pipeline-8](pipeline.md#pipeline-8)], the slc command shall apply every applicable prompt-contract verification outcome ([DR-009](../decisions/009-slc-playbook-pipeline-compilation.md), [DR-011](../decisions/011-playbook-1-0-captain-contract-adoption.md), [DR-024](../decisions/024-playbook-10-schema-3-adoption.md)):
+When generating verification tests for an eligible invocation [[verification-2](#verification-2)], SLC shall apply every applicable prompt-contract verification outcome ([DR-009](../decisions/009-slc-playbook-pipeline-compilation.md), [DR-011](../decisions/011-playbook-1-0-captain-contract-adoption.md), [DR-024](../decisions/024-playbook-10-schema-3-adoption.md)):
 
 | Case | Prompt-contract verification outcome |
 | --- | --- |
@@ -208,7 +209,7 @@ When checking a Playbook FSM for local coverage, SLC shall classify the followin
 
 #### verification-90
 
-Where a compiled `playbook` artifact's `gears` and `fsm` are produced at their canonical `<basename>.playbook/` locations [[pipeline-7](pipeline.md#pipeline-7)] [[pipeline-8](pipeline.md#pipeline-8)], when SLC derives its verification suites, it shall emit `<basename>.fsm.coverage.test.ts` beside the artifacts with the portable local check [[verification-6](#verification-6)] and its artifact-local support [[verification-12](#verification-12)], using the captured controller completion contract [[verification-88](#verification-88)], reporting each unproved obligation as machine-readable information, and failing the suite on demonstrated defects or required check failures [[verification-73](#verification-73)].
+When generating verification tests for an eligible invocation [[verification-2](#verification-2)], SLC shall emit `<basename>.fsm.coverage.test.ts` beside the artifacts with the portable local check [[verification-6](#verification-6)] and its artifact-local support [[verification-12](#verification-12)], using the captured controller completion contract [[verification-88](#verification-88)], reporting each unproved obligation as machine-readable information, and failing the suite on demonstrated defects or required check failures [[verification-73](#verification-73)].
 
 #### verification-88
 
@@ -216,7 +217,7 @@ When selecting the completion contract for a current controller [[verification-2
 
 | Evidence | Required outcome |
 | --- | --- |
-| Build or retained completion | Read both definitions selected for the target environment [[standalone-compilation-3](standalone-compilation.md#standalone-compilation-3)], including explicit pipeline definitions, even for an FSM-only gate. Verify the producer pair before calling the FSM Coder. A fresh production and its standalone producer check select from these definitions alone, even when a previous receipt binds identical FSM bytes. Replace the receipt only after successful production. Retained completion checks existing evidence against the target pair. |
+| Build or retained completion | Read both definitions selected for the target environment [[standalone-compilation-3](standalone-compilation.md#standalone-compilation-3)], using explicit definitions only for directory pipelines, even for an FSM-only gate. Verify the producer pair before calling the FSM Coder. A fresh production and its standalone producer check select from these definitions alone, even when a previous receipt binds identical FSM bytes. Replace the receipt only after successful production. Retained completion checks existing evidence against the target pair. |
 | Both definitions declare `sublang.playbook.controller-completion.v1` | Apply the declared host completion facts [[verification-86](#verification-86)] regardless of the package version or unrelated definition bytes. |
 | Both definitions are readable and neither declares a section | Use declared-result facts without adding a host settlement contract [[verification-6](#verification-6)]. |
 | Either definition is unavailable, exactly one declares a section, a section is duplicate or malformed, or the identifiers differ or are unsupported | Fail with an unsupported controller contract environment finding under [[verification-73](#verification-73)]. Identify both definitions, their identifiers or declaration problems, and the need for a compatible pair and checker. |
@@ -235,7 +236,7 @@ Where the selected definitions declare `sublang.playbook.controller-completion.v
 
 #### verification-12
 
-When a full reserved-pipeline run for the reserved `slc` or `playbook` identities [[self-hosting-2](self-hosting.md#self-hosting-2)], [[self-hosting-6](self-hosting.md#self-hosting-6)] emits compilation-correctness tests at canonical artifact locations [[pipeline-7](pipeline.md#pipeline-7)], [[pipeline-8](pipeline.md#pipeline-8)], the slc command shall apply the applicable support outcome ([DR-009](../decisions/009-slc-playbook-pipeline-compilation.md), [DR-011](../decisions/011-playbook-1-0-captain-contract-adoption.md)):
+When generating verification tests for an eligible invocation [[verification-2](#verification-2)], SLC shall apply the applicable support outcome ([DR-009](../decisions/009-slc-playbook-pipeline-compilation.md), [DR-011](../decisions/011-playbook-1-0-captain-contract-adoption.md)):
 
 | Artifact generation | Support outcome |
 | --- | --- |
@@ -323,6 +324,10 @@ When the slc command checks the form of a `text` Source's stated commands and de
 - A marker inside a heading, a blockquote or a code fence is ordinary text.
 - A list item opens a paragraph of its own.
 
+#### verification-98
+
+When checking normalization, SLC shall compare the stated commands read from raw and normalized Source [[verification-93](#verification-93)], require the same number in the same order with identical lines and report each addition, omission or change with its Source line ([DR-077](../decisions/077-playbook-schema-4-adoption.md)).
+
 ### Link fidelity
 
 #### verification-27
@@ -370,7 +375,7 @@ When checking GEARS↔FSM conformance, the slc command shall require the machine
 
 #### verification-18
 
-When the slc command emits a `.ts`, `.js`, or `.mjs` module as a linked target after full or direct linking [[pipeline-15](pipeline.md#pipeline-15)], [[pipeline-18](pipeline.md#pipeline-18)] and generic post-link settlement [[pipeline-40](pipeline.md#pipeline-40)], or as a `playbook` entry module [[self-hosting-15](self-hosting.md#self-hosting-15)], it shall verify that every relative import specifier in the emitted module resolves exactly from the module's own location and shall fail the run with a diagnostic naming the module and each unresolvable specifier ([DR-023](../decisions/023-host-settled-link-object-imports.md)); a compile whose output cannot load is a failed compile, not a success with a latent runtime error, as exposed by the [[release-17](release.md#release-17)] acceptance gate when an interpreted link emitted `./<basename>.fsm.js` beside a `.ts`-only bundle.
+When the slc command emits a `.ts`, `.js`, or `.mjs` module as a linked target after full or direct linking [[pipeline-15](pipeline.md#pipeline-15)], [[pipeline-18](pipeline.md#pipeline-18)] and either directory import settlement [[pipeline-40](pipeline.md#pipeline-40)] or public link settlement [[compiler-playbooks-9](compiler-playbooks.md#compiler-playbooks-9)], or as a `playbook` entry module [[self-hosting-15](self-hosting.md#self-hosting-15)], it shall verify that every relative import specifier in the emitted module resolves exactly from the module's own location and shall fail the run with a diagnostic naming the module and each unresolvable specifier ([DR-023](../decisions/023-host-settled-link-object-imports.md)); a compile whose output cannot load is a failed compile, not a success with a latent runtime error, as exposed by the [[release-17](release.md#release-17)] acceptance gate when an interpreted link emitted `./<basename>.fsm.js` beside a `.ts`-only bundle.
 
 ### Child-call tags
 
@@ -435,9 +440,9 @@ Where a new or changed registry entry has passed typing and import checks, when 
 
 ### verification-83
 
-Where a planned invocation will execute an Agent-backed phase, when SLC prepares that invocation, it shall preflight the compiler-owned TypeScript/Node checking tools, selected runtime environment, and actual Coder and configured Reviewer SDK/native-runtime readiness through the compiler's own Cligent before the first phase call ([DR-072](../decisions/072-cligent-host-dependencies.md)):
+Where a planned invocation will execute an Agent-backed phase, when SLC prepares that invocation, it shall preflight the compiler-owned TypeScript/Node checking tools, selected runtime environment, and readiness of the selected agents through the Playbook host for public workflows [[compiler-playbooks-4](compiler-playbooks.md#compiler-playbooks-4)] or the compiler's own Cligent for directory pipelines, before the first worker call ([DR-072](../decisions/072-cligent-host-dependencies.md)):
 
-- Check each configured role once per client at the first transport call, independently of Reviewer construction [[phase-execution-56](phase-execution.md#phase-execution-56)]. Use Cligent's structured readiness verdicts for built-in adapters, including during measured runs, admitting a usable `untested` runtime above the tested version.
+- For directory pipelines check each configured role once per client at the first transport call, independently of Reviewer construction [[phase-execution-56](phase-execution.md#phase-execution-56)]. Use Cligent's structured readiness verdicts for built-in adapters, including during measured runs, admitting a usable `untested` runtime above the tested version.
 - Report missing, damaged, unsupported or incompatible selected dependencies as environment failures with the actual identity and remedy, without asking the Coder to change workflow semantics. Use Cligent's installation-specific repair guidance for SDK and native runtime failures.
 - Check provider access separately with an authoritative credential check where available without starting a business task. Classify an authentication or access rejection established during preflight or later as an environment failure and never as a generated-code defect.
 - Require neither an unselected optional adapter nor an Agent credential for completion-only or unchanged-reuse work that invokes no Agent, and never infer provider access from an SDK import.
@@ -475,11 +480,13 @@ Where the installed `@sublang/playbook` provides the manual reference artifacts,
 
 #### verification-8
 
-Where a reserved pipeline's faked agents produce a conformant `gears` and `fsm` pair, when emitted-verification acceptance runs, the slc command shall produce the outcome for each applicable case:
+Where fixtures supply a conformant GEARS and FSM pair, when the integration suite exercises verification emission, it shall verify the applicable outcomes:
 
 | Case | Required outcome |
 | --- | --- |
-| A full run succeeds with the pair at its canonical locations. | Emit artifact-local checker support [[verification-12](#verification-12)] plus the conformance [[verification-2](#verification-2)], introspection [[verification-4](#verification-4)], prompt-contract [[verification-5](#verification-5)], and `<basename>.fsm.coverage.test.ts` [[verification-90](#verification-90)] beside the artifacts and list them among the outputs. |
+| A full bootstrap succeeds with the canonical pair (including with a relocated linked output), the public pipeline succeeds without an output override (including with an explicit runtime), or agentless `--complete` succeeds on a retained bundle. | Emit artifact-local checker support [[verification-12](#verification-12)] plus the conformance [[verification-2](#verification-2)], introspection [[verification-4](#verification-4)], prompt-contract [[verification-5](#verification-5)], and `<basename>.fsm.coverage.test.ts` [[verification-90](#verification-90)] beside the artifacts and list them among the outputs. |
+| The public pipeline succeeds with CLI `-o` or request `target`, each tested with both the canonical linked path and a relocated path. | Verify the requested link and canonical GEARS and FSM exist, with no generated tests or checker support written or listed among the outputs [[verification-2](#verification-2)]. |
+| An independent public phase succeeds or the bootstrap relocates its FSM with `-o`. | Emit no generated tests or checker support [[verification-2](#verification-2)]. |
 | Root and nested initial transitions use string or object form. | Pin the same target for equivalent forms and detect changed root or nested targets, agreeing with real XState entry [[verification-4](#verification-4)]. |
 | Generated tests address sibling TypeScript artifacts or read the FSM source. | Import sibling TypeScript artifacts through NodeNext `.js` specifiers and use the physical `.fsm.ts` filename for any source-text read [[verification-2](#verification-2)]. |
 | A linked TypeScript module imports its sibling FSM through the NodeNext-required `.js` specifier and exposes `composeCaptainPrompt`. | Run that composer check through an ephemeral TypeScript edge without changing the linked source and emit the direct-Captain composition checks [[verification-5](#verification-5)]. |
@@ -565,6 +572,10 @@ Where fixture Sources state commands and mark milestones, when the Source-form c
 #### verification-97
 
 Where fixture Sources with stated commands and milestones are paired with their GEARS packages, when the Source-fidelity check runs over each pair, it shall accept each unmutated pair, a kept output and a declaration stated for several outcomes among them, and shall name a command handed to an agent, changed, merged, split or dropped, a script item the Source does not state or that adds a blockquote to its command, a kept output that is missing, invented or on an agent's result, a milestone that is dropped, changed or invented, one on an outcome that cannot establish it, and a missing or misplaced relay [[verification-25](#verification-25)].
+
+#### verification-99
+
+When checking a normalized Source with repeated commands and a multiline command, the integration suite shall accept unchanged commands and verify line-specific findings for an insertion, omission, reorder and changed line [[verification-98](#verification-98)].
 
 ### Script acceptance
 
@@ -786,7 +797,7 @@ When installed-compiler integration drives an Agent reporting success after a wr
 
 ### verification-84
 
-When installed-compiler integration exercises selected Coder and Reviewer prerequisites, the suite shall verify these outcomes [[verification-83](#verification-83)]:
+When installed-compiler integration exercises the public host and directory transport with selected Coder and Reviewer prerequisites, the suite shall verify these outcomes [[verification-83](#verification-83)]:
 
 | Case | Expected outcome |
 | --- | --- |

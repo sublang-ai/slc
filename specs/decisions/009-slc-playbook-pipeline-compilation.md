@@ -6,7 +6,7 @@
 ## Status
 
 Accepted; revised (2026-12-26).
-Amended by [DR-011](011-playbook-1-0-captain-contract-adoption.md), [DR-012](012-playbook-routing-control-separation.md), [DR-014](014-cwd-output-invocation-defaults-entry-emission.md), [DR-065](065-compiled-gears-as-a-spec-package.md), [DR-068](068-standalone-compilation-environment.md), [DR-071](071-fsm-coverage-scope.md).
+Amended by [DR-011](011-playbook-1-0-captain-contract-adoption.md), [DR-012](012-playbook-routing-control-separation.md), [DR-014](014-cwd-output-invocation-defaults-entry-emission.md), [DR-065](065-compiled-gears-as-a-spec-package.md), [DR-068](068-standalone-compilation-environment.md), [DR-071](071-fsm-coverage-scope.md), [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -15,46 +15,32 @@ With `--link <target>`, it should produce a runnable Playbook runtime comparable
 The reserved `slc` meta-pipeline ([DR-005](005-slc-self-hosting-meta-pipeline.md)) already compiles phase and link definitions into `playbook` artifacts using Playbook's authored `slc/` definitions (`text2gears`, `gears2fsm`, `link`), which describe a generic procedure-to-runtime compilation.
 Playbook 0.9.0 [[1]] owns the `playbook` linked format and the `PlaybookRuntime` contract, and ships a generic playbook CLI and registry [[2]] that performs a compiled runtime against host-supplied agents.
 
-This DR settles the questions a `playbook` domain pipeline raises that prior DRs leave open:
-
-- whether `slc playbook` is a new CLI verb or the generic pipeline invocation;
-- what `slc` emits versus the Playbook host;
-- what "performing the pipeline from the playbook(s)" means;
-- how the non-reserved `playbook` link reconciles with Playbook's target-less `link.md`;
-- how compilation correctness is verified.
-
-It builds on [DR-001](001-slc-pipeline-layout-naming-invocation.md) (layout, naming, invocation), [DR-002](002-slc-link-phases.md) (link phases), [DR-005](005-slc-self-hosting-meta-pipeline.md) (the meta-pipeline and compiled execution), and [DR-007](007-slc-phase-artifact-pinning.md) (pinning).
-
 ## Decision
 
-### `playbook` is a generic pipeline, not a new verb
+### Public invocation
 
-`slc playbook <source>` is the [DR-001](001-slc-pipeline-layout-naming-invocation.md) `slc <pipeline> <source>` invocation with the pipeline named `playbook`, and `slc playbook <source> --link <target>` adds the terminal link phase per [DR-002](002-slc-link-phases.md).
-The `playbook` pipeline's compile chain is `text2gears` (`text` → `gears`) then `gears2fsm` (`gears` → `fsm`); its reserved `link.md` emits the `playbook` linked format (`fsm` → `playbook`).
-The `playbook` pipeline and the reserved `slc` pipeline share the same Playbook-authored phase and link definitions, differing only in the pipeline name — hence the [DR-001](001-slc-pipeline-layout-naming-invocation.md) artifact directory `<basename>.playbook/` versus `<basename>.slc/` — and in the conceptual source, a domain workflow versus a phase or link definition.
-No new transformation rules are introduced.
+The `playbook` command uses the artifact naming and invocation forms of [DR-001](001-slc-pipeline-layout-naming-invocation.md) and [DR-002](002-slc-link-phases.md).
+The pipeline and its phases run as public playbooks under [DR-078](078-public-compiler-playbooks.md).
 
 ### Compile output versus host-performing infrastructure
 
 `slc`'s compile output for the `playbook` pipeline is the compile-chain artifacts (the `gears` intermediate and the `fsm` object) and, with linking, the `playbook` linked module — a `createPlaybookRuntime` factory per [DR-005](005-slc-self-hosting-meta-pipeline.md).
 The reference's captain shell, `bin/playbook.js` launcher, and config template are `@sublang/playbook` host-performing infrastructure [[2]]; `slc` does not emit them, and emits only the registry entry ([DR-014](014-cwd-output-invocation-defaults-entry-emission.md)).
-The compilation-correctness verification bundle (see [Verification](#verification-is-deterministic-and-artifact-derived)) is `slc` output, emitted beside the artifacts.
+For eligible invocations [[verification-2](../packages/verification.md#verification-2)] the compiler also emits a verification bundle beside the artifacts.
 
-### Performing is compiled execution via pins
-
-Performing the `playbook` pipeline "from the playbook(s)" means running its phases through compiled, pinned phase artifacts under [DR-005](005-slc-self-hosting-meta-pipeline.md) strategy selection and [DR-007](007-slc-phase-artifact-pinning.md) pinning: a current pin runs the compiled artifact, an unpinned phase interprets, and a stale, malformed, or missing pin fails closed.
-Those compiled phase artifacts are produced by `slc slc` over the same definitions, the self-hosting bootstrap of [DR-005](005-slc-self-hosting-meta-pipeline.md).
 Performing the produced SDLC workflow itself — hosting the compiled runtime against live Boss and agents — is the Playbook host's role [[2]] and is out of `slc`'s scope.
 
 ### Reserved-link handling covers the `playbook` link
 
 Playbook's authored `link.md` declares `## Formats` (`fsm` `.ts` → `playbook` `.ts`) but no `## Link Targets`, because target validation for the `playbook` format is Playbook-owned ([DR-002](002-slc-link-phases.md), [[self-hosting-2](../packages/self-hosting.md#self-hosting-2)]).
 The `## Link Targets` exception applies to the Playbook-authored `playbook`-format link wherever it is used — both the reserved `slc` pipeline and the `playbook` pipeline — not narrowly to the name `slc`.
-`slc` resolves both through [DR-005](005-slc-self-hosting-meta-pipeline.md)'s reserved-link handling, while the rule that the linked format token differ from the object source token ([[pipeline-19](../packages/pipeline.md#pipeline-19)]) still holds.
+The rule that the linked format token differ from the object source token ([[pipeline-19](../packages/pipeline.md#pipeline-19)]) still holds.
 
 ### Verification is deterministic and artifact-derived
 
-`slc` shall generate compilation-correctness tests deterministically from the compiled artifacts — the `gears` source, the `fsm` object, and the linked runtime — with no agent involvement, so every build re-checks faithfulness.
+Every build checks artifact fidelity without an agent.
+A full public build without a linked output override also generates tests deterministically from the GEARS, FSM and linked runtime [[verification-2](../packages/verification.md#verification-2)].
+An explicit linked output skips test generation while retaining the build checks ([DR-014](014-cwd-output-invocation-defaults-entry-emission.md)).
 The invariants, modeled on the reference, are:
 
 - GEARS↔FSM conformance: each action item ([DR-065](065-compiled-gears-as-a-spec-package.md)) maps to one executable working leaf carrying the item's actor kind and verbatim prompt or child-input body; delegated player leaves also carry the player binding, while direct Captain leaves carry none ([DR-011](011-playbook-1-0-captain-contract-adoption.md)), and `needsBossReply` results are present where the definition requires them.
@@ -66,15 +52,13 @@ Verification shall traverse nested and parallel state nodes through their public
 Flat machines shall retain their existing deterministic verification representation so adding structured support does not churn reviewed artifacts that did not change.
 
 The tests verify structural faithfulness of artifacts to source, not domain behavior, and live beside the artifacts under `<basename>.playbook/`.
-A full reserved-pipeline run shall also emit the exact compiled SLC checker module closure under that artifact directory and make every generated test import it relatively, so the tests remain bound to the checker that produced them and run in a destination project without installing SLC.
+A run that generates tests shall also emit the exact compiled SLC checker module closure under that artifact directory and make every generated test import it relatively, so the tests remain bound to the checker that produced them and run in a destination project without installing SLC.
 The closure shall leave `xstate` external, resolved like the compiled FSM's own runtime from the artifact's managed environment ([DR-068](068-standalone-compilation-environment.md)).
 The verification contract is the `verification` spec package.
 
 ## Consequences
 
-- `slc playbook` needs no new CLI surface; it reuses [DR-001](001-slc-pipeline-layout-naming-invocation.md)/[DR-002](002-slc-link-phases.md) mechanics, so the new work is pipeline resolution, the link reconciliation, completing compiled execution, and verification generation.
-- Sharing definitions with the reserved `slc` pipeline keeps one source of truth and lets the same meta-phase artifacts serve both pipelines.
-- Scoping host infrastructure out keeps `slc` a compiler; performing a compiled runtime stays a Playbook-host concern.
+- The compiler runs the compiler playbooks. The caller chooses where to run the resulting workflow.
 - Deterministic, artifact-derived verification makes a judgment-produced artifact auditable on every build.
 - Generalizing the reserved-link exception avoids a per-pipeline `## Link Targets` table for Playbook-owned links.
 

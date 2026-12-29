@@ -6,7 +6,7 @@
 ## Status
 
 Accepted.
-Amended by [DR-014](014-cwd-output-invocation-defaults-entry-emission.md).
+Amended by [DR-014](014-cwd-output-invocation-defaults-entry-emission.md), [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -19,12 +19,15 @@ We need a consistent vocabulary and CLI shape for these pipelines.
 
 ## Decision
 
+Directory layout, phase files and chain inference govern directory pipelines, including the reserved `slc` bootstrap.
+The public `playbook` commands share the invocation forms, source naming and output locations ([DR-078](078-public-compiler-playbooks.md)).
+
 ### Terminology
 
 | Term | Meaning |
 | ---- | ------- |
 | **Pipeline** | An ordered chain of phases for one domain (e.g., `playbook`). |
-| **Phase** | One compilation step, defined by a single `.md` file. |
+| **Phase** | One compilation step, defined in a directory pipeline by a single `.md` file. |
 | **Source** | A phase's input; the entry phase's source is the pipeline input. |
 | **Target** | A phase's output; the exit phase's target is the pipeline output. |
 | **Intermediate** | A non-exit phase's target (also the next phase's source). |
@@ -121,7 +124,7 @@ The second rule keeps re-runs invoked inside `<basename>.<pipeline>/` (e.g., on 
 
 Examples:
 
-- `slc playbook flows/onboarding.md` → `onboarding.playbook/onboarding.gears.md` (intermediate) + `onboarding.playbook/onboarding.fsm.ts` (output), under the invocation directory.
+- `slc playbook flows/onboarding.md` → `onboarding.playbook/onboarding.gears.md` (intermediate) + `onboarding.playbook/onboarding.fsm.ts` (object) + `onboarding.playbook/onboarding.playbook.ts` (linked output), under the invocation directory.
 - `slc playbook.text2gears flows/onboarding.md` → `onboarding.playbook/onboarding.gears.md` only; same location as the full run.
 - Invoked inside `onboarding.playbook/`, `slc playbook.gears2fsm onboarding.gears.md` → `onboarding.playbook/onboarding.fsm.ts`; the canonical artifact directory is reused, not nested.
 

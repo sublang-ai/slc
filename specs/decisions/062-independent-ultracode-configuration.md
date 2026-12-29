@@ -7,7 +7,7 @@
 
 Accepted (2026-11-14).
 Amends [DR-006](006-slc-configuration-sources.md), [DR-022](022-two-agent-reviewed-compilation.md).
-Amended by [DR-064](064-runtime-owned-model-defaults.md), [DR-072](072-cligent-host-dependencies.md).
+Amended by [DR-064](064-runtime-owned-model-defaults.md), [DR-072](072-cligent-host-dependencies.md), [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -17,7 +17,8 @@ Independent booleans must preserve explicit false even when an effort shorthand 
 
 ## Decision
 
-Coder accepts optional YAML `ultracode` and environment `SLC_ULTRACODE`; Reviewer accepts `reviewerUltracode` and `SLC_REVIEWER_ULTRACODE`.
+For directory pipelines, the Coder accepts optional YAML `ultracode` and environment `SLC_ULTRACODE`.
+The Reviewer accepts `reviewerUltracode` and `SLC_REVIEWER_ULTRACODE`.
 YAML values are booleans; nonblank environment values are exactly `true` or `false` and override YAML independently per key.
 Reviewer settings require a Reviewer agent.
 These keys extend [DR-006](006-slc-configuration-sources.md)'s configuration schema and [DR-022](022-two-agent-reviewed-compilation.md)'s independent role configuration without changing source precedence or review orchestration.

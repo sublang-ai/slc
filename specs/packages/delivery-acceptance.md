@@ -6,18 +6,18 @@
 ## Intent
 
 This package states the delivery goal governing SLC, its Cligent and Playbook dependencies, and the acceptance evidence for their coordinated change.
-The user installs SLC once, enters a new empty child directory beneath different parent-directory states, and compiles one workflow definition through environment variables and the real SLC CLI.
+The user installs SLC once, enters a new empty child directory beneath different parent-directory states, and compiles one workflow definition through the real SLC CLI with Playbook player configuration.
 The goal applies to macOS, Linux and native Windows; the separate `spex-playbook` Skill and business-workflow result quality are outside this change.
 
 ## External Behavior
 
 ### delivery-acceptance-1
 
-Where Node/npm and the selected Agent's authorized authentication context are available, when the user installs only `@sublang/slc` and runs `slc playbook <definition-file>` from a fresh empty child directory with Agent/model choices supplied through environment variables, SLC shall complete supported workflow compilation using its automatically acquired dependency closure and workflow-owned environment [[standalone-compilation-1](standalone-compilation.md#standalone-compilation-1)], without a user-created project manifest, lockfile, tsconfig, dependency installation, Git initialization or hand-edited generated code.
+Where Node/npm, a Playbook-compatible `sh` and authentication for the selected agents are available, when the user installs only `@sublang/slc` and runs `slc playbook <definition-file>` from a fresh empty child directory with phase players configured through Playbook [[compiler-playbooks-4](compiler-playbooks.md#compiler-playbooks-4)], SLC shall complete supported workflow compilation using the bundled compiler playbooks [[compiler-playbooks-1](compiler-playbooks.md#compiler-playbooks-1)], automatically acquired dependencies and the workflow-owned environment [[standalone-compilation-1](standalone-compilation.md#standalone-compilation-1)], without a user-created project manifest, lockfile, tsconfig, dependency installation, Git initialization or hand-edited generated code.
 
 ### delivery-acceptance-2
 
-The delivery acceptance shall exercise the real installed SLC CLI and actual configured Agent on macOS, Linux and native Windows, recording OS version, architecture, Node/npm version and native shell, with WSL, a Linux container, mocked Agent output or a checkout invocation providing no substitute for a native-platform pass.
+The delivery acceptance shall exercise the real installed SLC CLI and actual configured Agent on macOS, Linux and native Windows, recording OS version, architecture, Node/npm version, native shell and actual `sh` used by Playbook (Git for Windows `sh` on Windows), with WSL, a Linux container, mocked Agent output or a checkout invocation providing no substitute for a native-platform pass.
 
 ### delivery-acceptance-3
 
@@ -46,7 +46,7 @@ When validating this standalone-environment delivery, acceptance shall use `code
 
 ### delivery-acceptance-5
 
-When evaluating a compilation case, acceptance shall count success only after a zero exit status, current accepted output identity and the required compiler-owned checks including safe entry initialization/disposal [[verification-79](verification.md#verification-79)], recording failure phase and cause otherwise, with no complete business-task execution or business-output-quality score required.
+When evaluating a compilation case, acceptance shall count success only after a zero exit status, fresh execution of each scheduled phase [[compiler-playbooks-2](compiler-playbooks.md#compiler-playbooks-2)] for source-only runs, current accepted output identity and the required compiler-owned checks including safe entry initialization/disposal [[verification-79](verification.md#verification-79)], recording failure phase and cause otherwise, with no complete business-task execution or business-output-quality score required.
 
 ### delivery-acceptance-6
 
@@ -69,7 +69,7 @@ When a coordinated candidate set is evaluated for merge, maintainers shall merge
 
 ### delivery-acceptance-9
 
-When the installed-candidate acceptance harness runs the frozen workflow through real CLI processes, the system suite shall verify the single-install/empty-child contract [[delivery-acceptance-1](#delivery-acceptance-1)], the complete native-platform/backend/parent matrix [[delivery-acceptance-2](#delivery-acceptance-2)], [[delivery-acceptance-3](#delivery-acceptance-3)], [[delivery-acceptance-4](#delivery-acceptance-4)], the separately identified cold-generation and retained-input layers permitted by [[delivery-acceptance-3](#delivery-acceptance-3)], and truthful compile/initialization outcomes without business execution [[delivery-acceptance-5](#delivery-acceptance-5)].
+When the installed-candidate acceptance harness runs the frozen workflow through real CLI processes, the system suite shall verify use of the bundled compiler playbooks with Playbook player settings in an empty child after one installation [[delivery-acceptance-1](#delivery-acceptance-1)], native execution with the recorded `sh` across the complete platform/backend/parent matrix [[delivery-acceptance-2](#delivery-acceptance-2)], [[delivery-acceptance-3](#delivery-acceptance-3)], [[delivery-acceptance-4](#delivery-acceptance-4)], the separately identified cold-generation and retained-input layers permitted by [[delivery-acceptance-3](#delivery-acceptance-3)], and fresh phase execution for source-only cases and truthful compile/initialization outcomes without business execution [[delivery-acceptance-5](#delivery-acceptance-5)].
 
 ### delivery-acceptance-10
 

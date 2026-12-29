@@ -7,7 +7,7 @@
 
 Accepted (2026-11-14).
 Amends [DR-062](062-independent-ultracode-configuration.md), [DR-063](063-adapter-model-defaults-and-subagent-selection.md).
-Amended by [DR-072](072-cligent-host-dependencies.md), [DR-074](074-subagent-models-only-by-choice.md).
+Amended by [DR-072](072-cligent-host-dependencies.md), [DR-074](074-subagent-models-only-by-choice.md), [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -17,7 +17,7 @@ Control turns that prohibit tools have no use for a delegation request.
 
 ## Decision
 
-Use Cligent’s independent Ultracode capability directly.
+For directory pipelines, use Cligent’s independent Ultracode capability directly.
 For each role opting into model defaults, call its `defaultAgentModels(adapter, env, homeDir)` with the effective adapter, run environment and local user home.
 Use the first nonempty `HOME` or `USERPROFILE`, falling back to the OS user home.
 Apply the returned primary model only where the role's model is omitted, and take no subagent model from the result ([DR-074](074-subagent-models-only-by-choice.md)).

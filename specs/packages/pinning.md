@@ -5,6 +5,7 @@
 
 ## Intent
 
+Pins here belong to directory pipelines, including the reserved `slc` bootstrap, independently of the public compiler playbooks of [DR-078](../decisions/078-public-compiler-playbooks.md).
 This package specifies SLC-owned semantic-input closure declarations and derivation, explicit build-and-review pin generation — including the compiled-execution fidelity gate of [DR-028](../decisions/028-contract-based-adoption-without-recompilation.md) — and the host-side validator that decides whether a pipeline's committed compiled-phase pins are current under [DR-007](../decisions/007-slc-phase-artifact-pinning.md) and [DR-026](../decisions/026-slc-owned-pin-input-declarations.md).
 Given a pipeline directory, the validator reads `slc.pins.json`, the optional SLC-owned `slc.pin-inputs.json` semantic-input declaration, and the committed inputs they identify, and reports for each pinned phase a verdict of current, stale, or malformed.
 It runs no compiled artifact and selects no execution strategy — that is the compiled executor's role under [DR-005](../decisions/005-slc-self-hosting-meta-pipeline.md) — but beyond existing and matching its recorded hash, the compiled artifact must resolve to the linked `playbook` format, recognized from its committed bytes, or the phase is stale.

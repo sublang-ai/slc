@@ -7,7 +7,7 @@
 
 Accepted.
 Amends [DR-001](001-slc-pipeline-layout-naming-invocation.md), [DR-002](002-slc-link-phases.md), [DR-009](009-slc-playbook-pipeline-compilation.md), [DR-013](013-normalize-and-pass-phases.md).
-Amended by [DR-024](024-playbook-10-schema-3-adoption.md), [DR-054](054-deterministic-bundle-completion.md), [DR-068](068-standalone-compilation-environment.md), [DR-077](077-playbook-schema-4-adoption.md).
+Amended by [DR-024](024-playbook-10-schema-3-adoption.md), [DR-054](054-deterministic-bundle-completion.md), [DR-068](068-standalone-compilation-environment.md), [DR-077](077-playbook-schema-4-adoption.md), [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -49,14 +49,14 @@ Amends the pass-scheduling decision in [DR-013](013-normalize-and-pass-phases.md
 
 Amends the CLI decision in [DR-002](002-slc-link-phases.md) ("default link targets are not supported") for the reserved `playbook` pipeline only.
 
-- A full invocation of the reserved `playbook` pipeline without `--link` runs the full-link form against the installed `@sublang/playbook` runtime contract module (the package's `src/runtime.ts`, located by the same package resolution the pin generator uses).
+- A full invocation of the reserved `playbook` pipeline without `--link` runs the full-link form against the installed `@sublang/playbook` runtime contract module (the package's `src/runtime.ts`, selected with the workflow environment under [DR-068](068-standalone-compilation-environment.md)).
 - Every other pipeline keeps [DR-002](002-slc-link-phases.md): without `--link`, the run stops at the compile-chain output.
 
 ### 5. Entry-module emission
 
 Supersedes the "registry entry" item of [DR-009](009-slc-playbook-pipeline-compilation.md)'s host-infrastructure scoping; the captain shell, launcher, and config template remain Playbook-side.
 
-- After a successful full-link of the reserved `playbook` pipeline with the linked artifact at its canonical path, or a `--complete` run over a retained bundle ([DR-054](054-deterministic-bundle-completion.md)), `slc` deterministically emits `<cwd>/<basename>.mjs` — a runnable JavaScript entry module whose default export satisfies Playbook's registry-entry contract [[1]] ([DR-068](068-standalone-compilation-environment.md)).
+- After a successful full-link of the reserved `playbook` pipeline without `-o`, or a `--complete` run over a retained bundle ([DR-054](054-deterministic-bundle-completion.md)), `slc` deterministically emits `<cwd>/<basename>.mjs` — a runnable JavaScript entry module whose default export satisfies Playbook's registry-entry contract [[1]] ([DR-068](068-standalone-compilation-environment.md)).
 - Field derivation:
 
 | Field | Derivation |
@@ -69,7 +69,7 @@ Supersedes the "registry entry" item of [DR-009](009-slc-playbook-pipeline-compi
 
 - The module is real JavaScript and imports the linked module by the relative path derived from its actual artifact location, so the pair is relocatable together; historical `.ts` entries remain consumable ([DR-068](068-standalone-compilation-environment.md)).
 - `<basename>.mjs` is a deliberate carve-out from the `<art-dir>/<basename>.<format><ext>` scheme: the entry module is the pipeline's runnable product beside the bundle, mirroring a compiler emitting the executable beside its build directory.
-- Emission is skipped when `-o` relocates the linked artifact, like verification emission.
+- An explicit `-o` skips entry and test emission even if it names the canonical linked artifact.
 
 ## Consequences
 
@@ -77,7 +77,6 @@ Supersedes the "registry entry" item of [DR-009](009-slc-playbook-pipeline-compi
 - Playbook performs it once the entry is enabled and its roles are bound in Playbook configuration, through its slash command ([DR-024](024-playbook-10-schema-3-adoption.md)).
 - Compiling someone else's source from any other directory leaves its committed bundle untouched — the out-of-tree property.
 - Committed reference bundles regenerate in place only when `slc` is invoked from their own directory; meta-pipeline rebuild flows and docs must anchor their CWD accordingly.
-- Until the `playbook` pipeline's pass is pinned, default-on passes add one interpreted agent step to otherwise-pinned playbook runs; `--no-optimize` opts out.
 - Tests and tooling that pinned [DR-001](001-slc-pipeline-layout-naming-invocation.md)'s beside-source placement re-anchor to the CWD rule.
 
 ## References

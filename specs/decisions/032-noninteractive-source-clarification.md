@@ -6,6 +6,7 @@
 ## Status
 
 Accepted.
+Amended by [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -17,11 +18,12 @@ The compiler must remain noninteractive: the user resolves questions in the orig
 
 - Introduce a generic structured clarification result, distinct from successful output and hard failure.
 - Transformation-performing agents report concrete questions with reasons and source evidence through a shared host protocol.
-- Interpreted and compiled execution stop on that protocol; routing and judge calls retain their existing contracts.
+- Interpreted and compiled directory phases stop on that protocol, leaving routing and judge calls unchanged.
+- A compiler playbook carries the structured questions through terminal failure for the host to report as clarification.
 - Preserve the original inputs and leave any artifact written by a clarifying phase unaccepted.
 - Report the original invocation inputs, stopped phase, target, and questions through the API and standard error, with CLI exit code `2`.
 - Add no interactive prompt, answer file, pending session, or resume store.
-- Retain success-only build publication; after editing the source the user repeats the original command under ordinary incremental rules.
+- After editing the source the user repeats the original command, starting fresh for `slc playbook` and retaining ordinary incremental rules and success-only history publication for directory pipelines.
 
 ## Consequences
 
