@@ -5,7 +5,7 @@
 
 ## Status
 
-Accepted (2026-11-17); revised (2026-12-25).
+Accepted (2026-11-17); revised (2026-12-29).
 Amends [DR-009](009-slc-playbook-pipeline-compilation.md), [DR-014](014-cwd-output-invocation-defaults-entry-emission.md), [DR-039](039-strict-fsm-boundary.md), [DR-061](061-consumer-supplied-playbook.md).
 Amended by [DR-071](071-fsm-coverage-scope.md), [DR-072](072-cligent-host-dependencies.md), [DR-078](078-public-compiler-playbooks.md).
 
@@ -25,7 +25,7 @@ Agent-selected verification commands have treated missing ambient declarations a
 - Emit a real JavaScript `.mjs` entry for new workflows; preserve historical `.ts` artifact consumption without introducing another compilation mode.
 - Extend compiler-owned strict verification from FSM roots to linked and emitted entry modules; check changed revisions in fresh execution contexts and require safe entry initialization/disposal before acceptance.
 - Distinguish environment failure, established artifact defects, and missing evidence. Required load and initialization checks still need evidence before acceptance. Coverage gaps remain informational under [DR-071](071-fsm-coverage-scope.md).
-- Keep phase commands, input/output identities, timing, exit status, and final gate evidence inspectable, without making compiler archives required for runtime loading.
+- Write the managed manifest last, after all required checks pass. A failed build leaves files in place, so an earlier manifest describes only the last successful build.
 - Locate managed manifests through explicit entry metadata, reject a lost managed manifest without legacy downgrade, preserve the existing already-in-artifact layout, and add no blanket `-o` directory restriction.
 - Verify packed global installations with separate real Codex and Claude cold-generation samples and a separate unchanged Codex repeat that executes each scheduled phase afresh.
   Retain each sampled outcome without claiming all natural-language generation is stable.

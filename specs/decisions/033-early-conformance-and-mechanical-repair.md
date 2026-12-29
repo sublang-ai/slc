@@ -5,7 +5,7 @@
 
 ## Status
 
-Accepted.
+Accepted, revised (2026-12-29).
 Amends [DR-004](004-slc-interpreted-phase-execution.md), [DR-029](029-source-fidelity-gate.md), [DR-030](030-link-fidelity-gate.md).
 Amended by [DR-039](039-strict-fsm-boundary.md), [DR-040](040-early-continuation-input-contract.md), [DR-071](071-fsm-coverage-scope.md), [DR-075](075-format-checks-follow-the-format.md), [DR-078](078-public-compiler-playbooks.md).
 
@@ -24,7 +24,7 @@ Deterministic findings currently reach the Coder only when an independent Review
 - Make mechanical correction available with the same Coder independently of optional semantic review: at most three checking rounds and two corrections, with numbered findings and, for directory pipelines, the existing private correction envelope.
 - A clean mechanical result returns immediately unless independent review is enabled.
 - Invoke review only after mechanical acceptance, within the same round bound, using a distinct bound Reviewer player in a compiler playbook and the lazily created Reviewer in a directory pipeline.
-- Preserve control-call bypass, clarification stopping, cancellation, source and definition immutability, generic checks, and final deterministic gate rechecks.
+- Preserve control-call bypass, cancellation, source and definition immutability and generic checks. Handle questions at the host boundary [DR-032](032-noninteractive-source-clarification.md). Keep directory gate rechecks and check the public bundle at completion [DR-078](078-public-compiler-playbooks.md).
 - Retain the repair default only after a live compile demonstrates useful recovery with artifact validation; report early rejection separately from successful compilation performance.
 
 ## Consequences

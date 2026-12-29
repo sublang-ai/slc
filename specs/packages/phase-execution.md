@@ -55,7 +55,7 @@ When a phase is selected for execution, the slc command shall refuse before invo
 
 #### phase-execution-42
 
-Where a full or full-link invocation will write a required deterministic entry, managed environment metadata, build manifest, invocation-evidence, verifier-support, or conformance file after its phases, when the slc command plans the invocation, it shall refuse before invoking an executor unless each such output is absent or a single-link regular file and does not physically alias an invocation input, definition, declared local semantic-input paths from complete closure derivation [[pinning-17](pinning.md#pinning-17)] or incomplete protected-input discovery [[phase-execution-50](#phase-execution-50)], each inside its applicable boundary [[pinning-21](pinning.md#pinning-21)], pin index or local pin-validation input, phase target, or another deterministic output; SLC's own fixed verifier-support files may enter the managed `.slc-verify` directory but shall not alias their installed sources, an entry path that aliases the invocation's raw source shall be omitted with a diagnostic while the bundle compiles, and an unsafe optional introspection, prompt-contract, or coverage-test output shall be omitted through its existing diagnostic-only path.
+Where a full or full-link invocation will write a required deterministic entry, managed environment metadata, build manifest, verifier-support, or conformance file after its phases, when the slc command plans those writes, it shall refuse before writing them (before execution in a directory pipeline) unless each such output is absent or a single-link regular file and does not physically alias an invocation input, definition, declared local semantic-input paths from complete closure derivation [[pinning-17](pinning.md#pinning-17)] or incomplete protected-input discovery [[phase-execution-50](#phase-execution-50)], each inside its applicable boundary [[pinning-21](pinning.md#pinning-21)], pin index or local pin-validation input, phase target, or another deterministic output; SLC's own fixed verifier-support files may enter the managed `.slc-verify` directory but shall not alias their installed sources, an entry path that aliases the invocation's raw source shall be omitted with a diagnostic while the bundle compiles, and an unsafe optional introspection, prompt-contract, or coverage-test output shall be omitted through its existing diagnostic-only path.
 
 #### phase-execution-50
 
@@ -334,7 +334,10 @@ While a phase target is absent or a single-link regular file, when its executor 
 
 #### phase-execution-43
 
-Where a required planned output of `slc playbook` (entry, verifier-support file, or conformance test) physically aliases a protected Source (except the raw-source entry omission), the link target, a selected definition, its helper, a phase target, another deterministic output, or an installed verifier-support source, when the user runs the full or full-link invocation, the slc command shall refuse before invoking an executor and shall leave the protected bytes unchanged [[phase-execution-42](#phase-execution-42)].
+Where an entry, verifier-support file or conformance test aliases a protected Source, link target, definition, helper, phase target, other deterministic output or installed verifier-support source, excluding the raw-source entry omission, when integration runs a full or full-link invocation, the suite shall verify refusal without overwriting the protected file [[phase-execution-42](#phase-execution-42)]:
+
+- For `slc playbook`, refuse before the aliased write.
+- For a directory pipeline, refuse before invoking any phase executor.
 
 #### phase-execution-44
 
