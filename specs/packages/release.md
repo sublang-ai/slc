@@ -5,7 +5,7 @@
 
 ## Intent
 
-This package defines the workflow for publishing `@sublang/slc` to npm, creating the corresponding GitHub release, and verifying the publishable package and release machinery.
+This package defines the workflow for publishing `@sublang/slc` to npm, creating the corresponding GitHub release, publishing the compiler playbooks to Spex, and verifying the publishable package and release machinery.
 It covers versioning and changelog policy, dispatched trusted publication, the package contract, pre-release preparation, deterministic package smoke, and the opt-in installed-package acceptance gate.
 Essential project-specific references are `slc`, this project's compiler CLI; `release.yml`, the GitHub Actions workflow a maintainer dispatches to release; `full-checks.yml`, the workflow it calls to run the full checks; and `release:check`, the credential-free command holding those checks.
 
@@ -54,8 +54,16 @@ When a release is dispatched, the release workflow shall complete these stages i
 | Release on GitHub | Create the release from the checked notes, leaving an existing release unchanged. |
 
 - A stage that fails publishes nothing further, and a failure before the tag stage leaves no tag.
-- Re-running the failed stage finishes a partial release.
+- Re-running the failed stage resumes the npm and GitHub workflow.
 - Only the job holding the tag and publication stages has write permission or can request an npm identity.
+
+#### release-36
+
+When the npm and GitHub workflow succeeds [[release-7](#release-7)], the designated SLC maintainer shall complete the stable or candidate release by publishing the six reviewed compiler packages [[compiler-playbooks-1](compiler-playbooks.md#compiler-playbooks-1)] from that tagged commit to `https://spex.sublang.ai` ([DR-078](../decisions/078-public-compiler-playbooks.md)):
+
+1. Select each `sublang/<id>` through a format 2 `spex.yaml` path request for `packages/<id>` [[4]]. Use the exact npm version including any `-rc.N` [[release-1](#release-1)] throughout.
+2. Publish and verify the five phases before `sublang/slc-compile`. For each package, publish only an absent version, reusing an existing version only after the same verification. Require an anonymous download matching the checked release tree [[continuous-integration-16](continuous-integration.md#continuous-integration-16)] in every path, file byte and executable bit.
+3. Require a clean anonymous install of the exact pipeline version resolving all five exact phases before declaring completion. On any failure stop with the release incomplete, preserve all publications and resume from the same tag after a transient failure. A content mismatch requires a new SLC version.
 
 #### release-32
 
@@ -113,7 +121,7 @@ When publication validation is configured, the project shall apply the correspon
 | --- | --- |
 | Manual publication | Run `release:check` through the package's `prepublishOnly` lifecycle. |
 | Release-workflow publication | Run the same `release:check` in the full checks, without registry credentials, then publish the package it verified with lifecycle scripts disabled. |
-| `release:check` execution | Run CI-workflow verification, formatting, lint, build, the whole test suite, immutable Playbook-definition verification, release-workflow verification, reviewed-artifact verification, reproducible pin verification, and the installed-tarball smoke, which completes the canonical English reference without agent credentials or seeded config [[completion-2](completion.md#completion-2)] and hands over the tarball it verified where `CHECKED_PACKAGE` names a file. |
+| `release:check` execution | Run CI-workflow verification, formatting, lint, build, the whole test suite, immutable Playbook-definition verification, release-workflow verification, reviewed-artifact verification including the six public workflows [[continuous-integration-16](continuous-integration.md#continuous-integration-16)], reproducible pin verification, and the installed-tarball smoke, which completes the canonical English reference without agent credentials or seeded config [[completion-2](completion.md#completion-2)] and hands over the tarball it verified where `CHECKED_PACKAGE` names a file. |
 
 ### Pre-release checklist
 
@@ -211,8 +219,8 @@ Where the repository contains its release manifest, changelog, release and full-
 
 | Contract area | Required assertion |
 | --- | --- |
-| Version policy | The manifest version is strict `MAJOR.MINOR.PATCH` and the changelog declares Semantic Versioning [[release-1](#release-1)]. |
-| Stable demo dependencies | The demo requires the current SLC caret range and the same Playbook range as the compiler's peer [[release-34](#release-34)]. |
+| Version policy | The manifest version follows the stable or candidate syntax and the changelog declares Semantic Versioning [[release-1](#release-1)]. |
+| Stable demo dependencies | For a stable version the demo requires the current SLC caret range and the same Playbook range as the compiler's peer [[release-34](#release-34)]. |
 | Changelog format | The changelog declares Keep a Changelog [[release-3](#release-3)], keeps `[Unreleased]` first before the manifest's dated release section with a complete comparison-link chain [[release-4](#release-4)], and uses only the allowed change-group headings in required order [[release-5](#release-5)]. |
 | Trigger and source | Only a dispatch naming a version starts the release workflow, no workflow runs on a pushed tag [[release-6](#release-6)], and every release checkout takes the dispatched commit [[release-7](#release-7)]. |
 | Release stages | Preparation, the full checks and publication depend on each other in that order with no condition or tolerated failure, and only publication can write [[release-7](#release-7)]. The source and notes are checked before the full checks [[release-32](#release-32)]. The prepared tag and channel and the package digest reach the job that creates the tag, publishes to npm and creates the release, in that order and without a rebuild [[release-7](#release-7)]. Release publication and edits invoke the release text audit [[release-33](#release-33)]. |
@@ -230,8 +238,19 @@ Where the publishing job's own steps run over a temporary Git repository with su
 | A stable or candidate version, run twice | The tag at the checked commit, one npm publication in its channel and one GitHub release, in that order and none repeated. |
 | A package whose digest differs, or no recorded digest | A refusal before the tag. |
 | The tag at another commit | A refusal that leaves the tag in place and publishes nothing. |
-| An npm publication that failed after the tag | The same steps run again finish the release. |
+| An npm publication that failed after the tag | The same steps run again finish the npm and GitHub workflow. |
 | The version on npm from other bytes, or an unreadable registry | A refusal before the GitHub release. |
+
+#### release-37
+
+When the publication integration suite follows the maintainer procedure against a temporary Spex registry with stable and candidate packages, it shall verify these outcomes [[release-36](#release-36)]:
+
+| Case | Required outcome |
+| --- | --- |
+| Failed npm or GitHub stage | No Spex publication. |
+| Successful workflow | The five phases verify before pipeline publication and a clean anonymous install retrieves the exact six checked releases. |
+| Interruption after a phase upload or failed final install | The release stays incomplete with prior uploads intact and a retry verifies and reuses them without republishing. |
+| Existing version with different contents | Publication stops without rollback or overwrite and requires a new version. |
 
 ### Installed-package acceptance
 
@@ -263,3 +282,4 @@ When candidate publication and exact-version clean-prefix installation are exerc
 [1]: https://semver.org/spec/v2.0.0.html "Semantic Versioning 2.0.0"
 [2]: https://keepachangelog.com/en/1.1.0/ "Keep a Changelog 1.1.0"
 [3]: https://docs.npmjs.com/cli/v11/commands/npm-trust/ "npm trust"
+[4]: https://github.com/sublang-ai/spex/blob/9e049a2b08c3688323c0406b26c2f62a3b2f9a89/specs/packages/environments.md#environments-59 "Spex publication from development folders"

@@ -56,7 +56,7 @@ Amends the CLI decision in [DR-002](002-slc-link-phases.md) ("default link targe
 
 Supersedes the "registry entry" item of [DR-009](009-slc-playbook-pipeline-compilation.md)'s host-infrastructure scoping; the captain shell, launcher, and config template remain Playbook-side.
 
-- After a successful full-link of the reserved `playbook` pipeline with the linked artifact at its canonical path, or a `--complete` run over a retained bundle ([DR-054](054-deterministic-bundle-completion.md)), `slc` deterministically emits `<cwd>/<basename>.mjs` — a runnable JavaScript entry module whose default export satisfies Playbook's registry-entry contract [[1]] ([DR-068](068-standalone-compilation-environment.md)).
+- After a successful full-link of the reserved `playbook` pipeline without `-o`, or a `--complete` run over a retained bundle ([DR-054](054-deterministic-bundle-completion.md)), `slc` deterministically emits `<cwd>/<basename>.mjs` — a runnable JavaScript entry module whose default export satisfies Playbook's registry-entry contract [[1]] ([DR-068](068-standalone-compilation-environment.md)).
 - Field derivation:
 
 | Field | Derivation |
@@ -69,7 +69,7 @@ Supersedes the "registry entry" item of [DR-009](009-slc-playbook-pipeline-compi
 
 - The module is real JavaScript and imports the linked module by the relative path derived from its actual artifact location, so the pair is relocatable together; historical `.ts` entries remain consumable ([DR-068](068-standalone-compilation-environment.md)).
 - `<basename>.mjs` is a deliberate carve-out from the `<art-dir>/<basename>.<format><ext>` scheme: the entry module is the pipeline's runnable product beside the bundle, mirroring a compiler emitting the executable beside its build directory.
-- Emission is skipped when `-o` relocates the linked artifact, like verification emission.
+- An explicit `-o` skips entry and test emission even if it names the canonical linked artifact.
 
 ## Consequences
 

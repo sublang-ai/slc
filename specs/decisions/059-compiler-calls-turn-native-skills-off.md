@@ -6,7 +6,7 @@
 ## Status
 
 Accepted (2026-10-20).
-Amended by [DR-072](072-cligent-host-dependencies.md).
+Amended by [DR-072](072-cligent-host-dependencies.md), [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -27,7 +27,7 @@ A resumed session keeps the skill listings and bodies already in its history [[1
 
 ## Decision
 
-- Every agent call SLC's Cligent transport makes — interpreted Coder, Reviewer, compiled player, Captain, and judge — requests `nativeSkills: false` where Cligent's metadata reports the selected adapter accepts it.
+- Every agent call the directory pipeline’s Cligent transport makes — interpreted Coder, Reviewer, compiled player, Captain, and judge — requests `nativeSkills: false` where Cligent's metadata reports the selected adapter accepts it.
 - Where Cligent reports that the adapter cannot disable native skills or publishes no support for it, the transport omits the option and the call keeps the runtime's own skill discovery.
   The owner chose this documented reduction over refusing such an adapter, consistent with the prompt-only tool isolation SLC already accepts for known adapters without enforcement ([DR-012](012-playbook-routing-control-separation.md), [[phase-execution-31](../packages/phase-execution.md#phase-execution-31)]).
   Unlike that item's fail-closed handling of an unrecognized adapter's tool list, an adapter Cligent publishes no native-skill support for receives no request, because Cligent leaves that contract to the custom adapter and the owner chose to send `false` only where Cligent reports it is honored.
@@ -37,7 +37,7 @@ A resumed session keeps the skill listings and bodies already in its history [[1
 
 ## Consequences
 
-- On every agent the `slc` executable registers, persistently installed skills no longer reach compiler calls as far as the runtime allows, except in Claude Code subagents under an administrator policy tier that does not merge parent settings; the other skills each runtime keeps regardless stay outside SLC's reach.
+- On every agent the directory runner registers, persistently installed skills no longer reach directory pipeline calls as far as the runtime allows, except in Claude Code subagents under an administrator policy tier that does not merge parent settings; the other skills each runtime keeps regardless stay outside SLC's reach.
 - Calls the runtime cannot isolate fail rather than running with native skills, including Codex with an unreadable skill root or more disabled skill paths than the process arguments hold and every call of a library host's external-mode OpenCode adapter.
 - On Claude Code the switch also drops, for these calls, any plugin placed in a project or user skill folder, with its agents, hooks, MCP servers, and commands; on Codex every disabled skill path appears in the process arguments [[3]].
 - A library host passing an adapter with unsupported or unlisted native-skill isolation keeps that runtime's native skills, so its compiler outputs can depend on inputs no pin records.

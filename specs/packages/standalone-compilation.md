@@ -17,7 +17,7 @@ When planning a full, direct-phase, link, or completion-only invocation of the `
 
 ### standalone-compilation-11
 
-Where `-o` explicitly relocates a linked output, SLC shall retain the generic output-location and entry-omission contract [[pipeline-15](pipeline.md#pipeline-15)], [[self-hosting-15](self-hosting.md#self-hosting-15)] without refusing solely because the destination lies outside the internal artifact directory, while checking that output's actual module format and imports against the same workflow environment [[standalone-compilation-3](#standalone-compilation-3)] and reporting an actual unsupported format or unresolved dependency rather than adding a directory-based prohibition.
+Where `-o` explicitly names a linked output, SLC shall retain the generic output-location and entry-omission contract [[pipeline-15](pipeline.md#pipeline-15)], [[self-hosting-15](self-hosting.md#self-hosting-15)] without refusing solely because the destination lies outside the internal artifact directory, while checking that output's actual module format and imports against the same workflow environment [[standalone-compilation-3](#standalone-compilation-3)] and reporting an actual unsupported format or unresolved dependency rather than adding a directory-based prohibition.
 
 ### standalone-compilation-2
 
@@ -57,10 +57,12 @@ Where a workflow already has an artifact directory, when preparing its environme
 
 | Case | Outcome |
 | --- | --- |
-| Same package roots, versions, compatibility, dependency content identity, and checked artifacts | Keep the compatible environment and run the requested compilation afresh [[compiler-playbooks-2](compiler-playbooks.md#compiler-playbooks-2)] or check the explicitly retained bundle [[completion-3](completion.md#completion-3)]. |
-| Changed runtime, changed accepted artifact bytes, or missing identity record | Deterministically revalidate against the selected environment before accepting or recording the current identity; incompatible transformation inputs require normal rebuild rather than silently reusing them. |
-| Dangling managed link | Repair only to an installed compatible target with provisioning authority, followed by revalidation; otherwise diagnose the missing target and require restore or rebuild. |
+| Same package roots, versions, compatibility, dependency content identity, and checked artifacts | Keep the compatible environment. |
+| Changed runtime, changed accepted artifact bytes, or missing identity record | Revalidate against the selected environment before recording a new identity. Refuse incompatible retained inputs with guidance to recompile. |
+| Dangling managed link | Repair only to an installed compatible target with provisioning authority, followed by revalidation; otherwise diagnose the missing target and require restoration or recompilation. |
 | Occupied foreign path in the workflow-owned environment | Fail with the path and remedy without replacing it; surrounding project dependency declarations do not select or block this environment. |
+
+- After successful preparation execute the requested pipeline or phase afresh [[compiler-playbooks-2](compiler-playbooks.md#compiler-playbooks-2)] [[compiler-playbooks-3](compiler-playbooks.md#compiler-playbooks-3)]. Only `--complete` checks a retained bundle without phase execution [[completion-2](completion.md#completion-2)] [[completion-3](completion.md#completion-3)].
 
 ### standalone-compilation-7
 
@@ -80,13 +82,13 @@ Where preflight permits safe writes to the artifact directory, when a managed co
 
 ### standalone-compilation-9
 
-Where the packed candidate is installed alone in an isolated global prefix on a supported Node runtime, when the real installed CLI compiles a fresh workflow using the deterministic transport integration seam, the suite shall verify the standalone compilation matrix:
+Where the packed candidate is installed alone in an isolated global prefix on a supported Node runtime, when the real installed CLI compiles a fresh workflow through the public session host with deterministic agents, the suite shall verify the standalone compilation matrix:
 
 | Fixture | Assertions |
 | --- | --- |
 | Empty output directory, also below an unrelated CommonJS ancestor and with spaces or Chinese characters | Automatic workflow-owned environment preparation [[standalone-compilation-1](#standalone-compilation-1)], only internal environment preparation [[standalone-compilation-2](#standalone-compilation-2)], target identity agreement [[standalone-compilation-3](#standalone-compilation-3)], importable true-JavaScript `.mjs` entry [[standalone-compilation-4](#standalone-compilation-4)], and accepted manifest [[standalone-compilation-5](#standalone-compilation-5)]. |
 | Surrounding project declares compatible, incompatible or missing Playbook/XState dependencies, or no runtime dependency; a separate fixture occupies an internal managed path | The same workflow-owned environment in every surrounding project, without using or changing its dependencies [[standalone-compilation-1](#standalone-compilation-1)], and an occupied-path refusal preserving user content [[standalone-compilation-7](#standalone-compilation-7)]. |
-| Repeated compile, changed package content/version/root, removed global target, or legacy record without environment identity | Fresh execution even on unchanged input, with revalidation, compatible repair or an actionable environment refusal [[standalone-compilation-6](#standalone-compilation-6)]. |
+| Full and named repeats, `--complete`, changed package content/version/root, edited artifacts, removed global target, or legacy record without environment identity | Revalidate, repair compatible links or report an actionable environment refusal. After preparation verify fresh execution even on unchanged input and agentless retained checks only for `--complete` [[standalone-compilation-6](#standalone-compilation-6)]. |
 | Informational FSM coverage during an otherwise successful build | Record the informational obligations with the accepting checker outcome [[standalone-compilation-8](#standalone-compilation-8)] and publish the manifest after the required entry gate passes [[standalone-compilation-5](#standalone-compilation-5)]. |
 | Failure and cancellation during generation or checking | Inspectable phase inputs, outputs, timing, commands, corrections and final cause [[standalone-compilation-8](#standalone-compilation-8)], with the prior accepted manifest unchanged or none published on a first attempt [[standalone-compilation-5](#standalone-compilation-5)]. |
 

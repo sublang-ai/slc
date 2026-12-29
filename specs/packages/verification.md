@@ -323,6 +323,10 @@ When the slc command checks the form of a `text` Source's stated commands and de
 - A marker inside a heading, a blockquote or a code fence is ordinary text.
 - A list item opens a paragraph of its own.
 
+#### verification-98
+
+When checking normalization, SLC shall compare the stated commands read from raw and normalized Source [[verification-93](#verification-93)], require the same number in the same order with identical lines and report each addition, omission or change with its Source line ([DR-077](../decisions/077-playbook-schema-4-adoption.md)).
+
 ### Link fidelity
 
 #### verification-27
@@ -370,7 +374,7 @@ When checking GEARS↔FSM conformance, the slc command shall require the machine
 
 #### verification-18
 
-When the slc command emits a `.ts`, `.js`, or `.mjs` module as a linked target after full or direct linking [[pipeline-15](pipeline.md#pipeline-15)], [[pipeline-18](pipeline.md#pipeline-18)] and generic post-link settlement [[pipeline-40](pipeline.md#pipeline-40)], or as a `playbook` entry module [[self-hosting-15](self-hosting.md#self-hosting-15)], it shall verify that every relative import specifier in the emitted module resolves exactly from the module's own location and shall fail the run with a diagnostic naming the module and each unresolvable specifier ([DR-023](../decisions/023-host-settled-link-object-imports.md)); a compile whose output cannot load is a failed compile, not a success with a latent runtime error, as exposed by the [[release-17](release.md#release-17)] acceptance gate when an interpreted link emitted `./<basename>.fsm.js` beside a `.ts`-only bundle.
+When the slc command emits a `.ts`, `.js`, or `.mjs` module as a linked target after full or direct linking [[pipeline-15](pipeline.md#pipeline-15)], [[pipeline-18](pipeline.md#pipeline-18)] and either directory import settlement [[pipeline-40](pipeline.md#pipeline-40)] or public link settlement [[compiler-playbooks-9](compiler-playbooks.md#compiler-playbooks-9)], or as a `playbook` entry module [[self-hosting-15](self-hosting.md#self-hosting-15)], it shall verify that every relative import specifier in the emitted module resolves exactly from the module's own location and shall fail the run with a diagnostic naming the module and each unresolvable specifier ([DR-023](../decisions/023-host-settled-link-object-imports.md)); a compile whose output cannot load is a failed compile, not a success with a latent runtime error, as exposed by the [[release-17](release.md#release-17)] acceptance gate when an interpreted link emitted `./<basename>.fsm.js` beside a `.ts`-only bundle.
 
 ### Child-call tags
 
@@ -565,6 +569,10 @@ Where fixture Sources state commands and mark milestones, when the Source-form c
 #### verification-97
 
 Where fixture Sources with stated commands and milestones are paired with their GEARS packages, when the Source-fidelity check runs over each pair, it shall accept each unmutated pair, a kept output and a declaration stated for several outcomes among them, and shall name a command handed to an agent, changed, merged, split or dropped, a script item the Source does not state or that adds a blockquote to its command, a kept output that is missing, invented or on an agent's result, a milestone that is dropped, changed or invented, one on an outcome that cannot establish it, and a missing or misplaced relay [[verification-25](#verification-25)].
+
+#### verification-99
+
+When checking a normalized Source with repeated commands and a multiline command, the integration suite shall accept unchanged commands and verify line-specific findings for an insertion, omission, reorder and changed line [[verification-98](#verification-98)].
 
 ### Script acceptance
 

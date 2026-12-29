@@ -7,6 +7,7 @@
 
 Accepted (2026-12-13), revised (2026-12-13).
 Amends [DR-020](020-playbook-4-0-adoption.md), [DR-059](059-compiler-calls-turn-native-skills-off.md), [DR-062](062-independent-ultracode-configuration.md), [DR-063](063-adapter-model-defaults-and-subagent-selection.md), [DR-064](064-runtime-owned-model-defaults.md), [DR-068](068-standalone-compilation-environment.md).
+Amended by [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -18,7 +19,7 @@ Copying Cligent's SDK version floors into SLC would create a second compatibilit
 
 ## Decision
 
-- Register only `claude-code`, `codex` and `opencode` [[cli-7](../packages/cli.md#cli-7)].
+- For directory pipelines, register only `claude-code`, `codex` and `opencode` [[cli-7](../packages/cli.md#cli-7)].
   Refuse retired names like any other unknown Coder or Reviewer selection [[cli-12](../packages/cli.md#cli-12)] [[cli-40](../packages/cli.md#cli-40)].
 - Install the Claude Agent and Codex SDKs as direct production dependencies at `*` [[release-27](../packages/release.md#release-27)].
   OpenCode remains opt-in.
@@ -28,7 +29,7 @@ Copying Cligent's SDK version floors into SLC would create a second compatibilit
 
 ## Consequences
 
-Removing Gemini breaks existing CLI configurations and therefore increments MINOR while SLC is at major version zero [[release-1](../packages/release.md#release-1)].
+Removing Gemini breaks existing directory pipeline configurations and therefore increments MINOR while SLC is at major version zero [[release-1](../packages/release.md#release-1)].
 
 ## References
 

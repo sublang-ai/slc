@@ -32,7 +32,7 @@ When a directory pipeline host prompts a transformation-performing agent, the ho
 
 ### clarification-4
 
-When a valid clarification request survives the public workflow audit [[compiler-playbooks-10](compiler-playbooks.md#compiler-playbooks-10)] or the directory phase's protected-input and chain checks [[phase-execution-5](phase-execution.md#phase-execution-5)] and physical target-safety checks [[phase-execution-39](phase-execution.md#phase-execution-39)], the compiler shall stop before subsequent phases and deterministic completion, expose outcome `clarification-required` with schema `sublang.slc.clarification.v1`, phase, target, original invocation source paths (`sources`), and questions, and instruct the user to edit those inputs and repeat the same command.
+When a valid clarification request survives the public workflow audit [[compiler-playbooks-11](compiler-playbooks.md#compiler-playbooks-11)] or the directory phase's protected-input and chain checks [[phase-execution-5](phase-execution.md#phase-execution-5)] and physical target-safety checks [[phase-execution-39](phase-execution.md#phase-execution-39)], the compiler shall stop before subsequent phases and deterministic completion, expose outcome `clarification-required` with schema `sublang.slc.clarification.v1`, phase, target, original invocation source paths (`sources`), and questions, and instruct the user to edit those inputs and repeat the same command.
 
 ### clarification-5
 
@@ -50,6 +50,13 @@ When a compiled directory phase reports clarification, the compiled executor sha
 
 When the CLI receives outcome `clarification-required` [[clarification-4](#clarification-4)], the CLI shall write the actionable report to standard error including one `SLC_CLARIFICATION: ` line followed by the complete single-line JSON report, write nothing to standard output, and exit `2` without requesting terminal input.
 
+### clarification-11
+
+When a public compiler invocation receives a pending Boss question [[compiler-playbooks-16](compiler-playbooks.md#compiler-playbooks-16)], its finalizer shall translate it into a clarification question [[clarification-1](#clarification-1)] without asking for a reply:
+
+- Preserve the question id and exact text. Identify which operation the asker cannot finish without the answer as the reason. Locate the uncertainty by original input, phase, asker and source item when supplied. Invent no quotation, answer or choices.
+- Preserve authored structured questions unchanged. Propagate a child's clarification through the parent with the original invocation's source paths [[clarification-4](#clarification-4)]. A malformed question, failed audit, cancellation or host fault takes precedence as failure.
+
 ## Verification
 
 ### clarification-9
@@ -59,3 +66,13 @@ Where directory pipeline fixtures exercise normalization, an entry phase, a late
 ### clarification-10
 
 Where real interpreted, reviewed, and compiled executors use fixture agent transports, when the fixtures return valid, malformed, narrated, duplicate, and correction-encoded clarification reports, the integration suite shall verify strict decoding [[clarification-2](#clarification-2)], performing-only prompt coverage [[clarification-3](#clarification-3)], review bypass including after correction decoding [[clarification-6](#clarification-6)], and compiled stop/disposal with cancellation, unrelated runtime-error, and disposal-error precedence [[clarification-7](#clarification-7)].
+
+### clarification-12
+
+When a standalone phase and a nested invocation each receive a worker question, the system suite shall verify the applicable result:
+
+| Case | Assertion |
+| --- | --- |
+| Pending Boss question | Settle immediately without parking, preserve question identity, text and evidence [[clarification-11](#clarification-11)] and provide the original-source report [[clarification-4](#clarification-4)] with no continuation [[clarification-5](#clarification-5)] and CLI exit 2 with complete JSON [[clarification-8](#clarification-8)]. |
+| Authored question | Preserve all fields [[clarification-11](#clarification-11)]. |
+| Cancellation or protected-input mutation with a question | Fail without offering clarification [[clarification-11](#clarification-11)]. |
