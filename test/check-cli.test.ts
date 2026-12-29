@@ -325,6 +325,35 @@ describe('agentless file checks (cli-58)', () => {
     expect(await report(1, 'types', target)).toMatch(/TS2835.*helper/);
   });
 
+  it.each([
+    ['export const value = 1;', 'TS1287', 'TS1287'],
+    ['const value = 1; export { value };', 'TS1286', 'TS1295'],
+    ['await 1;', 'TS1309', 'TS1309'],
+    ['void import.meta.url;', 'TS1470', 'TS1470'],
+  ])(
+    'distinguishes CommonJS selected by a helper extension from package metadata for %s',
+    async (source, extensionCode, packageCode) => {
+      const { dir, fsm } = await bundle();
+      const helpers = join(dir, 'helpers');
+      await mkdir(helpers);
+      await writeFile(join(helpers, 'package.json'), '{"type":"commonjs"}');
+      await writeFile(join(dir, 'value.cts'), source);
+      await writeFile(fsm, "import './value.cts';\n" + rolelessFsm);
+      expect(await report(1, 'fsm', fsm)).toContain(extensionCode);
+      await writeFile(join(helpers, 'value.ts'), source);
+      await writeFile(fsm, "import './helpers/value.ts';\n" + rolelessFsm);
+      await refusal(packageCode, 'fsm', fsm);
+    },
+  );
+
+  it('distinguishes missing relative and package type references', async () => {
+    const target = join(cwd, 'main.ts');
+    await writeFile(target, '/// <reference types="./absent" />\n');
+    expect(await report(1, 'types', target)).toMatch(/TS2688.*absent/);
+    await writeFile(target, '/// <reference types="absent-package" />\n');
+    await refusal(/TS2688.*absent-package/, 'types', target);
+  });
+
   it('distinguishes missing relative and package side-effect imports', async () => {
     const target = join(cwd, 'main.ts');
     await writeFile(target, "import './absent.ts';\n");
@@ -429,7 +458,7 @@ describe('agentless file checks (cli-58)', () => {
     expect(await readFile(manifest, 'utf8')).toBe('{"type":"commonjs"}');
   });
 
-  it('distinguishes failed I/O during import and validation from missing startup data', async () => {
+  it('distinguishes failed I/O and attempted exit during validation from missing startup data', async () => {
     const { linked, fsm, gears, source } = await bundle();
     const fs = "import { writeFileSync } from 'node:fs';\n";
     const write = `writeFileSync(${JSON.stringify(source)}, 'changed');\n`;
@@ -467,6 +496,18 @@ describe('agentless file checks (cli-58)', () => {
       await report(1, 'link', linked, fsm, '--original', source),
     ).toContain('absent.txt');
     expect(await report(1, 'entry', entry, fsm)).toContain('absent.txt');
+
+    await writeFile(
+      linked,
+      rolelessLinked.replace(
+        'if (options === undefined) return {};',
+        'if (options === undefined) process.exit(3);',
+      ),
+    );
+    expect(
+      await report(1, 'link', linked, fsm, '--original', source),
+    ).toContain('process.exit(3)');
+    expect(await report(1, 'entry', entry, fsm)).toContain('process.exit(3)');
 
     await writeFile(
       linked,
@@ -561,12 +602,54 @@ export const flowMachine = createMachine({
       expect(await report(1, ...args)).toContain('helper.js');
     });
 
-    it('reports a missing file opened during import', async () => {
-      const args = await loadFixture(
+    it.each([
+      [
+        'a synchronous read',
         "import { readFileSync } from 'node:fs';\n" +
           "readFileSync(new URL('./absent.txt', import.meta.url));",
+        /absent\.txt/,
+      ],
+      [
+        'an unawaited read',
+        "import { readFile } from 'node:fs/promises';\n" +
+          "export const text = readFile(new URL('./absent.txt', import.meta.url), 'utf8');",
+        /absent\.txt/,
+      ],
+      [
+        'a read stream',
+        "import { createReadStream } from 'node:fs';\n" +
+          "createReadStream(new URL('./absent.txt', import.meta.url));",
+        /absent\.txt/,
+      ],
+      [
+        'an unhandled rejection',
+        "void Promise.reject(new Error('loader rejected'));",
+        /loader rejected/,
+      ],
+      ['an explicit exit', 'process.exit(3);', /exit.*\b3\b/i],
+      [
+        'a nonzero exit code at shutdown',
+        "process.once('beforeExit', () => { process.exitCode = 3; });",
+        /exit.*\b3\b/i,
+      ],
+      [
+        'work scheduled at shutdown',
+        "process.once('beforeExit', () => setImmediate(() => { throw new Error('late failure'); }));",
+        /late failure/,
+      ],
+    ] as const)(
+      'reports a failure from %s during import',
+      async (_, code, reason) => {
+        const args = await loadFixture(code);
+        expect(await report(1, ...args)).toMatch(reason);
+      },
+    );
+
+    it('refuses a missing package in an unawaited dynamic import', async () => {
+      const args = await loadFixture(
+        "const specifier: string = 'absent-package';\nvoid import(specifier);",
       );
-      expect(await report(1, ...args)).toContain('absent.txt');
+      await refusal(/absent-package/, ...args);
     });
 
     it('refuses a dependency with declarations but no JavaScript', async () => {

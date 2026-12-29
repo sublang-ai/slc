@@ -26,22 +26,19 @@ export interface CheckRuntime extends RuntimePaths {
   onEnvironment?: (finding: string) => void;
 }
 
+function packageType(path: string): unknown {
+  const manifest = findPackageJSON(pathToFileURL(path));
+  // Node can return the source path itself when no package scope exists.
+  if (manifest && basename(manifest) === 'package.json')
+    return JSON.parse(readFileSync(manifest, 'utf8')).type;
+}
+
 /** Node detects ESM syntax in ambiguous standalone .ts and .js files. */
 function standaloneEsm(
   ts: typeof import('typescript'),
   path: string,
   text: string,
 ): boolean {
-  if (!/\.[jt]s$/.test(path) || /[/\\]node_modules[/\\]/.test(path))
-    return false;
-  const manifest = findPackageJSON(pathToFileURL(path));
-  // Node can return the source path itself when no package scope exists.
-  if (
-    manifest &&
-    basename(manifest) === 'package.json' &&
-    JSON.parse(readFileSync(manifest, 'utf8')).type
-  )
-    return false;
   // The program forces module detection. Ask the parser about the original
   // syntax before Node erases type-only imports and exports.
   if (
@@ -161,6 +158,9 @@ function check(
     ...additionalEsmRoots.map((path) => resolve(path)),
   ]);
   const host = ts.createCompilerHost(parsed.options);
+  const packageCommonJs = new Set<string>();
+  // Match package imports and type references by location, not diagnostic text.
+  const packageImports = new Set<string>();
   const getSourceFile = host.getSourceFile.bind(host);
   host.getSourceFile = (name, languageVersion, ...rest) => {
     if (!runtime && roots.has(resolve(name)))
@@ -180,18 +180,25 @@ function check(
     // A public check follows the entire import graph, even when the only
     // root is the entry. Leave explicit formats and declarations to NodeNext.
     const source = getSourceFile(name, languageVersion, ...rest);
+    if (!runtime || !source) return source;
+    for (const ref of source.typeReferenceDirectives)
+      if (isBarePackageSpecifier(ref.fileName))
+        packageImports.add(`${source.fileName}:${ref.pos}`);
     if (
-      runtime &&
-      source &&
       !source.isDeclarationFile &&
       source.impliedNodeFormat !== ts.ModuleKind.ESNext &&
-      standaloneEsm(ts, name, source.text)
-    )
-      source.impliedNodeFormat = ts.ModuleKind.ESNext;
+      /\.[jt]s$/.test(name) &&
+      !/[/\\]node_modules[/\\]/.test(name)
+    ) {
+      // Only a package-selected format can turn ESM syntax into an
+      // environment conflict. A .cts or .cjs file selects CommonJS itself.
+      const type = packageType(name);
+      if (type === 'commonjs') packageCommonJs.add(source.fileName);
+      else if (!type && standaloneEsm(ts, name, source.text))
+        source.impliedNodeFormat = ts.ModuleKind.ESNext;
+    }
     return source;
   };
-  // Match missing-module diagnostics to the literal, not the rendered text.
-  const packageImports = new Set<string>();
   if (runtime) {
     // Follow NodeNext's import/require mode. Both the executable import and
     // its declarations must belong to the pair selected by this compiler.
@@ -256,8 +263,10 @@ function check(
         : `${file}:${location.line + 1}:${location.character + 1}`;
     const environment =
       runtime &&
-      ([1295, 1287, 2688].includes(diagnostic.code) ||
-        ([2307, 2882, 7016].includes(diagnostic.code) &&
+      ((diagnostic.code === 2688 && !diagnostic.file) ||
+        (packageCommonJs.has(file) &&
+          [1287, 1295, 1309, 1470].includes(diagnostic.code)) ||
+        ([2307, 2688, 2882, 7016].includes(diagnostic.code) &&
           packageImports.has(`${file}:${diagnostic.start}`)));
     const finding = `${environment ? 'environment: ' : ''}${at}: TS${diagnostic.code}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')}`;
     if (environment) runtime.onEnvironment?.(finding);

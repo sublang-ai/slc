@@ -80,6 +80,7 @@ export async function isolatedCheck(
           ),
         limit,
       );
+      let success: (() => void) | undefined;
       child.on('message', (raw: unknown) => {
         const value =
           raw && typeof raw === 'object'
@@ -123,24 +124,40 @@ export async function isolatedCheck(
           return;
         }
         if (settled) return;
-        try {
-          for (const fault of value.faults) onFault?.(fault);
-          for (const finding of information) onAdvisory?.(finding);
-          if (!findings.length && typeof value.controllerEvidence === 'string')
-            recordControllerEvidence?.(value.controllerEvidence);
-          end(undefined, findings);
-        } catch (error) {
-          end(error);
-        }
+        const faults = value.faults;
+        const finish = () => {
+          try {
+            for (const fault of faults) onFault?.(fault);
+            for (const finding of information) onAdvisory?.(finding);
+            if (
+              !findings.length &&
+              typeof value.controllerEvidence === 'string'
+            )
+              recordControllerEvidence?.(value.controllerEvidence);
+            end(undefined, findings);
+          } catch (error) {
+            end(error);
+          }
+        };
+        // A file can start more work even in its own beforeExit listener.
+        // A later authenticated failure supersedes provisional success.
+        if (runtime && job !== 'types' && !findings.length) success = finish;
+        else finish();
       });
       child.once('error', (error) => end(error));
-      child.once('exit', (code) => {
-        if (!settled)
-          end(
+      child.once('close', (code) => {
+        if (settled) return;
+        if (!success || code === null)
+          return end(
             new Error(
               `checker-failed: worker exited ${code} without a complete authenticated report: ${stderr}`,
             ),
           );
+        if (code !== 0)
+          return end(undefined, [
+            `artifact: checked file set exit code ${code}`,
+          ]);
+        success();
       });
       signal?.addEventListener('abort', abort, { once: true });
       if (signal?.aborted) abort();

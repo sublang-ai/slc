@@ -361,6 +361,21 @@ if (sendReport) {
             ]);
             return;
           }
+          if (message.runtime && job !== 'types') {
+            // The parent keeps listening after a successful import. A fatal
+            // error can still arrive from work that the file did not await.
+            const fail = (error: unknown) =>
+              complete([failure('checked file failed', error)]);
+            process.on('uncaughtException', fail);
+            process.on('unhandledRejection', fail);
+            process.exit = (code = process.exitCode ?? 0): never => {
+              const error = new Error(`called process.exit(${code})`);
+              // Report before throwing so a validator cannot swallow the exit.
+              fail(error);
+              throw error;
+            };
+            syncBuiltinESMExports();
+          }
           complete(await check(job, args, message.runtime));
         } catch (error) {
           const detail = messageOf(error);
