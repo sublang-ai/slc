@@ -334,7 +334,10 @@ While a phase target is absent or a single-link regular file, when its executor 
 
 #### phase-execution-43
 
-Where a required planned output of `slc playbook` (entry, verifier-support file, or conformance test) physically aliases a protected Source (except the raw-source entry omission), the link target, a selected definition, its helper, a phase target, another deterministic output, or an installed verifier-support source, when the user runs the full or full-link invocation, the slc command shall refuse before writing the aliased output and leave the protected bytes unchanged by that write [[phase-execution-42](#phase-execution-42)].
+Where an entry, verifier-support file or conformance test aliases a protected Source, link target, definition, helper, phase target, other deterministic output or installed verifier-support source, excluding the raw-source entry omission, when integration runs a full or full-link invocation, the suite shall verify refusal without overwriting the protected file [[phase-execution-42](#phase-execution-42)]:
+
+- For `slc playbook`, refuse before the aliased write.
+- For a directory pipeline, refuse before invoking any phase executor.
 
 #### phase-execution-44
 

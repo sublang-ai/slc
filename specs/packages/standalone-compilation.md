@@ -29,7 +29,7 @@ When resolving a build's target environment, SLC shall bind all runtime-dependen
 
 - Resolve and validate physical package roots, versions, runtime ABI, artifact schema support, and required compiler assets before Agent work, requiring Node.js 25.5.0 or later with native network permissions so the initialization probe cannot perform network writes through an unpatched transport.
 - Select the authoritative text2gears, prefix, gears2fsm and link definitions, their helper files and the default runtime link target from that Playbook root, with normalization supplied by SLC.
-- Resolve generated imports, dependency declarations, and runtime loading against that same pair; use SLC's own TypeScript and Node typings for compiler-owned checking [[verification-33](verification.md#verification-33)].
+- Require generated imports, dependency declarations and runtime loading to resolve against that same pair, including files checked outside the artifact directory. Use SLC’s own TypeScript and Node typings for compiler-owned checking [[verification-33](verification.md#verification-33)].
 - Refuse a custom link target with an unprovable or incompatible runtime identity instead of mixing it with a different installed engine.
 
 ### standalone-compilation-4

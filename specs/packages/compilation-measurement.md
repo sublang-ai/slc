@@ -16,7 +16,14 @@ When explicitly invoked with a model, the compilation benchmark shall compile th
 
 ### compilation-measurement-2
 
-When the benchmark records an experiment, the compilation benchmark shall retain a machine-readable summary containing source and complete pipeline-input byte identities covering the executed compiler playbooks and companions [[compiler-playbooks-1](compiler-playbooks.md#compiler-playbooks-1)] for `playbook` or derived for directory pipelines through the measured compiler's sidecar or transitive-inline closure rules [[pinning-17](pinning.md#pinning-17)] and recorded-or-default boundary [[pinning-21](pinning.md#pinning-21)], including declaration files, requested model and effective agent settings by phase and role, dependency and provider SDK versions, compiled JavaScript runtime and executing verification-harness byte identities, invocation settings, phase durations, individual adapter-call durations and completion statuses, prompt byte counts and hashes, event and tool-call counts, and usage where the adapter reports it, with unavailable older-compiler closure discovery and incomplete discovery explicitly distinguished from complete identities and unreported accounting absent rather than fabricated.
+When the benchmark records an experiment, the compilation benchmark shall retain a machine-readable summary with the following evidence, omitting unreported accounting:
+
+| Scope | Evidence |
+| --- | --- |
+| All runs | Source byte identity, requested model and effective agent settings by phase and role, dependency and provider SDK versions, compiled JavaScript runtime and executing verification-harness byte identities, invocation settings, elapsed time, outcome and phase durations. |
+| `playbook` | Byte identities of all executed compiler playbooks and companions [[compiler-playbooks-1](compiler-playbooks.md#compiler-playbooks-1)], with phase timing and outcome taken from public progress events and the launcher result [[compiler-playbooks-15](compiler-playbooks.md#compiler-playbooks-15)]. |
+| Directory pipelines | Complete pipeline-input byte identities including declaration files, derived through the measured compiler's sidecar or transitive-inline closure rules [[pinning-17](pinning.md#pinning-17)] and recorded-or-default boundary [[pinning-21](pinning.md#pinning-21)], distinguishing incomplete discovery and unavailable older-compiler discovery from complete identities. |
+| Directory adapter calls only | Individual durations and completion statuses, prompt byte counts and hashes, event and tool-call counts, and usage where the adapter reports it. |
 
 ### compilation-measurement-3
 
@@ -28,11 +35,11 @@ Where full compilation is selected, when a compilation completes successfully, t
 
 ### compilation-measurement-5
 
-When writing experiment evidence, the compilation benchmark shall preserve raw diagnostics in a local log while omitting prompt, response, and diagnostic text from its machine-readable summary and metric records, updating partial evidence as phases and calls progress and retaining every experiment directory after settlement.
+When writing experiment evidence, the compilation benchmark shall preserve raw diagnostics in a local log while omitting prompt, response, and diagnostic text from its machine-readable summary and metric records, updating partial evidence as phases progress and, for directory pipelines, as adapter calls progress and retaining every experiment directory after settlement.
 
 ### compilation-measurement-6
 
-Where the benchmark's fresh-phase-session experiment is explicitly enabled, when an adapter receives a phase's first call, the compilation benchmark shall omit that call's inherited continuation token while preserving later continuations within that phase and recording both requested and actual continuation presence, without changing the ordinary compiler's defaults.
+Where the benchmark's fresh-phase-session experiment is explicitly enabled for a directory pipeline, when an adapter receives a phase's first call, the compilation benchmark shall omit that call's inherited continuation token while preserving later continuations within that phase and recording both requested and actual continuation presence, without changing the ordinary compiler's defaults.
 
 ### compilation-measurement-11
 
@@ -40,7 +47,7 @@ Where the benchmark uses its default minimal workflow or an explicitly selected 
 
 ### compilation-measurement-13
 
-Where an explicit link target and explicit `.fsm.ts` source are supplied, when a link-only benchmark runs, the compilation benchmark shall invoke the ordinary single link phase (`playbook.link` through its phase playbook [[compiler-playbooks-3](compiler-playbooks.md#compiler-playbooks-3)]) [[pipeline-18](pipeline.md#pipeline-18)] against an unchanged fresh copy of that FSM, record scope `link` instead of the default `full` together with the link-target byte identity and ordinary phase and adapter accounting [[compilation-measurement-2](#compilation-measurement-2)], reject optimization and minimal-runtime selections in this scope, and accept only one linked output whose existing linked-module contract check [[verification-27](verification.md#verification-27)] passes through the measured compiler with an importable unchanged FSM before the experiment deadline; this success shall remain a link-only measurement and shall not replace full-compilation validation [[compilation-measurement-4](#compilation-measurement-4)], [[compilation-measurement-11](#compilation-measurement-11)] or count toward the cold full-compilation target.
+Where an explicit link target and explicit `.fsm.ts` source are supplied, when a link-only benchmark runs, the compilation benchmark shall invoke the ordinary single link phase (`playbook.link` through its phase playbook [[compiler-playbooks-3](compiler-playbooks.md#compiler-playbooks-3)]) [[pipeline-18](pipeline.md#pipeline-18)] against an unchanged fresh copy of that FSM, record scope `link` instead of the default `full` together with the link-target byte identity and the applicable experiment accounting [[compilation-measurement-2](#compilation-measurement-2)], reject optimization and minimal-runtime selections in this scope, and accept only one linked output whose existing linked-module contract check [[verification-27](verification.md#verification-27)] passes through the measured compiler with an importable unchanged FSM before the experiment deadline; this success shall remain a link-only measurement and shall not replace full-compilation validation [[compilation-measurement-4](#compilation-measurement-4)], [[compilation-measurement-11](#compilation-measurement-11)] or count toward the cold full-compilation target.
 
 ### compilation-measurement-16
 
@@ -80,7 +87,7 @@ When full-artifact validation executes its emitted suites [[compilation-measurem
 
 ### compilation-measurement-7
 
-Where a fixture pipeline runs through the ordinary compiler with a measured fixture adapter, when the integration suite invokes the benchmark twice over identical source bytes, the suite shall verify distinct fresh output directories and effective one-agent settings [[compilation-measurement-1](#compilation-measurement-1)], recorded source and compiled-runtime identities, SDK versions, and actual phase and call measurements with authentic reported usage [[compilation-measurement-2](#compilation-measurement-2)], separately recorded validation success [[compilation-measurement-4](#compilation-measurement-4)], and retained evidence that excludes fixture prompt and response text from summaries and metrics [[compilation-measurement-5](#compilation-measurement-5)].
+Where a fixture directory pipeline runs through the ordinary compiler with a measured fixture adapter, when the integration suite invokes the benchmark twice over identical source bytes, the suite shall verify distinct fresh output directories and effective one-agent settings [[compilation-measurement-1](#compilation-measurement-1)], recorded source and compiled-runtime identities, SDK versions, and actual phase and call measurements with authentic reported usage [[compilation-measurement-2](#compilation-measurement-2)], separately recorded validation success [[compilation-measurement-4](#compilation-measurement-4)], and retained evidence that excludes fixture prompt and response text from summaries and metrics [[compilation-measurement-5](#compilation-measurement-5)].
 
 ### compilation-measurement-8
 
@@ -88,7 +95,7 @@ Where a fixture adapter waits for cancellation, when the benchmark's configured 
 
 ### compilation-measurement-9
 
-Where a fixture pipeline has two phases and its adapter supplies a continuation token after each successful call, when the integration suite compares ordinary and fresh-phase-session experiments, the suite shall verify the second phase receives the token ordinarily and receives none with the experiment enabled, while measurements distinguish requested from actual continuation [[compilation-measurement-6](#compilation-measurement-6)].
+Where a fixture directory pipeline has two phases and its adapter supplies a continuation token after each successful call, when the integration suite compares ordinary and fresh-phase-session experiments, the suite shall verify the second phase receives the token ordinarily and receives none with the experiment enabled, while measurements distinguish requested from actual continuation [[compilation-measurement-6](#compilation-measurement-6)].
 
 ### compilation-measurement-10
 
@@ -100,7 +107,7 @@ Where a minimal entry uses the installed shared runtime, when the integration su
 
 ### compilation-measurement-14
 
-Where a fixture link phase receives a fixed FSM and a supplied link target, when the integration suite runs the link-only benchmark, the suite shall verify a fresh single link invocation, unchanged input bytes, explicit scope and target identity, preserved adapter metrics, accepted faithful linking, rejected linked prompt drift, and refusal of a missing FSM source or irrelevant options before adapter work [[compilation-measurement-13](#compilation-measurement-13)].
+Where a fixture link phase receives a fixed FSM and a supplied link target, when the integration suite runs the link-only benchmark, the suite shall verify a fresh single link invocation, unchanged input bytes, explicit scope and target identity, phase timing for both pipeline kinds and adapter metrics for directory pipelines only, accepted faithful linking, rejected linked prompt drift, and refusal of a missing FSM source or irrelevant options before adapter work [[compilation-measurement-13](#compilation-measurement-13)].
 
 ### compilation-measurement-15
 
@@ -116,7 +123,7 @@ Where minimal entries use the actual shared runtime, when their performing promp
 
 ### compilation-measurement-23
 
-Where fixture transports perform ordinary single-phase compiler calls, when the phase-recorder integration suite exercises successful transformation, structured clarification, protected-source mutation, actual fidelity and strict-FSM failures, cooperative deadline cancellation, and a named phase with a distinct player binding, the suite shall verify neutral fresh-source execution [[compilation-measurement-20](#compilation-measurement-20)], rejection of mismatched source identities and exclusion of injected oracle fields [[compilation-measurement-21](#compilation-measurement-21)], and correctly distinguished API outcomes, actual CLI child exit 2, executed package and companion identities, effective player settings [[compilation-measurement-2](#compilation-measurement-2)], preservation, history, and phase-only acceptance [[compilation-measurement-22](#compilation-measurement-22)].
+Where fixture transports perform ordinary single-phase compiler calls, when the phase-recorder integration suite exercises successful transformation, structured clarification, protected-source mutation, actual fidelity and strict-FSM failures, cooperative deadline cancellation, and a named phase with a distinct player binding, the suite shall verify neutral fresh-source execution [[compilation-measurement-20](#compilation-measurement-20)], rejection of mismatched source identities and exclusion of injected oracle fields [[compilation-measurement-21](#compilation-measurement-21)], and correctly distinguished API outcomes, actual CLI child exit 2, executed package and companion identities, effective player settings and public phase timing without adapter metrics [[compilation-measurement-2](#compilation-measurement-2)], preservation, history, and phase-only acceptance [[compilation-measurement-22](#compilation-measurement-22)].
 
 ### compilation-measurement-25
 

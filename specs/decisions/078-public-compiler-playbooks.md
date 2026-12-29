@@ -16,7 +16,7 @@ A phase author should need only the file names, the transformation definition an
 ## Decision
 
 Publish `sublang/slc-compile` and its five phases as ordinary Playbook 23 workflows [[compiler-playbooks-1](../packages/compiler-playbooks.md#compiler-playbooks-1)].
-Use the release with invoking-step reentry and classified-interrupt text.
+Build the workflows with the two compiler fixes for invoking-step reentry and classified-interrupt text.
 No engine change or registry hooks are needed.
 The pipeline owns ordering, normalization and optional prefixing [[compiler-playbooks-2](../packages/compiler-playbooks.md#compiler-playbooks-2)].
 Like any other caller, it sends short labelled text and consumes a typed result naming the produced files or the failed phase and reason [[compiler-playbooks-7](../packages/compiler-playbooks.md#compiler-playbooks-7)].
@@ -26,7 +26,7 @@ Each phase writes its named target directly.
 Its script steps run SLC’s deterministic checks and compare the inputs before and after work [[compiler-playbooks-9](../packages/compiler-playbooks.md#compiler-playbooks-9)].
 Mechanical findings and optional review share two corrections by the same Coder [[compiler-playbooks-10](../packages/compiler-playbooks.md#compiler-playbooks-10)].
 Finish a canonical bundle with the existing agentless `--complete` operation [[completion-3](../packages/completion.md#completion-3)].
-After normalization, pass the original filename too, so emission cannot overwrite it [[completion-1](../packages/completion.md#completion-1)].
+Pass the original filename to the canonical link check and completion so both apply the same entry omission rule [[self-hosting-15](../packages/self-hosting.md#self-hosting-15)] even after normalization.
 An explicit linked target requests just the link and intermediates.
 
 Workers ask Boss in the ordinary course of work and continue with the answer [DR-032](032-noninteractive-source-clarification.md).

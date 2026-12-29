@@ -84,10 +84,10 @@ When emitting an entry's option boundary, the emitter shall apply this capabilit
 
 #### self-hosting-18
 
-Where a full link will produce a non-aliased canonical current entry [[self-hosting-15](#self-hosting-15)], when the compiler executes that link, the compiler shall enforce the public validator contract as follows:
+Where a full link is requested without a linked output override, when executing that link, the compiler shall apply the public validator contract as follows:
 
-1. Derive eligibility from the already produced GEARS role declaration and the planned entry output.
-2. Supply the public synchronous pure `validateOptions` contract through the output-contract context of the public link playbook selected for that phase [[self-hosting-6](#self-hosting-6)].
+1. Tell the link Coder that a current entry requires the synchronous pure `validateOptions` contract [[self-hosting-17](#self-hosting-17)].
+2. Use `slc check link` with `--original` [[cli-54](cli.md#cli-54)] to select the entry outcome [[self-hosting-15](#self-hosting-15)] from the GEARS role declaration and the original input. Apply the remaining checks only for a current entry that will be emitted.
 3. Include missing or non-callable exports, invalid accepted probe results, and strict validator-to-factory type incompatibility using the real linked and declared FSM filenames as ESM roots while preserving their relative imports in the bounded same-Coder repair loop [[compiler-playbooks-10](compiler-playbooks.md#compiler-playbooks-10)].
 4. Probe only absent or empty option slices and universally invalid non-object inputs, allow validation rejection where real required options are unknown, and require accepted results to be plain JSON records without calling the runtime constructor or inventing a valid required catalog.
 5. Recheck the actual output before link acceptance and preserve ordinary input protection.

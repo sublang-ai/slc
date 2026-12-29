@@ -67,7 +67,7 @@ When invoked as `slc check` on a machine or module, the CLI shall run the select
 | --- | --- |
 | `types <target>` | Strict types [[verification-33](verification.md#verification-33)]. |
 | `fsm <gears> <fsm> [runtime-contract]` or `fsm <fsm> [--runtime <path>]` | Strict types, loading, schema, continuation and child suspension [[verification-33](verification.md#verification-33)] [[verification-72](verification.md#verification-72)] [[verification-21](verification.md#verification-21)] [[verification-35](verification.md#verification-35)] [[verification-45](verification.md#verification-45)]. With GEARS, require conformance, scripts, milestones, transition coverage and relays [[verification-1](verification.md#verification-1)] [[verification-15](verification.md#verification-15)] [[verification-16](verification.md#verification-16)] [[verification-95](verification.md#verification-95)] [[verification-6](verification.md#verification-6)] [[verification-39](verification.md#verification-39)]. The single-file form uses compatible sibling GEARS when present. |
-| `link <linked> <fsm> [--entry <path>]` | Strict types, imports, fidelity and the actual TypeScript FSM edge even beside JavaScript [[verification-33](verification.md#verification-33)] [[verification-18](verification.md#verification-18)] [[verification-27](verification.md#verification-27)] [[completion-3](completion.md#completion-3)]. For a planned entry check the validator and factory [[self-hosting-18](self-hosting.md#self-hosting-18)] [[self-hosting-23](self-hosting.md#self-hosting-23)]. Report an incorrect object import without editing it. |
+| `link <linked> <fsm> [--original <path>]` | Strict types, imports, fidelity and the actual TypeScript FSM edge even beside JavaScript [[verification-33](verification.md#verification-33)] [[verification-18](verification.md#verification-18)] [[verification-27](verification.md#verification-27)] [[completion-3](completion.md#completion-3)]. With `--original`, determine entry eligibility from the sibling GEARS, canonical entry path and original input [[self-hosting-15](self-hosting.md#self-hosting-15)]. For a current entry check the validator and factory [[self-hosting-18](self-hosting.md#self-hosting-18)] [[self-hosting-23](self-hosting.md#self-hosting-23)]. Report an incorrect object import without editing it. |
 | `entry <entry> <fsm>` | Entry typing [[self-hosting-25](self-hosting.md#self-hosting-25)] and initialization and disposal [[verification-79](verification.md#verification-79)]. |
 
 - Check the FSM against the supplied runtime or the installed default [[self-hosting-13](self-hosting.md#self-hosting-13)]. For `fsm`, select the installed producer and linker definitions [[verification-88](verification.md#verification-88)] unless `--definitions <directory>` or its existing producer spelling `--producer-definitions <directory>` follows the operands.
@@ -79,14 +79,15 @@ When invoked by a script or directly, `slc check` shall also provide the followi
 
 | Operation | Effect |
 | --- | --- |
-| `definition <phase>` | Print the selected definition’s absolute path for the Coder to resolve adjacent references [[self-hosting-6](self-hosting.md#self-hosting-6)]. Accept `runtime` for the default runtime path [[self-hosting-13](self-hosting.md#self-hosting-13)]. For FSM production validate the producer and linker pair [[verification-88](verification.md#verification-88)]. |
+| `definition <phase>` | For `normalize`, `text2gears`, `prefix`, `gears2fsm` or `link` print the selected definition’s absolute path for the Coder to resolve adjacent references [[self-hosting-6](self-hosting.md#self-hosting-6)]. Accept `runtime` for the default runtime path [[self-hosting-13](self-hosting.md#self-hosting-13)]. For FSM production validate the producer and linker pair [[verification-88](verification.md#verification-88)]. |
 | `input [--target <path>]… <file>…` | Require each destination to be absent or a single-link regular file, outside reserved `.slc` and `.slc-verify` directories and physically distinct from inputs and other destinations. Print one fingerprint of the ordered input files’ contents. Fail on missing or unreadable files. |
 | `input --same <fingerprint> <file>…` | Succeed silently on a match. Fail if an input is missing, unreadable or changed. |
 | `source <source>` | Check role names [[verification-54](verification.md#verification-54)], commands and milestones [[verification-93](verification.md#verification-93)]. |
 | `normalized <raw> <source>` | Check Source form and command preservation [[verification-98](verification.md#verification-98)]. |
 | `gears <gears> [source]` | Check actor, result and package contracts [[verification-47](verification.md#verification-47)] [[verification-29](verification.md#verification-29)] [[verification-68](verification.md#verification-68)] and fidelity when given a Source [[verification-25](verification.md#verification-25)]. |
 
-- Use the workflow environment [[standalone-compilation-2](standalone-compilation.md#standalone-compilation-2)] and selected runtime pair [[standalone-compilation-3](standalone-compilation.md#standalone-compilation-3)] for runtime-dependent checks.
+- Print paths and fingerprints without a trailing newline.
+- For runtime-dependent checks [[cli-54](#cli-54)], use the Playbook/XState pair from the compiler installation [[standalone-compilation-3](standalone-compilation.md#standalone-compilation-3)]. Prepare the workflow environment [[standalone-compilation-2](standalone-compilation.md#standalone-compilation-2)] for canonical artifacts. For files elsewhere check the actual module format and imports in place. Refuse unresolved or mismatched dependencies without changing the surrounding project [[standalone-compilation-3](standalone-compilation.md#standalone-compilation-3)].
 
 ### cli-57
 
@@ -96,9 +97,9 @@ When reporting a `slc check` operation [[cli-54](#cli-54)] [[cli-56](#cli-56)], 
 | --- | --- |
 | 0 | Requested value, silent match or a JSON check result on stdout with empty `findings` and a separate `information` array for any coverage obligations. |
 | 1 | Demonstrated file defects only. Write JSON with nonempty `findings` and independent `information` to stdout. |
-| 2 | Usage, unsafe destination, input change, missing evidence, environment or checker fault, including mixed failures. Write the reason to stderr and leave stdout empty. |
+| 2 | Usage, unsafe destination, input change, missing evidence, environment or checker fault, including mixed failures. Write a single-line reason without `findings` to stdout for the calling script. Send any additional detail to stderr. |
 
-- Fit file-check JSON within Playbook’s 16,384-byte UTF-8 limit [[2]]. On overflow keep an actionable summary, prioritizing defects, with the number omitted and the full diagnostics on stderr. Preserve the exit status.
+- Bound diagnostic output on stdout to Playbook’s 16,384 UTF-8 bytes [[2]]. For oversized reports keep a valid JSON summary prioritizing findings with an omitted count, send full diagnostics to stderr and preserve the exit status.
 
 ## Internal Behavior
 
@@ -305,7 +306,7 @@ When integration runs the built `slc check fsm` on a recorded Captain, the suite
 | --- | --- |
 | Compatible definition pair selected by either option, with and without a stale sidecar | Use the selected pair without creating or changing a sidecar [[cli-54](#cli-54)]. |
 | Unsupported later-path obligation, alone and alongside a contradictory local guard | Retain the information on both checks. Exit 0 then 1 with the concrete finding [[cli-57](#cli-57)]. |
-| Both options, missing directory argument, or either option on `link` | Report usage for both options [[cli-54](#cli-54)] on stderr without JSON [[cli-57](#cli-57)]. |
+| Both options, missing directory argument, or either option on `link` | Report usage for both options [[cli-54](#cli-54)] as a one-line reason on stdout without JSON [[cli-57](#cli-57)]. |
 
 ### cli-58
 
@@ -313,11 +314,13 @@ When integration runs the installed checker directly and through Playbook script
 
 | Case | Assertion |
 | --- | --- |
-| Stale SLC configuration and valid files through entry | Resolve the installed definition, helpers and runtime [[cli-56](#cli-56)] and pass each machine and module check without agents [[cli-54](#cli-54)]. |
+| Stale SLC configuration and valid files through entry | Resolve all five definitions, helpers and runtime, with no trailing newline on paths or fingerprints [[cli-56](#cli-56)] and pass each machine and module check without agents [[cli-54](#cli-54)]. |
+| Standalone checks inside a fresh artifact directory and outside it | Prepare the canonical environment and check external files in place against the same installed pair. Refuse incompatible imports without changing the surrounding project [[cli-56](#cli-56)]. |
+| Link with `--original` | Apply the validator and factory checks to an eligible current entry. Skip them for historical GEARS or an entry alias of the original input [[cli-54](#cli-54)]. |
 | Invalid Source, lost command, malformed GEARS or changed prefix prompt | Identify the defect against the specified input [[cli-56](#cli-56)] and return findings with exit 1 [[cli-57](#cli-57)]. |
 | Standalone FSM with a custom runtime and no GEARS, mistyped module, or link importing a JavaScript sibling | Run independent checks, reject each actual defect and leave files unchanged [[cli-54](#cli-54)]. |
 | Findings larger than 16,384 bytes | The script receives valid bounded JSON with a finding and omitted count, complete diagnostics reach stderr and the check still exits 1 [[cli-57](#cli-57)]. |
-| Unchanged then missing or modified input, aliased destination, unavailable runtime or failed checker | Compare multiple inputs and reject aliases [[cli-56](#cli-56)]. Distinguish success from operational failures with empty stdout and exit 2 [[cli-57](#cli-57)]. |
+| Unchanged then missing or modified input, aliased destination, unavailable runtime or failed checker | Compare multiple inputs and reject aliases [[cli-56](#cli-56)]. Require exit 2 with the concrete reason on retained stdout and no findings for operational failures [[cli-57](#cli-57)]. |
 
 ## References
 

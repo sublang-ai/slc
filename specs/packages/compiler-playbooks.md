@@ -14,7 +14,7 @@ The same workflow runs as a root or a child.
 
 #### compiler-playbooks-6
 
-When called, each workflow shall read its arguments directly from labelled lines of text, resolving paths from the session working directory:
+When called, each workflow shall scan the incoming text line by line in its entry action, resolving paths from the session working directory:
 
 | Label | Meaning |
 | --- | --- |
@@ -24,9 +24,10 @@ When called, each workflow shall read its arguments directly from labelled lines
 | `Normalize:`, `Optimize:` | Pipeline choices, `yes` or `no`, defaulting to `no` and `yes` respectively. Raw input always needs normalization [[compiler-7](compiler.md#compiler-7)]. |
 | `Runtime:` | Optional pipeline, FSM or link target, defaulting to the installed runtime [[self-hosting-13](self-hosting.md#self-hosting-13)]. |
 | `Link option:` | One `name=value` per occurrence, passed in order to linking [[pipeline-14](pipeline.md#pipeline-14)]. |
-| `Entry:` | Planned entry path for a link that must satisfy the entry contract [[self-hosting-18](self-hosting.md#self-hosting-18)]. |
+| `Original:` | For a link followed by canonical completion, the pipeline’s original input path for the entry check [[cli-54](cli.md#cli-54)]. |
 
-- Read the text after each label and one space literally, as in `Source: brief.md`. Reject missing required values, duplicate singletons, unknown or inapplicable arguments and invalid choices before work.
+- Remove one outer quote layer if the whole request is quoted [[3]]. Match each label and one space at line start, as in `Source: brief.md`. Keep the remainder literally, using the first match except for repeated link options.
+- For an absent or empty optional value use its stated default or omit the argument. Refuse a missing or empty required path before work.
 - Relay values as data in child text [[3]] and bound script variables [[6]]. Reject line breaks in individual values at the caller.
 
 #### compiler-playbooks-7
@@ -55,10 +56,11 @@ When invoked, the roleless `slc-compile` Source shall run this sequence afresh t
 | `slc-text2gears` | Write `.gears.raw.md` with optimization, otherwise `.gears.md`. |
 | `slc-prefix` unless optimization is disabled [[compiler-8](compiler.md#compiler-8)] | Keep the raw GEARS and write `.gears.md` with the effective Source as `Upstream`. |
 | `slc-gears2fsm` | Write `.fsm.ts`. |
-| `slc-link` | Write `.playbook.ts` or the requested linked target. Supply the planned entry only where eligible [[self-hosting-15](self-hosting.md#self-hosting-15)]. |
+| `slc-link` | Write `.playbook.ts` or the requested linked target. Without a `Target` override pass `Original` to the link phase for the entry check [[cli-54](cli.md#cli-54)]. |
 | Completion unless `Target` was supplied | Run `slc playbook <effective-source> --complete` as a script with the selected runtime and, after normalization, `--original <input>` to protect the raw file [[completion-1](completion.md#completion-1)]. Require the bundle and entry checks [[completion-3](completion.md#completion-3)] and derived outputs [[completion-5](completion.md#completion-5)]. |
 
 - An explicit target skips completion even at the canonical path [[verification-2](verification.md#verification-2)].
+- The completion script keeps the emitted paths on success. On failure it sends the concrete reason from stderr [[cli-4](cli.md#cli-4)] to its retained stdout within the script limit [[6]], preserving the failure status.
 
 #### compiler-playbooks-3
 
@@ -76,7 +78,7 @@ When called alone or by another workflow, each phase shall perform the same tran
 
 When performing a transformation [[compiler-playbooks-3](#compiler-playbooks-3)], the phase shall run the applicable `slc check` operations as script steps [[cli-54](cli.md#cli-54)] [[cli-56](cli.md#cli-56)]:
 
-- Before work, locate the definition, reject an unsafe or aliased target, retain the input fingerprint and check the incoming format. Include the definition, upstream and runtime files used by the phase and, for link input, the matching sibling GEARS when available.
+- Before work, locate the definition, reject an unsafe or aliased target, retain the input fingerprint and check the incoming format. Include the definition, original, upstream and runtime files used by the phase and, for link input, the matching sibling GEARS when available.
 - Check the live target as a single-link regular file in its declared format [[phase-execution-4](phase-execution.md#phase-execution-4)]. Compare inputs with their initial values before repair or acceptance. Include the checked target among the read-only inputs to review. A changed or unreadable input stops work.
 
 | Phase | Before Coder | On product |
@@ -85,7 +87,7 @@ When performing a transformation [[compiler-playbooks-3](#compiler-playbooks-3)]
 | Text to GEARS | `source` | `gears` against the Source |
 | Prefix | `gears` on its input | `gears` on its output against `Upstream` |
 | GEARS to FSM | `gears` | `fsm` against those GEARS and the selected runtime |
-| Link | `fsm` with the selected runtime | `link` against the input FSM, passing `--entry` when planned |
+| Link | `fsm` with the selected runtime | `link` against the input FSM, forwarding `Original` as `--original` if present |
 
 #### compiler-playbooks-10
 
@@ -95,7 +97,7 @@ When the Coder produces a target, the phase shall decide acceptance in at most t
 2. Only on a clean check and with review enabled [[compiler-playbooks-4](#compiler-playbooks-4)], obtain a read-only Reviewer verdict of clean or concrete findings.
 3. Accept clean work. Return product or review findings to the same Coder for minimal correction and repeat the checks. Refuse unresolved findings on round three [[compiler-playbooks-7](#compiler-playbooks-7)].
 
-- On the nonzero arm, offer repair only for actual product findings [[cli-57](cli.md#cli-57)]. Keep the checker’s bounded stdout [[6]]. Empty or unusable findings stop the phase.
+- Keep the script’s bounded stdout [[6]]. On a nonzero check, only a product report with nonempty `findings` [[cli-57](cli.md#cli-57)] permits repair. Use the operational reason in the refusal [[compiler-playbooks-7](#compiler-playbooks-7)].
 - Input errors, checker failures, worker refusals and invalid verdicts stop the phase without repair.
 - An ordinary Boss question suspends the work until answered [[clarification-13](clarification.md#clarification-13)] [[clarification-14](clarification.md#clarification-14)].
 
@@ -107,7 +109,7 @@ When releasing the compiler, SLC shall deliver the same six ordinary runnable en
 
 - Keep each Source at `packages/<id>/playbooks/<id>/<id>.md` beside its generated modules and companions. Each format 3 `meta.yaml` names `playbooks/<id>` as `main` and includes description, license and exact npm version. Pin the five phases [[compiler-playbooks-3](#compiler-playbooks-3)] as exact dependencies of `slc-compile` and publish them first [[release-36](release.md#release-36)].
 - Lock the first clean build to `@sublang/slc@0.26.0` and the first stable Playbook 23.x with invoking-step reentry [[1]] and classified-interrupt text [[2]]. Use the installed definitions. Build later sets with the preceding compatible SLC release.
-- Require those two fixes in the host, the matching `slc` on `PATH` and a POSIX `sh`. Load entries without a checkout, compiler build history or registry hooks.
+- Provide the matching `slc` on `PATH` and a POSIX `sh` to the host. Load entries without a checkout, compiler build history or registry hooks.
 
 #### compiler-playbooks-4
 
@@ -127,9 +129,9 @@ When launching a public compilation other than agentless `--complete` [[completi
 
 | CLI outcome | Action |
 | --- | --- |
-| Requested root’s `boss.input.settled` at depth zero [[5]] with successful terminal and matching compiled result [[compiler-playbooks-7](#compiler-playbooks-7)] | Print output paths and exit 0 [[cli-3](cli.md#cli-3)]. |
+| The requested root reaches its success terminal in the turn, including on resume after a child returns [[5]], with no pending question | Print the outputs selected by the request and canonical names [[compiler-playbooks-2](#compiler-playbooks-2)] [[pipeline-8](pipeline.md#pipeline-8)], excluding omitted outputs [[self-hosting-15](self-hosting.md#self-hosting-15)], and exit 0 [[cli-3](cli.md#cli-3)]. |
 | Pending Boss question on the active frame | Report clarification [[clarification-11](clarification.md#clarification-11)] to stderr and exit 2 [[clarification-8](clarification.md#clarification-8)]. |
-| Other outcomes including refusal, abort or missing result | Report the reason on stderr and exit 1 [[cli-4](cli.md#cli-4)]. |
+| Other outcomes including refusal, abort or unconfirmed root completion | Report the reason on stderr and exit 1 [[cli-4](cli.md#cli-4)]. |
 
 #### compiler-playbooks-15
 
@@ -137,7 +139,7 @@ When imported, `@sublang/slc` shall expose the public workflows through these in
 
 - The read-only `compilerModules` map binds the six ids [[compiler-playbooks-1](#compiler-playbooks-1)] to absolute registry module URLs for a host’s own session.
 - `runSlc(argv, options)` uses the same launcher [[compiler-playbooks-5](#compiler-playbooks-5)] with optional `cwd` (default process directory), abort `signal` and `progress` callback for `phase-start`, `phase-finish` and `phase-fail` events with `kind`, `phase` and `target` plus `elapsedMs` on finish or failure.
-- Return `SlcResult` without printing or exiting, with `ok`, ordered absolute `outputs` (empty on failure), diagnostics, available cause [[compiler-11](compiler.md#compiler-11)] and coverage information [[compiler-13](compiler.md#compiler-13)]. On a question return `ok: false` with the clarification outcome and report [[clarification-4](clarification.md#clarification-4)].
+- Return `SlcResult` without printing or exiting, with `ok`, ordered absolute `outputs` (empty on failure), diagnostics and a cause only where independently established [[compiler-11](compiler.md#compiler-11)]. On a question return `ok: false` with the clarification outcome and report [[clarification-4](clarification.md#clarification-4)].
 - Keep `runSlc(argv, deps)` with `buildSlcDeps` for directory pipelines only. Reject injected directory executors on public calls.
 
 ## Verification
@@ -148,8 +150,8 @@ When a Playbook host runs the installed Spex and packed npm entries, integration
 
 | Case | Assertion |
 | --- | --- |
-| Distribution | Compare contents and dependencies, load both with the locked host and exercise invoking-step reentry and classified interrupts [[compiler-playbooks-1](#compiler-playbooks-1)]. |
-| Individual phases | Run each directly [[compiler-playbooks-3](#compiler-playbooks-3)]. Relay spaces, quotes, Unicode and shell metacharacters literally and reject invalid arguments before work [[compiler-playbooks-6](#compiler-playbooks-6)]. |
+| Distribution | Compare contents and dependencies, verify the locked build pair and exercise invoking-step reentry and classified interrupts in both distributions on Playbook 23 [[compiler-playbooks-1](#compiler-playbooks-1)]. |
+| Individual phases | Run each directly [[compiler-playbooks-3](#compiler-playbooks-3)]. Relay spaces, quotes, Unicode, shell metacharacters and ordered link options literally. Verify omitted labels in plain and quoted calls select defaults and missing required paths stop work [[compiler-playbooks-6](#compiler-playbooks-6)]. |
 | Wrapper using `compilerModules` [[compiler-playbooks-15](#compiler-playbooks-15)] | Call the pipeline twice on raw text and once on an entry with optimization disabled. Verify fresh ordered calls, intermediate names, default bundle, refusal before overwriting a custom runtime and explicit link-only output [[compiler-playbooks-2](#compiler-playbooks-2)]. Package the returned files only on typed success [[compiler-playbooks-7](#compiler-playbooks-7)]. |
 
 ### compiler-playbooks-13
@@ -159,7 +161,7 @@ When the installed CLI and `runSlc` launch full and named workflows, the system 
 | Case | Assertion |
 | --- | --- |
 | Player configuration | Verify fragment precedence, two adapters, model and subagent settings, shared-player continuity, distinct review bindings, missing setup guidance and rejection of obsolete flags [[compiler-playbooks-4](#compiler-playbooks-4)]. |
-| Settlement | Verify paths only on root success, nested question exit 2, other failures exit 1, named output and upstream rules, cancellation and removal of private storage without changing an existing user session [[compiler-playbooks-5](#compiler-playbooks-5)]. |
+| Settlement | Verify paths and exit 0 on direct root success and after Captain answers a child from the original task and the root resumes in the same turn. Require exit 2 for a still-pending question and exit 1 on failure, including a resumed root refusal after child success. Check named outputs, upstream rules, cancellation and private storage removal without changing a user session [[compiler-playbooks-5](#compiler-playbooks-5)]. |
 | Library | Compare results, progress, working directory and abort handling without process output or injected directory executors [[compiler-playbooks-15](#compiler-playbooks-15)]. |
 
 ### compiler-playbooks-14
@@ -169,9 +171,9 @@ When real script steps run directly and through the pipeline, integration tests 
 | Case | Assertion |
 | --- | --- |
 | Invalid input, aliased target, input mutation, lost command, changed prefix prompt, bad FSM or JavaScript shadowing the selected FSM | Reject invalid inputs before work and detect the defective product before consumption [[compiler-playbooks-9](#compiler-playbooks-9)]. |
-| Check finding then review finding | Only mechanically clean work reaches review. The same Coder corrects twice, then succeeds or refuses remaining findings. A checker fault or a Reviewer changing the target stops the run [[compiler-playbooks-9](#compiler-playbooks-9)] [[compiler-playbooks-10](#compiler-playbooks-10)]. |
+| Check finding then review finding | Only mechanically clean work reaches review. The same Coder corrects twice, then succeeds or refuses remaining findings. A checker fault or a Reviewer changing the target stops the run with the specific reason [[compiler-playbooks-9](#compiler-playbooks-9)] [[compiler-playbooks-10](#compiler-playbooks-10)]. |
 | Findings exceed 16,384 bytes | The same Coder receives the bounded findings for correction [[compiler-playbooks-10](#compiler-playbooks-10)]. |
-| Nested refusal, wrong returned path, failed completion or abort | Stop subsequent steps, preserve files in place and propagate the failed phase and reason for refusals without inventing success on abort [[compiler-playbooks-7](#compiler-playbooks-7)]. |
+| Nested refusal, wrong returned path, failed completion or abort | Stop subsequent steps, preserve files in place and propagate refusal reasons including the completion diagnostic [[compiler-playbooks-2](#compiler-playbooks-2)] without inventing success on abort [[compiler-playbooks-7](#compiler-playbooks-7)]. |
 
 ## References
 
@@ -179,5 +181,5 @@ When real script steps run directly and through the pipeline, integration tests 
 [2]: https://github.com/sublang-ai/playbook/commit/a24eb54e33b06fce241b5a6cdbb1d703fa6d42a1 "Classified interrupt payload"
 [3]: https://github.com/sublang-ai/playbook/blob/v23.0.0/slc/gears2fsm.md#nested-playbook-calls "Playbook child results"
 [4]: https://github.com/sublang-ai/playbook/blob/v23.0.0/docs/configuration.md "Playbook configuration"
-[5]: https://github.com/sublang-ai/playbook/blob/v23.0.0/slc/link.md#L855-L863 "Playbook structured settlement"
+[5]: https://github.com/sublang-ai/playbook/blob/v23.0.0/slc/link.md#L1812-L1833 "Playbook resume outcomes"
 [6]: https://github.com/sublang-ai/playbook/blob/v23.0.0/slc/link.md#script-execution "Bound script values and retained output"
