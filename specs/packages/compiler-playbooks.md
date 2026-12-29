@@ -14,7 +14,7 @@ The same workflow runs as a root or a child.
 
 #### compiler-playbooks-6
 
-When called, each workflow shall scan the incoming text line by line in its entry action, resolving paths from the session working directory:
+When called, each workflow shall scan the incoming text line by line, resolving paths from the session working directory:
 
 | Label | Meaning |
 | --- | --- |
