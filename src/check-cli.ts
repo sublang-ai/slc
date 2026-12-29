@@ -258,6 +258,7 @@ async function checkFiles(
     await assertSafeTarget(join(dir, 'package.json'), inputs);
   }
   const environment = await prepareManagedEnvironment(dir, runtime);
+  const faults: string[] = [];
   const findings = await isolatedCheck(
     job,
     values,
@@ -268,11 +269,7 @@ async function checkFiles(
       playbook: environment.playbook.root,
       xstate: environment.xstate.root,
     },
-  );
-  // Only the worker's leading categories report faults. Artifact text can
-  // quote adapter diagnostics, and these checks never call an agent.
-  const faults = findings.filter((finding) =>
-    /^(?:environment|unverified|checker-failed|cancell?ed):/i.test(finding),
+    (fault) => faults.push(fault),
   );
   if (faults.length) {
     if (faults.length !== findings.length || information.length)

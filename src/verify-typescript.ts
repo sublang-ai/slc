@@ -3,28 +3,54 @@
 
 import { readFileSync, realpathSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { createRequire, findPackageJSON } from 'node:module';
+import {
+  createRequire,
+  findPackageJSON,
+  stripTypeScriptTypes,
+} from 'node:module';
 import { basename, dirname, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { compileFunction } from 'node:vm';
 import { resolveRuntimePackage } from './runtime-package.js';
 import { setTimeout as delay } from 'node:timers/promises';
 
-export interface CheckRuntime {
+export interface RuntimePaths {
   playbook: string;
   xstate: string;
 }
 
+export interface CheckRuntime extends RuntimePaths {
+  onEnvironment?: (finding: string) => void;
+}
+
 /** Node detects ESM syntax in ambiguous standalone .ts and .js files. */
-function standaloneEsm(path: string): boolean {
+function standaloneEsm(path: string, text: string): boolean {
   if (!/\.[jt]s$/.test(path) || /[/\\]node_modules[/\\]/.test(path))
     return false;
   const manifest = findPackageJSON(pathToFileURL(path));
   // Node can return the source path itself when no package scope exists.
-  return (
-    !manifest ||
-    basename(manifest) !== 'package.json' ||
-    !JSON.parse(readFileSync(manifest, 'utf8')).type
-  );
+  if (
+    manifest &&
+    basename(manifest) === 'package.json' &&
+    JSON.parse(readFileSync(manifest, 'utf8')).type
+  )
+    return false;
+  // Parse as Node's CommonJS wrapper without running it. Only syntax that
+  // fails this parse needs the ESM fallback (including top-level await).
+  // TypeScript still diagnoses invalid syntax on the unchanged source.
+  try {
+    compileFunction(path.endsWith('.ts') ? stripTypeScriptTypes(text) : text, [
+      'exports',
+      'require',
+      'module',
+      '__filename',
+      '__dirname',
+    ]);
+    return false;
+  } catch (error) {
+    if (error instanceof SyntaxError) return true;
+    throw error;
+  }
 }
 
 /** Strict standalone FSM check without changing source or dependency resolution. */
@@ -148,7 +174,7 @@ function check(
       source &&
       !source.isDeclarationFile &&
       source.impliedNodeFormat !== ts.ModuleKind.ESNext &&
-      standaloneEsm(name)
+      standaloneEsm(name, source.text)
     )
       source.impliedNodeFormat = ts.ModuleKind.ESNext;
     return source;
@@ -221,13 +247,13 @@ function check(
       location === undefined
         ? file
         : `${file}:${location.line + 1}:${location.character + 1}`;
-    const prefix =
+    const environment =
       runtime &&
       ([1295, 1287, 2688].includes(diagnostic.code) ||
-        ([2307, 7016].includes(diagnostic.code) &&
-          packageImports.has(`${file}:${diagnostic.start}`)))
-        ? 'environment: '
-        : '';
-    return `${prefix}${at}: TS${diagnostic.code}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')}`;
+        ([2307, 2882, 7016].includes(diagnostic.code) &&
+          packageImports.has(`${file}:${diagnostic.start}`)));
+    const finding = `${environment ? 'environment: ' : ''}${at}: TS${diagnostic.code}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')}`;
+    if (environment) runtime.onEnvironment?.(finding);
+    return finding;
   });
 }

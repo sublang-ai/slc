@@ -219,6 +219,10 @@ describe('agentless file checks (cli-58)', () => {
     expect(await report(1, 'gears', gears, source)).toMatch(
       /TASK-1.*Adapter requires @example/,
     );
+    await writeFile(source, '# Task\n\n```markdown\nUnclosed.\n');
+    const unclosed = await report(1, 'source', source);
+    expect(unclosed).toMatch(/unclosed markdown instruction fence at line 3/);
+    expect(await report(1, 'gears', gears, source)).toBe(unclosed);
   });
 
   async function bundle(directory = 'flow.playbook') {
@@ -276,6 +280,12 @@ describe('agentless file checks (cli-58)', () => {
 
     await writeFile(fsm, rolelessFsm);
     await writeFile(join(dir, 'package.json'), '{}');
+    await writeFile(join(dir, 'helper.ts'), "export const label = 'flow';\n");
+    await writeFile(
+      linked,
+      "import { label } from './helper.ts';\n" +
+        rolelessLinked.replace("label: 'flow',", 'label,'),
+    );
     const entry = await emitEntryModule({
       cwd,
       basename: 'flow',
@@ -286,8 +296,28 @@ describe('agentless file checks (cli-58)', () => {
     });
     await report(0, 'types', linked);
     await report(0, 'link', linked, fsm);
+    await report(0, 'link', linked, fsm, '--original', source);
     await report(0, 'entry', entry, fsm);
     expect(await readFile(join(dir, 'package.json'), 'utf8')).toBe('{}');
+  }, 90_000);
+
+  it('accepts a CommonJS helper imported by default in an untyped project', async () => {
+    const target = join(cwd, 'main.ts');
+    await writeFile(join(cwd, 'package.json'), '{}');
+    await writeFile(join(cwd, 'helper.js'), "module.exports = 'flow';\n");
+    await writeFile(
+      target,
+      "import label from './helper.js';\nexport const name: string = label;\n",
+    );
+    await report(0, 'types', target);
+  });
+
+  it('distinguishes missing relative and package side-effect imports', async () => {
+    const target = join(cwd, 'main.ts');
+    await writeFile(target, "import './absent.ts';\n");
+    expect(await report(1, 'types', target)).toMatch(/TS2882.*absent\.ts/);
+    await writeFile(target, "import 'absent-package';\n");
+    await refusal(/TS2882.*absent-package/, 'types', target);
   });
 
   it('reports a missing relative FSM edge but stops on a missing package', async () => {
@@ -385,6 +415,95 @@ describe('agentless file checks (cli-58)', () => {
     await refusal(/commonjs/i, 'types', fsm);
     expect(await readFile(manifest, 'utf8')).toBe('{"type":"commonjs"}');
   });
+
+  it('distinguishes forbidden writes during import and validation from missing startup data', async () => {
+    const { linked, fsm, gears, source } = await bundle();
+    const fs = "import { writeFileSync } from 'node:fs';\n";
+    const write = `writeFileSync(${JSON.stringify(source)}, 'changed');\n`;
+    const denied = 'forbidden verification side effect';
+    await writeFile(fsm, fs + write + rolelessFsm);
+    expect(await report(1, 'link', linked, fsm)).toContain(denied);
+
+    await writeFile(fsm, rolelessFsm);
+    await writeFile(
+      linked,
+      fs + rolelessLinked.replace('if (options', write + 'if (options'),
+    );
+    const entry = await emitEntryModule({
+      cwd,
+      basename: 'flow',
+      pipeline: 'playbook',
+      gearsPath: gears,
+      textPath: source,
+    });
+    expect(
+      await report(1, 'link', linked, fsm, '--original', source),
+    ).toContain(denied);
+    expect(await report(1, 'entry', entry, fsm)).toContain(denied);
+    expect(await readFile(source, 'utf8')).toBe(rolelessSource(''));
+
+    await writeFile(
+      linked,
+      rolelessLinked.replace(
+        'if (options === undefined) return {};',
+        "if (options === undefined) throw new Error('label required');",
+      ),
+    );
+    await refusal(/unverified: .*label required/, 'entry', entry, fsm);
+  });
+
+  it('reports continuation defects even when state names match diagnostic categories', async () => {
+    const { fsm, gears } = await bundle();
+    await rm(gears);
+    const states = [
+      'cancelled',
+      'canceled',
+      'environment',
+      'unverified',
+      'checker-failed',
+    ];
+    await writeFile(
+      fsm,
+      `import { createMachine } from 'xstate';
+export const flowMachine = createMachine({
+  initial: 'cancelled',
+  states: Object.fromEntries(${JSON.stringify(states)}.map(stateId => [stateId, {
+    meta: { playbook: { stateId } },
+    invoke: {
+      src: 'captain',
+      input: () => ({
+        stateId, sourceItem: 'FLOW-1', prompt: 'Review the outcome.',
+        result: { done: 'Reviewed.', needsBossReply: 'Ask Boss for details.' },
+      }),
+    },
+  }])),
+});`,
+    );
+    const findings = await report(1, 'fsm', fsm);
+    for (const state of states)
+      expect(findings).toContain(state + ': invoke.input does not carry');
+  });
+
+  it.each(['fsm', 'link'])(
+    'refuses a dependency with declarations but no JavaScript during %s verification',
+    async (operation) => {
+      const { fsm, linked } = await bundle();
+      const pkg = join(cwd, 'node_modules', 'probe-adapter');
+      await mkdir(pkg, { recursive: true });
+      await writeFile(
+        join(pkg, 'package.json'),
+        '{"type":"module","types":"index.d.ts","main":"index.js"}',
+      );
+      await writeFile(join(pkg, 'index.d.ts'), 'export const version: string;');
+      await writeFile(
+        operation === 'fsm' ? fsm : linked,
+        "export { version } from 'probe-adapter';\n" +
+          (operation === 'fsm' ? rolelessFsm : rolelessLinked),
+      );
+      const args = operation === 'fsm' ? [fsm] : [linked, fsm];
+      await refusal(/probe-adapter/, operation, ...args);
+    },
+  );
 
   it('keeps a bounded UTF-8 report through Playbook scripts and sends all findings to stderr', async () => {
     const path = join(cwd, "角色 '一'.md");

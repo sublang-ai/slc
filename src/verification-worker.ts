@@ -8,12 +8,45 @@ import {
 } from 'node:module';
 import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { CheckRuntime } from './verify-typescript.js';
+import type { RuntimePaths } from './verify-typescript.js';
 import type { EntryRequirements } from './entry-options.js';
-import { messageOf } from './errors.js';
+import { CompilerEnvironmentError, errorCode, messageOf } from './errors.js';
 
 let controllerEvidence: string | undefined;
 const information: string[] = [];
+// Each worker checks one job. Record operational failures where their cause
+// is known. A conformance finding can start with any user-supplied state id.
+const faults: string[] = [];
+function fault(reason: string) {
+  faults.push(reason);
+  return reason;
+}
+
+function failure(
+  context: string,
+  error: unknown,
+  otherwise: 'artifact' | 'unverified' = 'artifact',
+) {
+  if (error instanceof CompilerEnvironmentError) return fault(messageOf(error));
+  const detail = `${context}: ${messageOf(error)}`;
+  const code = errorCode(error);
+  if (code === 'ERR_ACCESS_DENIED' && otherwise === 'unverified')
+    return messageOf(error);
+  if (
+    [
+      'ERR_MODULE_NOT_FOUND',
+      'MODULE_NOT_FOUND',
+      'ERR_PACKAGE_IMPORT_NOT_DEFINED',
+      'ERR_PACKAGE_PATH_NOT_EXPORTED',
+      'ENOENT',
+    ].includes(code)
+  )
+    return fault(`environment: ${detail}`);
+  return otherwise === 'unverified'
+    ? fault(`unverified: ${detail}`)
+    : `artifact: ${detail}`;
+}
+
 const onAdvisory = (finding: string) => information.push(finding);
 const observations: Record<string, unknown>[] = [];
 const observe = (operation: string, status: string, detail?: unknown) =>
@@ -28,8 +61,12 @@ const observe = (operation: string, status: string, detail?: unknown) =>
 async function check(
   job: string,
   args: unknown[],
-  runtime?: CheckRuntime,
+  selectedRuntime?: RuntimePaths,
 ): Promise<readonly string[]> {
+  const runtime = selectedRuntime && {
+    ...selectedRuntime,
+    onEnvironment: fault,
+  };
   const target =
     args[['fsm', 'linked', 'entry', 'lifecycle'].includes(job) ? 1 : 0];
   if (typeof target === 'string' && job !== 'types') {
@@ -46,7 +83,9 @@ async function check(
       });
     } catch (error) {
       return [
-        `environment: cannot bind the artifact's selected XState for checking: ${messageOf(error)}`,
+        fault(
+          `environment: cannot bind the artifact's selected XState for checking: ${messageOf(error)}`,
+        ),
       ];
     }
   }
@@ -80,6 +119,10 @@ async function check(
             definitionsDir,
             fresh,
             onAdvisory,
+            describeFailure: runtime
+              ? (error) =>
+                  failure('FSM conformance could not be checked', error)
+              : undefined,
             record(evidence) {
               controllerEvidence = evidence;
             },
@@ -112,7 +155,7 @@ async function check(
     ...(entry.currentFactory
       ? await checkEntryFactory({ linkedPath, fsmPath })
       : []),
-    ...(await checkEntryOptions({ linkedPath, fsmPath })),
+    ...(await checkEntryOptions({ linkedPath, fsmPath, runtime })),
   ];
   if (job === 'entry')
     return entryFindings(...(args as [string, string, EntryRequirements]));
@@ -150,13 +193,23 @@ async function check(
         findMachineConfig(await loadFsmModule(fsmPath));
       } catch (error) {
         return [
-          `unverified: cannot inspect the selected FSM ${fsmPath}: ${messageOf(error)}`,
+          failure(
+            `cannot inspect the selected FSM ${fsmPath}`,
+            error,
+            'unverified',
+          ),
         ];
       }
     }
     return [
       ...types,
-      ...(await checkLinkedModuleContract({ linkedPath, fsmPath })),
+      ...(await checkLinkedModuleContract({
+        linkedPath,
+        fsmPath,
+        describeLoadFailure: runtime
+          ? (error) => failure('linked module could not be imported', error)
+          : undefined,
+      })),
       ...(entry ? await entryFindings(linkedPath, fsmPath, entry) : []),
     ];
   }
@@ -167,8 +220,15 @@ async function check(
     if (types.length) return types;
     try {
       const denyNetwork = () => {
-        throw new Error(
-          'initialization attempted forbidden external-service mutation',
+        throw Object.assign(
+          new Error(
+            'initialization attempted forbidden external-service mutation',
+          ),
+          {
+            code: 'ERR_ACCESS_DENIED',
+            permission: 'Network',
+            resource: entryPath,
+          },
         );
       };
       for (const [module, names] of [
@@ -205,7 +265,11 @@ async function check(
         observe('validateOptions', 'passed', options);
       } catch (error) {
         return [
-          `unverified: safe initialization needs a source-permitted startup option fixture: ${messageOf(error)}`,
+          failure(
+            'safe initialization needs a source-permitted startup option fixture',
+            error,
+            'unverified',
+          ),
         ];
       }
       const effects: string[] = [];
@@ -265,13 +329,7 @@ async function check(
       return [];
     } catch (error) {
       observe('lifecycle', 'failed', messageOf(error));
-      const code =
-        error && typeof error === 'object' && 'code' in error
-          ? String(error.code)
-          : '';
-      return [
-        `${/MODULE_NOT_FOUND|ENOENT/.test(code) ? 'environment' : 'artifact'}: entry lifecycle failed: ${messageOf(error)}`,
-      ];
+      return [failure('entry lifecycle failed', error)];
     }
   }
   throw new Error(`unknown isolated check ${job}`);
@@ -291,7 +349,7 @@ if (sendReport) {
       job: string;
       args: unknown[];
       token: string;
-      runtime?: CheckRuntime;
+      runtime?: RuntimePaths;
     }) => {
       const { job, args, token } = message;
       delete (message as Partial<typeof message>).token;
@@ -302,6 +360,7 @@ if (sendReport) {
           token,
           status: 'completed',
           findings,
+          faults,
           information,
           observations,
           controllerEvidence,
@@ -310,16 +369,21 @@ if (sendReport) {
         try {
           if (!process.permission || process.permission.has('net')) {
             complete([
-              'environment: checker requires native denied-network permissions',
+              fault(
+                'environment: checker requires native denied-network permissions',
+              ),
             ]);
             return;
           }
           complete(await check(job, args, message.runtime));
         } catch (error) {
+          const detail = messageOf(error);
           complete([
-            messageOf(error).startsWith('environment:')
-              ? messageOf(error)
-              : `checker-failed: ${messageOf(error)}`,
+            fault(
+              detail.startsWith('environment:')
+                ? detail
+                : `checker-failed: ${detail}`,
+            ),
           ]);
         }
       })();

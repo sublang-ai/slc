@@ -7,8 +7,9 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { messageOf } from './errors.js';
+import { errorCode, messageOf } from './errors.js';
 import {
+  type CheckRuntime,
   checkFsmTypeScript,
   checkPreparedTypeScript,
 } from './verify-typescript.js';
@@ -146,6 +147,7 @@ function plainJson(value: unknown, active = new Set<object>()): boolean {
 export async function checkEntryOptions(opts: {
   linkedPath: string;
   fsmPath: string;
+  runtime?: CheckRuntime;
   signal?: AbortSignal;
 }): Promise<string[]> {
   if (!existsSync(opts.linkedPath)) return []; // The generic target check owns absence.
@@ -166,7 +168,9 @@ export async function checkEntryOptions(opts: {
     let returned: unknown;
     try {
       returned = validate(value);
-    } catch {
+    } catch (error) {
+      if (errorCode(error) === 'ERR_ACCESS_DENIED')
+        findings.add(`entry options contract: ${messageOf(error)}`);
       continue;
     } // A real required option may be absent from either empty probe.
     if (
@@ -197,10 +201,12 @@ export async function checkEntryOptions(opts: {
       witness,
       `import factory, { validateOptions } from ${JSON.stringify(resolve(opts.linkedPath))};\ntype Input = NonNullable<Parameters<typeof factory>[0]>;\nexport const validate: (value: unknown) => Input = validateOptions;\n`,
     );
-    const typed = await checkFsmTypeScript(witness, opts.signal, [
-      opts.linkedPath,
-      opts.fsmPath,
-    ]);
+    const typed = await checkFsmTypeScript(
+      witness,
+      opts.signal,
+      [opts.linkedPath, opts.fsmPath],
+      opts.runtime,
+    );
     for (const finding of typed)
       findings.add(`entry options contract: ${finding}`);
   } finally {

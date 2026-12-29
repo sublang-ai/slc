@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
-import type { CheckRuntime } from './verify-typescript.js';
+import type { RuntimePaths } from './verify-typescript.js';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -15,13 +15,16 @@ export async function isolatedCheck(
   signal?: AbortSignal,
   recordControllerEvidence?: (evidence: string) => void,
   onAdvisory?: (finding: string) => void,
-  runtime?: CheckRuntime,
+  runtime?: RuntimePaths,
+  onFault?: (finding: string) => void,
 ): Promise<string[]> {
   signal?.throwIfAborted();
-  if (!process.allowedNodeEnvironmentFlags.has('--allow-net'))
-    return [
-      'environment: compiler verification requires Node >=25.5.0 with native network permissions; upgrade Node before compiling',
-    ];
+  if (!process.allowedNodeEnvironmentFlags.has('--allow-net')) {
+    const reason =
+      'environment: compiler verification requires Node >=25.5.0 with native network permissions; upgrade Node before compiling';
+    onFault?.(reason);
+    return [reason];
+  }
   const built = new URL('./verification-worker.js', import.meta.url),
     workerUrl = existsSync(built)
       ? built
@@ -90,6 +93,8 @@ export async function isolatedCheck(
           value.status !== 'completed' ||
           !Array.isArray(value.findings) ||
           !value.findings.every((finding) => typeof finding === 'string') ||
+          !Array.isArray(value.faults) ||
+          !value.faults.every((fault) => typeof fault === 'string') ||
           !Array.isArray(value.information) ||
           !value.information.every((finding) => typeof finding === 'string') ||
           !Array.isArray(value.observations)
@@ -119,6 +124,7 @@ export async function isolatedCheck(
         }
         if (settled) return;
         try {
+          for (const fault of value.faults) onFault?.(fault);
           for (const finding of information) onAdvisory?.(finding);
           if (!findings.length && typeof value.controllerEvidence === 'string')
             recordControllerEvidence?.(value.controllerEvidence);

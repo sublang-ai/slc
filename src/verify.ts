@@ -5156,7 +5156,7 @@ interface LinkedPromptContract {
   /** False when no linked module sits beside the FSM. */
   present: boolean;
   /** Present when a linked module exists but could not be imported. */
-  loadError?: string;
+  loadError?: { cause: unknown };
   composers: ComposerInspection[];
 }
 
@@ -5214,7 +5214,7 @@ async function inspectLinkedPromptContract(opts: {
       fsmPath: opts.fsmPath,
     })) as typeof linked;
   } catch (error) {
-    return withoutModule({ loadError: messageOf(error) });
+    return withoutModule({ loadError: { cause: error } });
   }
 
   const resolution = resolveArtifactSchemaForVerification({
@@ -5277,6 +5277,7 @@ async function inspectLinkedPromptContract(opts: {
 export async function checkLinkedModuleContract(opts: {
   linkedPath: string;
   fsmPath: string;
+  describeLoadFailure?: (error: unknown) => string;
 }): Promise<string[]> {
   if (!existsSync(opts.linkedPath) || !existsSync(opts.fsmPath)) return [];
   let config: MachineConfigLike;
@@ -5294,7 +5295,11 @@ export async function checkLinkedModuleContract(opts: {
   });
   const findings = [...contract.schemaFindings];
   if (contract.loadError !== undefined) {
-    findings.push(`linked module could not be imported: ${contract.loadError}`);
+    const { cause } = contract.loadError;
+    findings.push(
+      opts.describeLoadFailure?.(cause) ??
+        `linked module could not be imported: ${messageOf(cause)}`,
+    );
     return findings;
   }
   // A module exposing no matching composer degrades exactly as emission does
@@ -5356,7 +5361,7 @@ export async function emitPromptContractTest(opts: {
 
   if (contract.loadError !== undefined) {
     diagnostics.push(
-      `prompt contract: linked module could not be imported (${contract.loadError}); composition checks not emitted`,
+      `prompt contract: linked module could not be imported (${messageOf(contract.loadError.cause)}); composition checks not emitted`,
     );
   }
   const substitutions: {

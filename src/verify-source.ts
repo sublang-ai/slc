@@ -503,17 +503,21 @@ function sourceMilestones(lines: readonly string[]): {
  * may repair a Source, so these are refused before one runs.
  */
 export function checkSourceForm(sourceText: string): string[] {
+  return inspectSourceForm(sourceText).findings;
+}
+
+function inspectSourceForm(sourceText: string) {
   const lines = sourceText.split(LINE_BOUNDARY);
   const findings = [
     ...commandFormFindings(lines),
     ...sourceMilestones(lines).findings,
   ];
   try {
-    sourcePromptFragments(sourceText);
+    return { findings, fragments: sourcePromptFragments(sourceText) };
   } catch (error) {
     findings.push((error as Error).message);
+    return { findings };
   }
-  return findings;
 }
 
 /** What a normalized text changes in the commands its raw Source states (phase-execution-79). */
@@ -1230,7 +1234,7 @@ function milestoneFindings(
  * rule inapplicable: narrative deliberately leaves prompt wording to the
  * compiler and semantic review, including an invented whole item (DR-055).
  *
- * @throws {Error} when the Source's instruction fence is never closed.
+ * An unreadable fragment boundary leaves only the Source-form findings.
  */
 export function checkSourceGearsContract(
   sourceText: string,
@@ -1238,14 +1242,14 @@ export function checkSourceGearsContract(
 ): string[] {
   // A script item carries a stated command and nothing else, so the rules of
   // prompts and their fragments leave both out.
-  const fragments = sourcePromptFragments(sourceText).filter(
-    ({ kind }) => kind !== 'command',
-  );
+  const source = inspectSourceForm(sourceText);
+  if (!source.fragments) return source.findings;
+  const fragments = source.fragments.filter(({ kind }) => kind !== 'command');
   const items = parseGearsContract(gearsText);
   const prompted = items.filter(({ script }) => !script);
   const lines = sourceText.split(LINE_BOUNDARY);
   const findings = [
-    ...checkSourceForm(sourceText),
+    ...source.findings,
     ...commandFindings(lines, items),
     ...milestoneFindings(lines, gearsText, items),
   ];

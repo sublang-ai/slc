@@ -1811,14 +1811,14 @@ async function controllerContractForFsm(
   if (definitionsDir === undefined && linkTarget !== undefined) {
     const owner = await owningPlaybookPackage(linkTarget);
     if (!owner)
-      throw new Error(
+      throw new CompilerEnvironmentError(
         `environment: cannot locate gears2fsm.md and link.md for ${linkTarget}. Supply --definitions with a compatible definition pair and checker.`,
       );
     definitionsDir = join(owner.root, 'slc');
   }
   if (fresh) {
     if (definitionsDir === undefined)
-      throw new Error(
+      throw new CompilerEnvironmentError(
         'environment: cannot locate gears2fsm.md and link.md for this producer. Supply a compatible definition pair and checker.',
       );
     return resolveDefinitionControllerContract(definitionsDir);
@@ -1837,6 +1837,7 @@ export async function fsmConformanceFindings(
     fresh?: boolean;
     record?: (evidence: string) => void;
     onAdvisory?: (finding: string) => void;
+    describeFailure?: (error: unknown) => string;
   } = {},
 ): Promise<readonly string[]> {
   signal?.throwIfAborted();
@@ -1892,6 +1893,7 @@ export async function fsmConformanceFindings(
     return result;
   } catch (error) {
     signal?.throwIfAborted();
+    if (contract.describeFailure) return [contract.describeFailure(error)];
     if (messageOf(error).startsWith('environment:')) return [messageOf(error)];
     return [`FSM conformance could not be checked: ${messageOf(error)}`];
   }
