@@ -32,7 +32,7 @@ The slc command shall reserve the pipeline name `slc` for the meta-pipeline that
 
 #### self-hosting-6
 
-When resolving public compilation through `slc playbook` or `slc playbook.<phase>`, the slc command shall use the public compiler host [[compiler-playbooks-5](compiler-playbooks.md#compiler-playbooks-5)] with the selected peer’s transformation definitions and helpers and SLC’s normalization definition [[standalone-compilation-3](standalone-compilation.md#standalone-compilation-3)], independently of directory search, meta-pipeline artifacts and pins ([DR-078](../decisions/078-public-compiler-playbooks.md)).
+When preparing a public pipeline or phase for the SLC launcher [[compiler-playbooks-5](compiler-playbooks.md#compiler-playbooks-5)] or for a root or child call from another host [[compiler-playbooks-6](compiler-playbooks.md#compiler-playbooks-6)], SLC shall use the selected peer’s transformation definitions and helpers and SLC’s normalization definition [[standalone-compilation-3](standalone-compilation.md#standalone-compilation-3)], independently of directory search, meta-pipeline artifacts and pins ([DR-078](../decisions/078-public-compiler-playbooks.md)).
 
 #### self-hosting-9
 
@@ -45,12 +45,13 @@ When resolving the reserved `slc` pipeline reference, the slc command shall use 
 
 #### self-hosting-13
 
-When a full invocation carries no `--link`, the slc command shall apply the pipeline's required link behavior ([DR-014](../decisions/014-cwd-output-invocation-defaults-entry-emission.md), [[pipeline-13](pipeline.md#pipeline-13)]):
+When selecting a runtime without an explicit runtime path, SLC shall apply the following defaults ([DR-014](../decisions/014-cwd-output-invocation-defaults-entry-emission.md), [DR-078](../decisions/078-public-compiler-playbooks.md)):
 
-| Pipeline | Required link behavior |
+| Invocation | Default |
 | --- | --- |
-| `playbook` | Supply `src/runtime.ts` from the single selected compatible Playbook runtime, also used for its transformation definitions, generated imports and checks [[standalone-compilation-3](standalone-compilation.md#standalone-compilation-3)], as the default link target and run the full-link form against it. |
-| Reserved `slc` or any other pipeline | Infer no default link target; require an explicit `--link` before running the full-link form. |
+| `slc-compile`, `slc-gears2fsm` or `slc-link` with `runtime` omitted in a root or child request [[compiler-playbooks-6](compiler-playbooks.md#compiler-playbooks-6)], including requests from the SLC launcher [[compiler-playbooks-5](compiler-playbooks.md#compiler-playbooks-5)] | Use `src/runtime.ts` from the selected compatible Playbook installation [[standalone-compilation-3](standalone-compilation.md#standalone-compilation-3)] for FSM production and linking as applicable. The pipeline still links [[compiler-playbooks-2](compiler-playbooks.md#compiler-playbooks-2)]. |
+| `slc playbook <source> --complete` without `--link` | Check the retained link against the same installed default [[standalone-compilation-3](standalone-compilation.md#standalone-compilation-3)]. |
+| Full directory pipeline, including the reserved `slc`, without `--link` | Infer no target and stop at the compile-chain output [[pipeline-13](pipeline.md#pipeline-13)]. |
 
 ### Playbook format
 
@@ -147,7 +148,7 @@ Where a fixture reserves an `slc` pipeline that chains `text2gears` and `gears2f
 
 | Case | Required outcome |
 | --- | --- |
-| Run `slc slc <definition>` and then the same run with an explicit `--link <target>`. | Write the `fsm` object and a `playbook` artifact [[self-hosting-1](#self-hosting-1)] that resolves to a `createPlaybookRuntime` factory [[self-hosting-3](#self-hosting-3)] at their canonical locations under the working directory. |
+| Run `slc slc <definition>` and then the same run with an explicit `--link <target>`. | Stop at the canonical `fsm` object on the first run [[self-hosting-13](#self-hosting-13)] and produce the canonical `playbook` artifact on the second [[self-hosting-1](#self-hosting-1)]. Verify that the artifact resolves to a `createPlaybookRuntime` factory [[self-hosting-3](#self-hosting-3)]. |
 | The `slc` reference itself does not resolve. | Fail the run [[self-hosting-2](#self-hosting-2)]. |
 
 #### self-hosting-5
@@ -183,12 +184,13 @@ Where the `playbook` pipeline can produce a full-link linked artifact, when entr
 
 #### self-hosting-10
 
-When the integration suite runs `slc slc`, `slc playbook` and a named public phase against each search-root fixture, it shall verify the resolution matrix:
+When the integration suite runs `slc slc` and exercises the public pipeline and individual phases through the CLI and another Playbook host against each search-root fixture, it shall verify the resolution matrix:
 
 | Search-root fixture | Reserved pipeline | Public full and named runs |
 | --- | --- | --- |
 | A vendored `playbook` directory with a stale phase pin | Resolve the vendor and refuse the stale pinned phase [[self-hosting-9](#self-hosting-9)]. | Use the public playbooks and installed peer independently of the vendor and pin [[self-hosting-6](#self-hosting-6)]. |
-| No `playbook` directory | Use the installed peer’s meta-pipeline definitions [[self-hosting-9](#self-hosting-9)]. | Use the same public host and peer as before [[self-hosting-6](#self-hosting-6)]. |
+| No `playbook` directory | Use the installed peer’s meta-pipeline definitions [[self-hosting-9](#self-hosting-9)]. | Use the same installed definitions and helpers as before [[self-hosting-6](#self-hosting-6)]. |
+| A vendor with a different runtime | Use the vendor’s definitions [[self-hosting-9](#self-hosting-9)]. | With no runtime override, verify the installed runtime for the pipeline’s nested FSM and link calls, direct host calls to both phases and retained completion [[self-hosting-13](#self-hosting-13)]. Verify the installed definitions and helpers and SLC normalization throughout transformation [[self-hosting-6](#self-hosting-6)]. |
 
 ### Artifact-owned option acceptance
 

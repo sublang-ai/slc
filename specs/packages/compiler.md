@@ -13,7 +13,7 @@ Essential project-specific reference: `slc`, this project's compiler CLI.
 
 ### compiler-1
 
-When the user runs a pipeline on a source, the slc command shall transform the source through the public workflow for `playbook` [[compiler-playbooks-2](compiler-playbooks.md#compiler-playbooks-2)] or the inferred phase order for a directory pipeline [[pipeline-4](pipeline.md#pipeline-4)] and produce the pipeline output, leaving each non-final phase's result as an inspectable intermediate [[pipeline-8](pipeline.md#pipeline-8)] in the invocation working directory's artifact directory [[pipeline-7](pipeline.md#pipeline-7)], so compiling from another directory never rewrites artifacts committed beside the source ([DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md), [DR-014](../decisions/014-cwd-output-invocation-defaults-entry-emission.md)).
+When a pipeline run on a source succeeds, the slc command shall transform the source through the public workflow for `playbook` [[compiler-playbooks-2](compiler-playbooks.md#compiler-playbooks-2)] or the inferred phase order for a directory pipeline [[pipeline-4](pipeline.md#pipeline-4)] and produce the pipeline output, leaving each non-final phase's result as an inspectable intermediate [[pipeline-8](pipeline.md#pipeline-8)] in the invocation working directory's artifact directory [[pipeline-7](pipeline.md#pipeline-7)], so compiling from another directory never rewrites artifacts committed beside the source ([DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md), [DR-014](../decisions/014-cwd-output-invocation-defaults-entry-emission.md)).
 
 ### compiler-2
 
@@ -21,7 +21,7 @@ The slc command shall let the user run the whole pipeline or a single named phas
 
 ### compiler-3
 
-When the user supplies an output-path override, the slc command shall write the final pipeline output [[pipeline-8](pipeline.md#pipeline-8)] or linked output [[pipeline-15](pipeline.md#pipeline-15)], [[pipeline-18](pipeline.md#pipeline-18)] to that path while leaving intermediates at their default locations ([DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md)).
+Where the user supplies an output-path override, when the pipeline succeeds, the slc command shall write the final pipeline output [[pipeline-8](pipeline.md#pipeline-8)] or linked output [[pipeline-15](pipeline.md#pipeline-15)], [[pipeline-18](pipeline.md#pipeline-18)] to that path while leaving intermediates at their default locations ([DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md)).
 
 ### compiler-4
 
@@ -49,16 +49,16 @@ Where a directory pipeline has an independent Reviewer configured, when a phase 
 
 ### compiler-11
 
-Where the run has not requested source clarification [[clarification-4](clarification.md#clarification-4)], when public `runSlc` returns a failure, SLC shall determine its optional `cause` as follows:
+Where the run has not requested source clarification [[clarification-4](clarification.md#clarification-4)], when reporting a failure in a public compiler playbook’s finalized report [[compiler-playbooks-7](compiler-playbooks.md#compiler-playbooks-7)] or a `runSlc` result, SLC shall determine the optional `cause` from the following evidence, preserving the established cause across child, parent and launcher results [[compiler-playbooks-15](compiler-playbooks.md#compiler-playbooks-15)]:
 
 | Evidence | Public `cause` |
 | --- | --- |
-| Established compiler-owned check failure [[verification-73](verification.md#verification-73)] | Preserve the check's refusal and category. If the subsequent protected-input audit cannot finish, append its error to the original diagnostic. If a required check would otherwise pass, an incomplete audit gives `checker-failed`, or `canceled` when the caller aborted. A post-execution target contract violation [[phase-execution-4](phase-execution.md#phase-execution-4)] or protected-input violation [[phase-execution-6](phase-execution.md#phase-execution-6)] gives `artifact`, with an observed protected-input change taking precedence even when another protected path cannot be inspected. |
-| Actual cancellation through the caller's signal | `canceled`. An agent-call stall watchdog [[phase-execution-36](phase-execution.md#phase-execution-36)] and cancellation-like prose alone do not establish caller cancellation. |
+| Established compiler-owned check failure [[verification-73](verification.md#verification-73)] | Preserve the check's refusal and category. If the subsequent protected-input audit cannot finish, append its error to the original diagnostic. If a required check would otherwise pass, an incomplete audit gives `checker-failed`, or `canceled` when the caller aborted. A post-execution target contract violation in a directory phase [[phase-execution-4](phase-execution.md#phase-execution-4)] or a public candidate [[compiler-playbooks-9](compiler-playbooks.md#compiler-playbooks-9)] or protected-input violation [[phase-execution-6](phase-execution.md#phase-execution-6)] gives `artifact`, with an observed protected-input change taking precedence even when another protected path cannot be inspected. |
+| Actual cancellation through the caller's signal | `canceled`. A directory agent-call stall watchdog [[phase-execution-36](phase-execution.md#phase-execution-36)] and cancellation-like prose alone do not establish caller cancellation. |
 | An adapter reports an authentication or access rejection (including 401 or 403), rate or quota refusal (including 429), proxy refusal or workspace-routing failure on the failed call, or the compiler receives a `CompilerEnvironmentError`, including one thrown by the executor or by preflight of the compiler-owned TypeScript/Node tools or selected SDK/native runtime [[verification-83](verification.md#verification-83)] | `environment`. The first matching adapter refusal supplies the evidence even if a later error on that call is generic. Agent output, Reviewer verdicts, runtime telemetry and executor diagnostics alone cannot establish a transport refusal. |
 | Ordinary invocation, pipeline, or executor failure, an agent's `BLOCKED` report [[phase-execution-7](phase-execution.md#phase-execution-7)], or I/O that prevents inspection of an output, protected input or definition directory after execution [[phase-execution-39](phase-execution.md#phase-execution-39)] | Absent without independent evidence for a cause, subject to the managed Playbook exception below. |
-| The reserved `playbook` full, full-link, named phase, direct-link, or completion invocation returns a failure without a cause after its workflow environment has been prepared [[standalone-compilation-1](standalone-compilation.md#standalone-compilation-1)], [[standalone-compilation-2](standalone-compilation.md#standalone-compilation-2)] | `canceled` if the caller aborted and otherwise `artifact`. |
-| An exception reaches the managed Playbook invocation’s failure handler | Report caller cancellation as `canceled`. Otherwise report `environment` for an exception before workflow environment preparation completes, an identified environment dependency failure, or a filesystem error with code `EACCES`, `EPERM`, `EROFS`, `ENOSPC` or `EIO`. Report any other exception after preparation as `checker-failed`. |
+| A public pipeline or phase called by any host, or retained completion, fails without an established cause after its workflow environment has been prepared [[standalone-compilation-1](standalone-compilation.md#standalone-compilation-1)], [[standalone-compilation-2](standalone-compilation.md#standalone-compilation-2)] | `canceled` if the caller aborted and otherwise `artifact`. |
+| An exception reaches the managed Playbook invocation’s failure handler without an established cause | Report caller cancellation as `canceled`. Otherwise report `environment` for an exception before workflow environment preparation completes, an identified environment dependency failure, or a filesystem error with code `EACCES`, `EPERM`, `EROFS`, `ENOSPC` or `EIO`. Report any other exception after preparation as `checker-failed`. |
 
 ### compiler-12
 
@@ -66,7 +66,10 @@ When a prepared managed Playbook attempt fails, SLC shall finalize its invocatio
 
 ### compiler-13
 
-When an FSM check reports informational coverage obligations [[verification-73](verification.md#verification-73)], `runSlc` shall retain each distinct obligation for each FSM in invocation diagnostics and in the `coverageInformation` array of `fsm` and `finding` records without changing the run's outcome.
+When an FSM check reports informational coverage obligations [[verification-73](verification.md#verification-73)], SLC shall retain each distinct obligation per FSM in both diagnostics and a `coverageInformation` array of `fsm` and `finding` records without changing the outcome, in each applicable result:
+
+- The phase’s finalized report and the enclosing pipeline’s report [[compiler-playbooks-7](compiler-playbooks.md#compiler-playbooks-7)], including obligations from child calls.
+- The `runSlc` result for a public invocation [[compiler-playbooks-15](compiler-playbooks.md#compiler-playbooks-15)], retained completion or a directory pipeline.
 
 ### compiler-14
 
@@ -80,13 +83,13 @@ When the integration suite compiles a raw workflow through the CLI and a named p
 
 ### compiler-10
 
-When exercising directory pipelines, public compiler playbooks and agentless `--complete` through the CLI and `runSlc`, the integration and system suite shall verify the following cases:
+When exercising directory pipelines, public compiler playbooks and agentless `--complete` through the CLI and `runSlc`, and public entries through another host, the integration and system suite shall verify the following cases:
 
 | Case | Required outcome |
 | --- | --- |
-| Full run | Ordered phases produce the final output and inspectable intermediates in the invocation working directory without rewriting artifacts committed beside the source [[compiler-1](#compiler-1)]. |
+| Successful full run | Ordered phases produce the final output and inspectable intermediates in the invocation working directory without rewriting artifacts committed beside the source [[compiler-1](#compiler-1)]. |
 | Invocation forms | Whole-pipeline, single-phase, direct-link, and full-link runs retain the same canonical artifact roles and locations [[compiler-2](#compiler-2)]. |
-| Output override | `-o` relocates only the final pipeline or linked output and leaves intermediates at their canonical locations [[compiler-3](#compiler-3)]. |
+| Successful output override | `-o` relocates only the final pipeline or linked output and leaves intermediates at their canonical locations [[compiler-3](#compiler-3)]. |
 | Failure | Rejected invocations and pipelines and failed phases stop with the original diagnostic, name the phase and target when applicable, and preserve inputs and definitions [[compiler-4](#compiler-4)]. Public `runSlc` returns no outputs or cause for an unresolved custom pipeline, conflicting phase extensions, or an ordinary first-phase executor error [[compiler-11](#compiler-11)]. The two invalid pipelines make zero executor calls [[compiler-4](#compiler-4)]. |
 | Failure evidence | On a custom pipeline, stall or interruption text, a `BLOCKED` report, and a malformed review verdict whose Reviewer or Coder text quotes a provider refusal leave the cause absent. A post-execution permission error on the target or definitions directory also leaves the cause absent. A missing output or an observed source edit, including an edit while the definitions directory is unreadable, gives `artifact` [[compiler-11](#compiler-11)]. |
 | Environment evidence | An adapter reporting a provider refusal and a one-sided controller definition pair detected after the Coder each give `environment`. Running the checked-in `text2gears` pin through `slc slc.text2gears` with a refusing adapter returns `environment` [[compiler-11](#compiler-11)] and preserves the provider message in the compiled-runtime diagnostic [[compiler-4](#compiler-4)]. An adapter refusal followed by a generic error and a generic terminal summary on the same failed call retains `environment` and the refusal message [[compiler-11](#compiler-11)]. On an interpreted custom pipeline and a pinned directory phase, an unavailable selected SDK/native runtime gives `environment`, identifies the dependency and remedy, and makes zero provider calls [[compiler-11](#compiler-11)]. |
@@ -94,6 +97,7 @@ When exercising directory pipelines, public compiler playbooks and agentless `--
 | Incomplete protected-input audit | Introduce a protected-path permission error after post-link checking and retained completion checking. An established refusal keeps its original findings and category alongside the audit error. A check that would pass fails closed on the audit error. A separate observed mutation gives `artifact` [[compiler-11](#compiler-11)]. |
 | Interrupted verification | A custom producer acceptance check interrupted by the caller reports `canceled`. A checker exit before a complete report produces `checker-failed`, one execution call and no accepted output on both the reviewed Coder and custom producer paths [[compiler-11](#compiler-11)], with the worker exit diagnostic [[compiler-4](#compiler-4)]. A checker exception in post-link verification or agentless `--complete` revalidation produces `checker-failed` [[compiler-11](#compiler-11)] with the phase, target and original error [[compiler-4](#compiler-4)]. A concurrent protected-input change takes precedence as `artifact` [[compiler-11](#compiler-11)]. |
 | Informational FSM coverage | A path-dependent obligation appears in invocation diagnostics and in the structured result while an otherwise valid invocation succeeds and emits outputs [[compiler-13](#compiler-13)]. Combining it with a demonstrated artifact defect preserves both forms of the information and the `artifact` cause [[compiler-13](#compiler-13)] [[compiler-11](#compiler-11)]. |
+| Direct and nested host calls | Repeat the same informational obligation in FSM production and link checks. Verify one record per FSM and finding and a diagnostic in each applicable phase report, pipeline report and equivalent `runSlc` result on success and refusal [[compiler-13](#compiler-13)]. Verify that a child check refusal preserves its `artifact` cause and a provider refusal its `environment` cause through each level [[compiler-11](#compiler-11)]. |
 | Directory agent execution | Each selected transformation is performed by a coding agent from the authoritative phase definition without user-supplied transformation code [[compiler-5](#compiler-5)]. |
 | Directory pin currency | A pin is current before Reuse or execution, a selected current artifact executes without interpretation, and a stale, malformed, or unreadable pin fails closed with a diagnostic [[compiler-6](#compiler-6)]. |
 | Normalization | Explicit and raw-source normalization runs first, preserves meaning, order, and language within the stated limits, supplies the normalized entry source, and leaves the raw input unchanged [[compiler-7](#compiler-7)]. |

@@ -72,7 +72,9 @@ When environment preparation or validation fails, SLC shall report the workflow 
 
 Where preflight permits safe writes to the artifact directory, when a managed compilation is attempted, SLC shall retain an invocation record under `<art-dir>/.slc/attempts/<unique-id>/` sufficient to trace its execution without provider credentials:
 
-- original argv and effective non-secret Playbook configuration where used [[compiler-playbooks-4](compiler-playbooks.md#compiler-playbooks-4)], compiler/target identities and resolved Agent SDK/native-runtime versions where exposed by Cligent, source and semantic-input snapshots or retained content-addressed copies, with a snapshot of the file a pass run alone names with `--upstream` [[pipeline-45](pipeline.md#pipeline-45)];
+- original argv where supplied. For public workflows the registry passes the exact request, any launcher arguments and the effective non-secret configuration [[compiler-playbooks-16](compiler-playbooks.md#compiler-playbooks-16)] to `slc check env` [[cli-56](cli.md#cli-56)] for recording. A host call without compiler arguments records no invented argv.
+- compiler/target identities and resolved Agent SDK/native-runtime versions where exposed by Cligent, source and semantic-input snapshots or retained content-addressed copies, with a snapshot of the file a pass run alone names with `--upstream` [[pipeline-45](pipeline.md#pipeline-45)];
+- digest-checked copies of accepted child products and their receipts for recovery after a pipeline failure [[compiler-playbooks-11](compiler-playbooks.md#compiler-playbooks-11)],
 - ordered phase and check records with input/output paths and digests, executed commands or public API operation names and non-secret parameters, start/end timestamps, elapsed monotonic duration, exit status or structured outcome, and captured stdout/stderr;
 - separate executed, repaired-internally, blocked, failed, and canceled outcomes, including each Coder correction and the findings that caused it;
 - checker version and outcome, including any informational FSM coverage obligations [[verification-73](verification.md#verification-73)], and the final manifest or failure diagnostics;
@@ -82,7 +84,7 @@ Where preflight permits safe writes to the artifact directory, when a managed co
 
 ### standalone-compilation-9
 
-Where the packed candidate is installed alone in an isolated global prefix on a supported Node runtime, when the real installed CLI compiles a fresh workflow through the public session host with deterministic agents, the suite shall verify the standalone compilation matrix:
+Where the packed candidate is installed alone in an isolated global prefix on a supported Node runtime, when the integration suite compiles a fresh workflow through the installed CLI, library and public host with deterministic agents, the suite shall verify the standalone compilation matrix:
 
 | Fixture | Assertions |
 | --- | --- |
@@ -90,6 +92,7 @@ Where the packed candidate is installed alone in an isolated global prefix on a 
 | Surrounding project declares compatible, incompatible or missing Playbook/XState dependencies, or no runtime dependency; a separate fixture occupies an internal managed path | The same workflow-owned environment in every surrounding project, without using or changing its dependencies [[standalone-compilation-1](#standalone-compilation-1)], and an occupied-path refusal preserving user content [[standalone-compilation-7](#standalone-compilation-7)]. |
 | Full and named repeats, `--complete`, changed package content/version/root, edited artifacts, removed global target, or legacy record without environment identity | Revalidate, repair compatible links or report an actionable environment refusal. After preparation verify fresh execution even on unchanged input and agentless retained checks only for `--complete` [[standalone-compilation-6](#standalone-compilation-6)]. |
 | Informational FSM coverage during an otherwise successful build | Record the informational obligations with the accepting checker outcome [[standalone-compilation-8](#standalone-compilation-8)] and publish the manifest after the required entry gate passes [[standalone-compilation-5](#standalone-compilation-5)]. |
+| CLI, library and external host invocations | Recover the original arguments where supplied, exact request and effective non-secret settings, with no synthetic argument vector for a host-only call [[standalone-compilation-8](#standalone-compilation-8)]. |
 | Failure and cancellation during generation or checking | Inspectable phase inputs, outputs, timing, commands, corrections and final cause [[standalone-compilation-8](#standalone-compilation-8)], with the prior accepted manifest unchanged or none published on a first attempt [[standalone-compilation-5](#standalone-compilation-5)]. |
 
 ### standalone-compilation-10

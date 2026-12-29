@@ -26,7 +26,7 @@ The pipeline and its phases run as public playbooks under [DR-078](078-public-co
 
 `slc`'s compile output for the `playbook` pipeline is the compile-chain artifacts (the `gears` intermediate and the `fsm` object) and, with linking, the `playbook` linked module — a `createPlaybookRuntime` factory per [DR-005](005-slc-self-hosting-meta-pipeline.md).
 The reference's captain shell, `bin/playbook.js` launcher, and config template are `@sublang/playbook` host-performing infrastructure [[2]]; `slc` does not emit them, and emits only the registry entry ([DR-014](014-cwd-output-invocation-defaults-entry-emission.md)).
-The compilation-correctness verification bundle (see [Verification](#verification-is-deterministic-and-artifact-derived)) is `slc` output, emitted beside the artifacts.
+For eligible invocations [[verification-2](../packages/verification.md#verification-2)] the compiler also emits a verification bundle beside the artifacts.
 
 Performing the produced SDLC workflow itself — hosting the compiled runtime against live Boss and agents — is the Playbook host's role [[2]] and is out of `slc`'s scope.
 
@@ -38,7 +38,9 @@ The rule that the linked format token differ from the object source token ([[pip
 
 ### Verification is deterministic and artifact-derived
 
-`slc` shall generate compilation-correctness tests deterministically from the compiled artifacts — the `gears` source, the `fsm` object, and the linked runtime — with no agent involvement, so every build re-checks faithfulness.
+Every build checks artifact fidelity without an agent.
+A full public build without a linked output override also generates tests deterministically from the GEARS, FSM and linked runtime [[verification-2](../packages/verification.md#verification-2)].
+An explicit linked output skips test generation while retaining the build checks ([DR-014](014-cwd-output-invocation-defaults-entry-emission.md)).
 The invariants, modeled on the reference, are:
 
 - GEARS↔FSM conformance: each action item ([DR-065](065-compiled-gears-as-a-spec-package.md)) maps to one executable working leaf carrying the item's actor kind and verbatim prompt or child-input body; delegated player leaves also carry the player binding, while direct Captain leaves carry none ([DR-011](011-playbook-1-0-captain-contract-adoption.md)), and `needsBossReply` results are present where the definition requires them.
@@ -50,7 +52,7 @@ Verification shall traverse nested and parallel state nodes through their public
 Flat machines shall retain their existing deterministic verification representation so adding structured support does not churn reviewed artifacts that did not change.
 
 The tests verify structural faithfulness of artifacts to source, not domain behavior, and live beside the artifacts under `<basename>.playbook/`.
-A full reserved-pipeline run shall also emit the exact compiled SLC checker module closure under that artifact directory and make every generated test import it relatively, so the tests remain bound to the checker that produced them and run in a destination project without installing SLC.
+A run that generates tests shall also emit the exact compiled SLC checker module closure under that artifact directory and make every generated test import it relatively, so the tests remain bound to the checker that produced them and run in a destination project without installing SLC.
 The closure shall leave `xstate` external, resolved like the compiled FSM's own runtime from the artifact's managed environment ([DR-068](068-standalone-compilation-environment.md)).
 The verification contract is the `verification` spec package.
 

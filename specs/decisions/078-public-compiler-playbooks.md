@@ -58,7 +58,10 @@ An authored failure terminal returns its record on the child error path [[5]], s
 A worker can ask Boss even if its Source never asks for that behavior [[8]].
 A parked or aborted workflow cannot rely on reaching a final script.
 Require an opt-in registry lifecycle for a single invocation, in the shared runtime for both roots and children [[compiler-playbooks-16](../packages/compiler-playbooks.md#compiler-playbooks-16)].
-It opens the attempt and awaits its finalizer on every exit before publishing the result.
+Playbook owns the registry declaration and hook signatures.
+The host opens the attempt and awaits its finalizer on every exit before publishing the result.
+These invocations cannot be saved, restored or adopted.
+An interruption fails the call.
 At this boundary a pending worker question ends the invocation with `clarification-required` instead of waiting for another turn.
 The ordinary question contract and conformance checks still apply inside the machine.
 SLC owns the finalizer, which audits the attempt, publishes only checked products and closes failures without requiring another worker call [[compiler-playbooks-11](../packages/compiler-playbooks.md#compiler-playbooks-11)].
@@ -71,18 +74,22 @@ Keep the vendored definitions, reviewed bundles and pins so the bootstrap still 
 A directory pipeline comes from one complete directory, with no overlay.
 Use a pass for optional format-preserving changes, an owning phase or check for required work, named invocations to insert steps, or a complete alternative directory to replace a chain.
 A directory can travel as companion files of a package entry [[1]] with its parent on the user's search path.
-The preceding compatible release compiles the public Sources, breaking the bootstrap cycle.
+Build the first six workflows with SLC `0.26.0` and the first stable Playbook `23.x` release containing both compiler fixes [[6]] [[7]], locking that exact pair [[compiler-playbooks-1](../packages/compiler-playbooks.md#compiler-playbooks-1)].
+Later builds use the preceding compatible SLC release.
+The host release must also support the noninteractive lifecycle.
 
 ## Consequences
 
 | Change for `slc playbook` users | Reason and migration |
 | --- | --- |
-| Every compile performs the selected phases anew. No Update, Reuse, `up to date` or `--rebuild`. | The workflow has no cross-run scheduler. Rerunning can overwrite edited intermediates. Call the remaining phases explicitly, supply `--upstream` for a standalone prefix pass and use `--complete` for a retained bundle. The managed manifest and invocation evidence still protect the product. |
+| Every compile performs the selected phases anew. No Update, Reuse, `up to date` or `--rebuild`. | The workflow has no cross-run scheduler. A successful rerun can overwrite edited intermediates. |
+| A failed pipeline no longer leaves new intermediates at their normal paths or prints a resume command. | Keep the previous bundle intact. The refusal report lists verified phase products saved with the attempt [[compiler-playbooks-11](../packages/compiler-playbooks.md#compiler-playbooks-11)]. Copy the needed files into a clean workspace, run remaining phases by name (`--upstream` for prefix) and use `--complete` on the canonical bundle. A full rerun starts over. |
+| An explicit `-o` or pipeline `target` also skips generated tests and checker support, even at the canonical link path. | The override requests a checked link without a runnable entry or test bundle [[verification-2](../packages/verification.md#verification-2)]. Omit it to generate the bundle, or use `--complete` once all canonical inputs are present. |
 | No phase pins, interpretation, `pipelinePath` or `SLC_PIPELINE_PATH` override. | Reviewed public entries replace local strategy selection. Compose another playbook to change the chain. |
 | No `slc.config.yaml` discovery or seeding, `--config` or `SLC_*` settings, including `modelDefaults`, Reviewer and legacy coverage settings. | Configure Captain, players and phase bindings in `playbook.config.yaml` or `--with` fragments. Enable review per phase. The CLI rejects obsolete flags and ignores old files and variables. |
 | A first run without `playbook.config.yaml` fails with setup guidance. | Supply a working Captain as well as players. Captain control and adjudication can add model calls and cost. Playbook supplies model defaults. |
 | Phase events remain on stderr, without the 30-second heartbeat guarantee. | SLC relays host progress and no longer times directory executors on this path. |
-| Library configuration changes. | Pass the public invocation options directly to `runSlc`. Keep `buildSlcDeps` and injected phase executors for directory pipelines only. |
+| Library configuration changes. | Pass the public invocation options directly to `runSlc`. Set `SPEX_HOME` to isolate Playbook configuration. Keep `buildSlcDeps` and injected phase executors for directory pipelines only. |
 | Player continuity, native skill discovery and timeouts follow the host. | The directory transport's stall watchdog, fresh Reviewer conversation per call and working-agent skill suppression no longer apply. Bind distinct player ids for separate contexts. |
 | Script execution needs a POSIX `sh`, including on native Windows. | Use a compatible shell such as Git's `sh`. Other hosts also need the matching SLC tool for the deterministic operations. |
 
