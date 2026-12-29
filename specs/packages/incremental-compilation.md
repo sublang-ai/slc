@@ -5,7 +5,8 @@
 
 ## Intent
 
-This package specifies the user-visible incremental behavior and the internal complete-snapshot store, phase identities, selection, update context, and publication mechanics of canonical full compiler runs under [DR-021](../decisions/021-incremental-compilation.md).
+This package specifies the user-visible incremental behavior and the internal complete-snapshot store, phase identities, selection, update context, and publication mechanics of canonical full directory pipeline runs under [DR-021](../decisions/021-incremental-compilation.md).
+The public compiler playbooks of [DR-078](../decisions/078-public-compiler-playbooks.md) are outside this history contract.
 Essential project-specific reference: `slc`, this project's compiler CLI.
 
 ## External Behavior
@@ -14,11 +15,11 @@ Essential project-specific reference: `slc`, this project's compiler CLI.
 
 #### incremental-compilation-1
 
-Where a full invocation [[pipeline-9](pipeline.md#pipeline-9)] or full-link invocation [[pipeline-13](pipeline.md#pipeline-13)] has canonical output [[pipeline-8](pipeline.md#pipeline-8)], [[pipeline-15](pipeline.md#pipeline-15)] and its pipeline is not the reserved `slc` meta-pipeline, when the run succeeds after executing at least one phase, the slc command shall publish one new numbered build under `<art-dir>/.slc/` [[pipeline-7](pipeline.md#pipeline-7)] containing a manifest and verbatim source and phase-output copies [[incremental-compilation-9](#incremental-compilation-9)], with `.slc/latest` committed after the complete build [[incremental-compilation-11](#incremental-compilation-11)], [[incremental-compilation-17](#incremental-compilation-17)].
+Where a full invocation [[pipeline-9](pipeline.md#pipeline-9)] or full-link invocation [[pipeline-13](pipeline.md#pipeline-13)] has canonical output [[pipeline-8](pipeline.md#pipeline-8)], [[pipeline-15](pipeline.md#pipeline-15)] and names a directory pipeline other than the reserved `slc` meta-pipeline, when the run succeeds after executing at least one phase, the slc command shall publish one new numbered build under `<art-dir>/.slc/` [[pipeline-7](pipeline.md#pipeline-7)] containing a manifest and verbatim source and phase-output copies [[incremental-compilation-9](#incremental-compilation-9)], with `.slc/latest` committed after the complete build [[incremental-compilation-11](#incremental-compilation-11)], [[incremental-compilation-17](#incremental-compilation-17)].
 
 #### incremental-compilation-2
 
-While any managed target environment remains validated [[standalone-compilation-6](standalone-compilation.md#standalone-compilation-6)] and a usable active build [[incremental-compilation-10](#incremental-compilation-10)] matches every scheduled phase's current inputs [[incremental-compilation-13](#incremental-compilation-13)], [[incremental-compilation-14](#incremental-compilation-14)] and every live target is readable, when the user repeats the eligible invocation, the slc command shall report `up to date`, invoke no phase executor, preserve live phase outputs including manual refinements, and publish no build.
+While a usable active build [[incremental-compilation-10](#incremental-compilation-10)] matches every scheduled phase's current inputs [[incremental-compilation-13](#incremental-compilation-13)], [[incremental-compilation-14](#incremental-compilation-14)] and every live target is readable, when the user repeats the eligible invocation, the slc command shall report `up to date`, invoke no phase executor, preserve live phase outputs including manual refinements, and publish no build.
 
 #### incremental-compilation-3
 
@@ -45,7 +46,7 @@ While an eligible run has removed its active marker before executor work [[incre
 
 #### incremental-compilation-7
 
-When the user passes `--rebuild` to a canonical full invocation [[pipeline-9](pipeline.md#pipeline-9)] or full-link invocation [[pipeline-13](pipeline.md#pipeline-13)], the slc command shall execute every phase ordinarily without update context [[incremental-compilation-14](#incremental-compilation-14)], retain normal pin validation [[phase-execution-27](phase-execution.md#phase-execution-27)], and publish one complete build only when the invocation succeeds [[incremental-compilation-17](#incremental-compilation-17)].
+When the user passes `--rebuild` to an eligible directory pipeline run [[incremental-compilation-1](#incremental-compilation-1)], whether a full invocation [[pipeline-9](pipeline.md#pipeline-9)] or full-link invocation [[pipeline-13](pipeline.md#pipeline-13)], the slc command shall execute every phase ordinarily without update context [[incremental-compilation-14](#incremental-compilation-14)], retain normal pin validation [[phase-execution-27](phase-execution.md#phase-execution-27)], and publish one complete build only when the invocation succeeds [[incremental-compilation-17](#incremental-compilation-17)].
 
 #### incremental-compilation-8
 

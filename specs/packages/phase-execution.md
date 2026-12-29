@@ -5,6 +5,8 @@
 
 ## Intent
 
+Here a phase runs in a directory pipeline, including the reserved `slc` bootstrap.
+The public compiler playbooks of [DR-078](../decisions/078-public-compiler-playbooks.md) share the checks their contracts cite.
 This package specifies the boundary between generic `slc` mechanics and phase-specific transformation, the generic checks and blocked protocol that guard a phase run, interpreted phase execution by a coding agent, and compiled phase execution through the phase-runner facade with pin-driven strategy selection under [DR-003](../decisions/003-slc-phase-execution.md), [DR-004](../decisions/004-slc-interpreted-phase-execution.md), [DR-005](../decisions/005-slc-self-hosting-meta-pipeline.md), and [DR-007](../decisions/007-slc-phase-artifact-pinning.md).
 The evolving runtime boundary is settled by [DR-010](../decisions/010-playbook-runtime-contract-evolution.md) and its immutable Playbook 1.0 adoption in [DR-011](../decisions/011-playbook-1-0-captain-contract-adoption.md).
 The roleless `current` host boundary follows [DR-024](../decisions/024-playbook-10-schema-3-adoption.md) and [DR-077](../decisions/077-playbook-schema-4-adoption.md).
@@ -77,7 +79,7 @@ When the executing phase reports `BLOCKED` or a generic check fails, the slc com
 
 #### phase-execution-10
 
-The slc command shall be able to execute any phase by interpreting its definition directly, and interpreted execution shall be available for every phase without requiring compilation, an FSM, or linking ([DR-004](../decisions/004-slc-interpreted-phase-execution.md)).
+The slc command shall support direct interpretation of every directory pipeline phase without requiring compilation, an FSM, or linking ([DR-004](../decisions/004-slc-interpreted-phase-execution.md)).
 
 #### phase-execution-11
 
@@ -220,7 +222,7 @@ Where input normalization precedes, as the pipeline's entry step, a compile phas
 
 #### phase-execution-23
 
-Where a phase is executed by a compiled `playbook` artifact, the slc command shall drive it host-side through a stable phase-runner facade — construct the `PlaybookRuntime` the artifact's `createPlaybookRuntime` factory builds [[self-hosting-3](self-hosting.md#self-hosting-3)]; for `legacy`, initialize it directly with exactly `callPlayer`, `callJudge`, `emitStatus`, and `emitTelemetry`; for `session-v1`, initialize it with `{ sessionId, playbookId, ports }` carrying a globally unique id, the selected phase id, and exactly those four traced-session ports; for `composed-v2`, initialize it with a causal root `PlaybookSession` whose root id equals its globally unique session id, playbook id names the selected phase, depth is zero, parent identity is absent, and whose exact six ports additionally include `callCaptain` and `callPlaybook`; for `current`, construct the factory once through the roleless `current` phase-host boundary [[phase-execution-49](#phase-execution-49)] and initialize that same causal root, whose `cwd` additionally names the run's absolute working directory, with exactly the six composed ports; drive one non-interactive `handleBossInput` turn seeded from the phase input under an abort signal; then dispose it — without inferring or retrying another profile or calling optional adoption or control operations ([DR-005](../decisions/005-slc-self-hosting-meta-pipeline.md), [DR-010](../decisions/010-playbook-runtime-contract-evolution.md), [DR-011](../decisions/011-playbook-1-0-captain-contract-adoption.md), [DR-024](../decisions/024-playbook-10-schema-3-adoption.md), [DR-077](../decisions/077-playbook-schema-4-adoption.md)).
+Where a directory pipeline phase is executed by a compiled `playbook` artifact, the slc command shall drive it host-side through a stable phase-runner facade — construct the `PlaybookRuntime` the artifact's `createPlaybookRuntime` factory builds [[self-hosting-3](self-hosting.md#self-hosting-3)]; for `legacy`, initialize it directly with exactly `callPlayer`, `callJudge`, `emitStatus`, and `emitTelemetry`; for `session-v1`, initialize it with `{ sessionId, playbookId, ports }` carrying a globally unique id, the selected phase id, and exactly those four traced-session ports; for `composed-v2`, initialize it with a causal root `PlaybookSession` whose root id equals its globally unique session id, playbook id names the selected phase, depth is zero, parent identity is absent, and whose exact six ports additionally include `callCaptain` and `callPlaybook`; for `current`, initialize the one runtime accepted through the roleless `current` phase-host boundary [[phase-execution-49](#phase-execution-49)] with the same causal root and six ports plus the run's absolute working directory in the session's `cwd`; drive one non-interactive `handleBossInput` turn seeded from the phase input under an abort signal; then dispose it — without inferring or retrying another profile or calling optional adoption or control operations ([DR-005](../decisions/005-slc-self-hosting-meta-pipeline.md), [DR-010](../decisions/010-playbook-runtime-contract-evolution.md), [DR-011](../decisions/011-playbook-1-0-captain-contract-adoption.md), [DR-024](../decisions/024-playbook-10-schema-3-adoption.md), [DR-077](../decisions/077-playbook-schema-4-adoption.md)).
 
 #### phase-execution-24
 
@@ -232,12 +234,12 @@ Where a compiled phase runs, the slc command shall back the `legacy`, `session-v
 
 #### phase-execution-49
 
-Where compiled execution selects the `current` runtime contract [[phase-execution-30](#phase-execution-30)], when the compiled phase executor constructs its runtime, the executor shall supply the exact roleless `current` phase-host construction and reject any use outside it ([DR-024](../decisions/024-playbook-10-schema-3-adoption.md), [DR-028](../decisions/028-contract-based-adoption-without-recompilation.md), [DR-077](../decisions/077-playbook-schema-4-adoption.md)):
+Where a directory pipeline pin selects the `current` runtime contract [[phase-execution-30](#phase-execution-30)], when the compiled phase executor constructs its runtime, the executor shall supply the exact roleless `current` phase-host construction and reject any use outside it ([DR-024](../decisions/024-playbook-10-schema-3-adoption.md), [DR-028](../decisions/028-contract-based-adoption-without-recompilation.md), [DR-077](../decisions/077-playbook-schema-4-adoption.md)):
 
 | Construction member | Required value and behavior |
 | --- | --- |
 | Factory | The linked module's callable default export carries an enumerable, non-writable, non-configurable own `compat` data property whose frozen exact own-data value is `{ artifactSchema: 4, runtimeAbi: 1 }`; a missing, accessor-backed, mutable, or different declaration fails before construction. |
-| Factory argument | One plain accessor-free object holding the configured options alone: exactly `{ definition }`, offered first because every bundle compiled from a definition's compiled-execution section declares that option, or — only when the factory rejects that construction — the exact empty plain object in one further construction, so the factory's own options validation decides which of the two it binds and a current bundle is constructed once; a factory rejecting both fails the phase with both rejections named. |
+| Factory argument | Call the factory with exactly one plain accessor-free object, first `{ definition }` and only on rejection once more with `{}`. Use the first runtime returned. If both calls reject, fail the phase naming both rejections. |
 | `definition` option | The exact bytes of the definition file the request names, read as UTF-8 text without normalization before the artifact loads — the one configured option a roleless meta-phase artifact may require, and never a member of the seeded Boss turn [[phase-execution-29](#phase-execution-29)]; an unreadable definition fails the phase as an error before the artifact loads. |
 | Unsupported construction or use | Because the phase host observes only the linked module, it neither loads nor infers a registry-side bespoke declaration: a missing or non-callable default export fails to load, and a callable default export without the required shared-factory compatibility fails compatibility validation; a compatible factory that requires a configured option other than `definition` or a delegated role, or otherwise rejects both constructions, fails the compiled phase as an error without agent transport, profile inference, a third construction, or initialization retry. |
 
@@ -255,7 +257,7 @@ Where a `composed-v2` or `current` phase uses a Captain or judge port, the slc c
 
 #### phase-execution-27
 
-When the slc command runs a phase, the slc command shall select its execution from the pin index: a phase with no pin — including when the pipeline has no pin file [[pinning-1](pinning.md#pinning-1)] or only unrelated stale records — interprets; the host-owned generic normalization step has no pipeline pin key and interprets even when the pipeline contains a same-named pass pin; a current pin [[pinning-2](pinning.md#pinning-2)] whose recorded definition locator identifies the same physical file as the selected phase definition runs the phase's compiled artifact, and fails the run closed when the definitions are physically distinct or it cannot run that artifact rather than interpreting it; a stale pin [[pinning-3](pinning.md#pinning-3)] for the selected phase stops the run with a diagnostic, never silently interpreting that phase; and any malformed pin record or unparseable pin file [[pinning-5](pinning.md#pinning-5)] stops the run before execution ([DR-005](../decisions/005-slc-self-hosting-meta-pipeline.md), [DR-007](../decisions/007-slc-phase-artifact-pinning.md), [DR-026](../decisions/026-slc-owned-pin-input-declarations.md)).
+When the slc command runs a directory pipeline phase, the slc command shall select its execution from the pin index: a phase with no pin — including when the pipeline has no pin file [[pinning-1](pinning.md#pinning-1)] or only unrelated stale records — interprets; the host-owned generic normalization step has no pipeline pin key and interprets even when the pipeline contains a same-named pass pin; a current pin [[pinning-2](pinning.md#pinning-2)] whose recorded definition locator identifies the same physical file as the selected phase definition runs the phase's compiled artifact, and fails the run closed when the definitions are physically distinct or it cannot run that artifact rather than interpreting it; a stale pin [[pinning-3](pinning.md#pinning-3)] for the selected phase stops the run with a diagnostic, never silently interpreting that phase; and any malformed pin record or unparseable pin file [[pinning-5](pinning.md#pinning-5)] stops the run before execution ([DR-005](../decisions/005-slc-self-hosting-meta-pipeline.md), [DR-007](../decisions/007-slc-phase-artifact-pinning.md), [DR-026](../decisions/026-slc-owned-pin-input-declarations.md)).
 
 #### phase-execution-30
 
@@ -332,11 +334,11 @@ While a phase target is absent or a single-link regular file, when its executor 
 
 #### phase-execution-43
 
-Where a required planned playbook entry, verifier-support file, or conformance test physically aliases the source, link target, an inline- or sidecar-declared semantic input, pin index or pinned local input, a phase target, another deterministic output, or an installed verifier-support source, when the user runs the full or full-link invocation, the slc command shall refuse before invoking an executor and shall leave the protected bytes unchanged [[phase-execution-42](#phase-execution-42)].
+Where a required planned output of `slc playbook` (entry, verifier-support file, or conformance test) physically aliases a protected Source (except the raw-source entry omission), the link target, a selected definition, its helper, a phase target, another deterministic output, or an installed verifier-support source, when the user runs the full or full-link invocation, the slc command shall refuse before invoking an executor and shall leave the protected bytes unchanged [[phase-execution-42](#phase-execution-42)].
 
 #### phase-execution-44
 
-Where a raw playbook source physically aliases the deterministic `<basename>.ts` entry path, when the user runs the full-link invocation, the slc command shall compile the bundle, leave the raw source unchanged, omit the entry module, and report that omission as a diagnostic [[phase-execution-42](#phase-execution-42)].
+Where a raw source physically aliases the deterministic `<basename>.mjs` entry path, when the user runs `slc playbook` on that source, the slc command shall compile the bundle, leave the raw source unchanged, omit the entry module, and report that omission as a diagnostic [[phase-execution-42](#phase-execution-42)].
 
 #### phase-execution-45
 
@@ -360,7 +362,7 @@ Where a fixture pipeline schedules a `gears` pass after `text2gears` over a Sour
 
 #### phase-execution-54
 
-Where a fixture `playbook` link phase links one FSM object and its executor writes a live linked module, when the link runs, a module whose composer resolves its player-facing identity from a canonical local role other than its state's shall reach the Coder of a reviewed loop as a numbered `FINDINGS:` correction without any Reviewer call, a conformant correction shall then reach the Reviewer and succeed on `NO_FINDINGS`, an unreviewed run whose module has findings shall fail that link with the findings as its diagnostic, and a conformant module shall report no finding [[phase-execution-53](#phase-execution-53)].
+Where a directory pipeline fixture links one FSM object to the `playbook` format and its executor writes a live linked module, when the link runs, a module whose composer resolves its player-facing identity from a canonical local role other than its state's shall reach the Coder of a reviewed loop as a numbered `FINDINGS:` correction without any Reviewer call, a conformant correction shall then reach the Reviewer and succeed on `NO_FINDINGS`, an unreviewed run whose module has findings shall fail that link with the findings as its diagnostic, and a conformant module shall report no finding [[phase-execution-53](#phase-execution-53)].
 
 ### Compiled-run acceptance
 

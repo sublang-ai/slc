@@ -6,7 +6,9 @@
 ## Intent
 
 This package specifies the user-facing contract of the published `slc` executable: the command-line entry that runs the compiler and reports its progress and outcome through process streams and exit status, together with the `--version`/`--help` conveniences and cancellation.
-It also specifies how the executable wires the `runSlc` core to a concrete host: resolving pipeline references, constructing configured interpreted and compiled execution, passing cancellation and progress, short-circuiting conveniences, and mapping results to process output.
+The public compiler playbooks own the `playbook` launch and agent contract under [DR-078](../decisions/078-public-compiler-playbooks.md).
+The directory configuration, transport, progress injection and watchdog rules here apply only to directory pipelines, including `slc slc`.
+For these pipelines this package specifies how the executable wires the `runSlc` core to a concrete host: resolving pipeline references, constructing configured interpreted and compiled execution, passing cancellation and progress, short-circuiting conveniences, and mapping results to process output.
 Its verification drives the bin entry end to end over those process, configuration, execution, and cancellation seams with faked dependencies so no real agent runs.
 Compile outcomes belong to the `compiler` package, while generic mechanics and execution boundaries belong to the `pipeline` and `phase-execution` packages.
 Essential project-specific references are `slc`, this project's compiler CLI whose core `runSlc` API takes an injected pipeline resolver and phase executor, and Cligent (`@sublang/cligent` [[1]]), the SDK through which the executable reaches coding agents.
@@ -19,7 +21,7 @@ When the user runs `slc` with `--version` or `-v`, the slc executable shall prin
 
 ### cli-2
 
-When the user runs `slc` with `--help` or `-h`, the slc executable shall print usage that names the documented invocation forms, `--complete` for retained-bundle emission without agents or history [[completion-1](completion.md#completion-1)], [[completion-2](completion.md#completion-2)], [[completion-5](completion.md#completion-5)], `--rebuild`, the `--config` option, and its active configuration including the Coder and optional Reviewer keys and environment variables, with each supported child-model and Ultracode environment variable printed by its exact name [[cli-46](#cli-46)], [[cli-50](#cli-50)], to standard output and exit zero, without resolving a pipeline, advertising the legacy coverage-budget settings as controls [[cli-44](#cli-44)], or executing any phase ([DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md), [DR-002](../decisions/002-slc-link-phases.md), [DR-006](../decisions/006-slc-configuration-sources.md), [DR-021](../decisions/021-incremental-compilation.md), [[cli-6](#cli-6)], [[cli-7](#cli-7)], [[cli-40](#cli-40)]).
+When the user runs `slc` with `--help` or `-h`, the slc executable shall print usage that names the documented invocation forms, public player configuration and `--with` [[compiler-playbooks-4](compiler-playbooks.md#compiler-playbooks-4)], `--complete` for retained-bundle emission without agents or history [[completion-1](completion.md#completion-1)], [[completion-2](completion.md#completion-2)], [[completion-5](completion.md#completion-5)], and the directory pipeline controls `--rebuild`, `--config` and their active configuration including the Coder and optional Reviewer keys and environment variables, with each supported child-model and Ultracode environment variable printed by its exact name [[cli-46](#cli-46)], [[cli-50](#cli-50)], to standard output and exit zero, without resolving a pipeline, advertising the legacy coverage-budget settings as controls [[cli-44](#cli-44)], or executing any phase ([DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md), [DR-002](../decisions/002-slc-link-phases.md), [DR-006](../decisions/006-slc-configuration-sources.md), [DR-021](../decisions/021-incremental-compilation.md), [[cli-6](#cli-6)], [[cli-7](#cli-7)], [[cli-40](#cli-40)]).
 
 ### cli-3
 
@@ -39,29 +41,70 @@ While a run is in progress, when a phase starts and when it finishes or fails, t
 
 ### cli-33
 
-While a phase is executing, when no progress has been reported for the 30-second silence bound, the slc executable shall report a heartbeat on standard error naming the running phase and its elapsed time, so silence never exceeds the bound while work is in flight ([DR-019](../decisions/019-compile-progress-stall-watchdog.md)).
+While a directory phase is executing, when no progress has been reported for the 30-second silence bound, the slc executable shall report a heartbeat on standard error naming the running phase and its elapsed time, so silence never exceeds the bound while work is in flight ([DR-019](../decisions/019-compile-progress-stall-watchdog.md)).
 
 ### cli-34
 
-Where the stall timeout — a non-blank `SLC_STALL_TIMEOUT` environment variable, otherwise the config file's `stallTimeout` field, otherwise 2400, each in seconds with `0` disabling the watchdog and a value too large to serve as a timer delay refused — elapses while an in-flight agent call reports no activity, the slc executable shall abort that call and fail the run with a failure report naming the phase, its target artifact, and the inactivity duration, rather than waiting indefinitely ([DR-019](../decisions/019-compile-progress-stall-watchdog.md), [DR-043](../decisions/043-stall-watchdog-default-window.md), [[cli-4](#cli-4)], [[phase-execution-36](phase-execution.md#phase-execution-36)]).
+Where the directory pipeline stall timeout — a non-blank `SLC_STALL_TIMEOUT` environment variable, otherwise the config file's `stallTimeout` field, otherwise 2400, each in seconds with `0` disabling the watchdog and a value too large to serve as a timer delay refused — elapses while an in-flight agent call reports no activity, the slc executable shall abort that call and fail the run with a failure report naming the phase, its target artifact, and the inactivity duration, rather than waiting indefinitely ([DR-019](../decisions/019-compile-progress-stall-watchdog.md), [DR-043](../decisions/043-stall-watchdog-default-window.md), [[cli-4](#cli-4)], [[phase-execution-36](phase-execution.md#phase-execution-36)]).
 
 ### cli-22
 
-Where a config file is present — `slc.config.yaml` in the working directory, `${XDG_CONFIG_HOME:-~/.config}/slc/config.yaml`, or a file named by `--config <path>` — when the user runs a documented invocation form, the slc executable shall take its pipeline search path and, outside completion-only mode [[completion-2](completion.md#completion-2)], its agent and model from that file except where a matching, non-blank environment variable overrides it, so a run is configurable without environment variables ([DR-006](../decisions/006-slc-configuration-sources.md)).
+Where a config file is present — `slc.config.yaml` in the working directory, `${XDG_CONFIG_HOME:-~/.config}/slc/config.yaml`, or a file named by `--config <path>` — when the user runs a directory pipeline, the slc executable shall take its pipeline search path and its agent and model from that file except where a matching, non-blank environment variable overrides it, so a run is configurable without environment variables ([DR-006](../decisions/006-slc-configuration-sources.md)).
 
 ### cli-39
 
-Where the invocation is not completion-only [[completion-2](completion.md#completion-2)] and `reviewerAgent` or `SLC_REVIEWER_AGENT` selects a supported independent Reviewer, when the user runs a documented invocation form, the slc executable shall enable reviewed compilation using the independently resolved optional Reviewer model, effort, and fast mode; whereas Reviewer model, effort, or fast mode without a Reviewer agent shall refuse the run clearly, and absent Reviewer configuration shall leave execution unreviewed ([DR-022](../decisions/022-two-agent-reviewed-compilation.md), [DR-006](../decisions/006-slc-configuration-sources.md)).
+Where `reviewerAgent` or `SLC_REVIEWER_AGENT` selects a supported independent Reviewer, when the user runs a directory pipeline, the slc executable shall enable reviewed compilation using the independently resolved optional Reviewer model, effort, and fast mode; whereas Reviewer model, effort, or fast mode without a Reviewer agent shall refuse the run clearly, and absent Reviewer configuration shall leave execution unreviewed ([DR-022](../decisions/022-two-agent-reviewed-compilation.md), [DR-006](../decisions/006-slc-configuration-sources.md)).
 
 ### cli-29
 
-Where the invocation is not completion-only [[completion-2](completion.md#completion-2)] and no config file exists in the working directory or the user config location and `--config` is not given, when the user runs a documented invocation form, the slc executable shall seed `${XDG_CONFIG_HOME:-~/.config}/slc/config.yaml` with the bundled starter defaults — `agent: claude-code` and `modelDefaults: true` active, Coder model/effort/fast mode and Reviewer agent/model/effort/fast mode as commented examples so reviewed compilation remains disabled — name the created file on stderr, and carry out the run with those defaults, so a first run needs no prior setup ([DR-015](../decisions/015-first-run-config-seeding.md)).
+Where no config file exists in the working directory or the user config location and `--config` is not given, when the user runs a directory pipeline, the slc executable shall seed `${XDG_CONFIG_HOME:-~/.config}/slc/config.yaml` with the bundled starter defaults — `agent: claude-code` and `modelDefaults: true` active, Coder model/effort/fast mode and Reviewer agent/model/effort/fast mode as commented examples so reviewed compilation remains disabled — name the created file on stderr, and carry out the run with those defaults, so a first run needs no prior setup ([DR-015](../decisions/015-first-run-config-seeding.md)).
+
+### cli-54
+
+When invoked as `slc check types <target>`, `slc check fsm <gears> <fsm> [runtime-contract]`, `slc check link <linked> <fsm>`, or `slc check entry <entry> <fsm>`, the CLI shall run the corresponding isolated check without selecting an Agent, emit a JSON report on standard output with mandatory `findings` and an independent `information` array of informational coverage obligations [[verification-73](verification.md#verification-73)], and report the check disposition [[cli-57](#cli-57)], applying these definition-selection rules [[verification-88](verification.md#verification-88)]:
+
+| Option | Behavior |
+| --- | --- |
+| `--definitions <directory>` | After the FSM paths, check an existing FSM against the specified producer and linker definitions and any recorded receipt. |
+| `--producer-definitions <directory>` | After the FSM paths, check a freshly produced FSM against those definitions alone, leaving the receipt untouched. |
+| Either option on another check, a missing directory argument, or both options | Exit unsuccessfully with usage on standard error naming both FSM definition options and their directory arguments, without a JSON report. |
+
+### cli-56
+
+When invoked by a compiler playbook or directly, `slc check` shall expose the same deterministic gates as the compiler, without a phase executor, an agent or SLC configuration discovery ([DR-078](../decisions/078-public-compiler-playbooks.md)):
+
+| Operation | Evidence and checks |
+| --- | --- |
+| `env <id> <request>` | Validate the compiler tool and request [[compiler-playbooks-6](compiler-playbooks.md#compiler-playbooks-6)], prepare or join its managed attempt [[standalone-compilation-8](standalone-compilation.md#standalone-compilation-8)], check the runtime and definition pair [[standalone-compilation-3](standalone-compilation.md#standalone-compilation-3)] [[verification-88](verification.md#verification-88)] and record protected paths and digests [[compiler-playbooks-8](compiler-playbooks.md#compiler-playbooks-8)]. Return the absolute path of the attempt record naming the selected definitions, helpers, inputs, outputs and check reports. |
+| `source <source>` | Source role names [[verification-54](verification.md#verification-54)], command and milestone form [[verification-93](verification.md#verification-93)]. |
+| `normalized <raw> <source>` | Command preservation [[phase-execution-79](phase-execution.md#phase-execution-79)] and Source form [[phase-execution-69](phase-execution.md#phase-execution-69)]. |
+| `gears <gears> [<source>]` | GEARS contracts [[phase-execution-59](phase-execution.md#phase-execution-59)] and, with a Source, its fidelity [[verification-25](verification.md#verification-25)]. |
+| `types`, `fsm`, `link` and `entry` | The isolated checks [[cli-54](#cli-54)], with the applicable producer or consumer gates [[compiler-playbooks-8](compiler-playbooks.md#compiler-playbooks-8)] [[compiler-playbooks-9](compiler-playbooks.md#compiler-playbooks-9)] when given the current attempt. |
+| `audit <attempt>` | Verify the recorded identities and safety of inputs and outputs even on refusal [[compiler-playbooks-10](compiler-playbooks.md#compiler-playbooks-10)]. |
+| `finish <attempt>` | Finalize only the verified products of this invocation [[compiler-playbooks-11](compiler-playbooks.md#compiler-playbooks-11)]. |
+
+- `--attempt <path>` on a product check binds it to the current attempt, step, input set and candidate. Record a fresh report there for each check. Reject mismatched, stale or incomplete evidence.
+- Keep `--complete` for independently supplied retained files [[completion-1](completion.md#completion-1)]. Neither finishing operation runs a transformation.
+
+### cli-57
+
+When reporting an agentless check [[cli-54](#cli-54)] [[cli-56](#cli-56)], the CLI shall distinguish acceptance, demonstrated defects and operational failure [[verification-73](verification.md#verification-73)]:
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Accepted, including informational coverage obligations alone. |
+| 1 | Only demonstrated artifact findings. |
+| 2 | Usage, environment, unsafe or changed inputs, missing mandatory evidence, cancellation, checker failure or any mixture with such a failure. |
+
+- Preserve complete structured findings and information on stdout for checks outside an attempt. Usage errors go to stderr without a JSON report.
+- For `env` and checks on an attempt, keep the full report on disk and retain at most the absolute evidence path on stdout as strict UTF-8 within 16,384 bytes. Refuse overflow without truncation.
+- The checking script preserves the checker’s exit code as a short decimal value and exits with the same status. On nonzero exit a second script tests that value for 1 before offering repair of a produced target. No failed input check, missing report, unexpected status or script execution error authorizes correction.
 
 ## Internal Behavior
 
 ### cli-6
 
-When the slc executable receives a `<pipeline>` reference other than the reserved `slc` name or the `playbook` pipeline — both resolved to the shared definition set ([[self-hosting-2](self-hosting.md#self-hosting-2)], [[self-hosting-6](self-hosting.md#self-hosting-6)], [[self-hosting-9](self-hosting.md#self-hosting-9)]) — the executable shall resolve it to the directories named `<reference>` directly under each pipeline search root — taking the roots from a non-blank `SLC_PIPELINE_PATH` environment variable (an OS path-list), otherwise from the config file's `pipelinePath` sequence when present, otherwise the working directory, and resolving relative roots against the working directory — and supply those candidates to `runSlc` so that exactly one is required and zero or many is refused ([DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md), [DR-006](../decisions/006-slc-configuration-sources.md), [[pipeline-16](pipeline.md#pipeline-16)]).
+When resolving a directory pipeline reference other than the reserved `slc` [[self-hosting-9](self-hosting.md#self-hosting-9)], the executable shall resolve it to the directories named `<reference>` directly under each pipeline search root — taking the roots from a non-blank `SLC_PIPELINE_PATH` environment variable (an OS path-list), otherwise from the config file's `pipelinePath` sequence when present, otherwise the working directory, and resolving relative roots against the working directory — and supply those candidates to `runSlc` so that exactly one is required and zero or many is refused ([DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md), [DR-006](../decisions/006-slc-configuration-sources.md), [[pipeline-16](pipeline.md#pipeline-16)]).
 
 ### cli-7
 
@@ -73,19 +116,19 @@ Where neither a non-blank `SLC_AGENT` environment variable nor the config file's
 
 ### cli-20
 
-When the slc executable builds run dependencies, the executable shall load configuration from the path given by `--config <path>` when present — disabling discovery — otherwise from the first existing of `slc.config.yaml` in the working directory then `${XDG_CONFIG_HOME:-~/.config}/slc/config.yaml`, and shall apply each loaded value only where the corresponding environment variable does not supply a non-blank value ([DR-006](../decisions/006-slc-configuration-sources.md)).
+When the slc executable builds directory pipeline dependencies, the executable shall load configuration from the path given by `--config <path>` when present — disabling discovery — otherwise from the first existing of `slc.config.yaml` in the working directory then `${XDG_CONFIG_HOME:-~/.config}/slc/config.yaml`, and shall apply each loaded value only where the corresponding environment variable does not supply a non-blank value ([DR-006](../decisions/006-slc-configuration-sources.md)).
 
 ### cli-21
 
-Where `--config <path>` names a file that does not exist, or a loaded config file is malformed, declares an unknown key, or holds a wrong-typed value, the executable shall refuse the run with a diagnostic and execute no phase, while a discovery miss outside completion-only mode [[completion-2](completion.md#completion-2)] instead seeds the user config file [[cli-30](#cli-30)] and proceeds from it ([DR-006](../decisions/006-slc-configuration-sources.md), [DR-015](../decisions/015-first-run-config-seeding.md), [[cli-4](#cli-4)]).
+Where `--config <path>` names a file that does not exist, or a loaded config file is malformed, declares an unknown key, or holds a wrong-typed value, the executable shall refuse the run with a diagnostic and execute no phase, while a directory configuration discovery miss instead seeds the user config file [[cli-30](#cli-30)] and proceeds from it ([DR-006](../decisions/006-slc-configuration-sources.md), [DR-015](../decisions/015-first-run-config-seeding.md), [[cli-4](#cli-4)]).
 
 ### cli-30
 
-Where the invocation is not completion-only [[completion-2](completion.md#completion-2)], when discovery finds neither the working-directory `slc.config.yaml` nor the user config file, the executable shall create `${XDG_CONFIG_HOME:-~/.config}/slc/config.yaml` from the starter template bundled with the host — `agent: claude-code` and `modelDefaults: true` set, Coder `model`, `effort`, and `fastMode` plus `reviewerAgent`, `reviewerModel`, `reviewerEffort`, and `reviewerFastMode` as commented examples so reviewed compilation is disabled — report the created path on stderr, load the seeded file, and shall not seed when `--config` is given or when either discovered file exists ([DR-015](../decisions/015-first-run-config-seeding.md)).
+When directory configuration discovery finds neither the working-directory `slc.config.yaml` nor the user config file, the executable shall create `${XDG_CONFIG_HOME:-~/.config}/slc/config.yaml` from the starter template bundled with the host — `agent: claude-code` and `modelDefaults: true` set, Coder `model`, `effort`, and `fastMode` plus `reviewerAgent`, `reviewerModel`, `reviewerEffort`, and `reviewerFastMode` as commented examples so reviewed compilation is disabled — report the created path on stderr, load the seeded file, and shall not seed when `--config` is given or when either discovered file exists ([DR-015](../decisions/015-first-run-config-seeding.md)).
 
 ### cli-8
 
-When the slc executable runs a pipeline, phase, or link, the executable shall inject into `runSlc` an interpreted executor built on the agent transport — the execution for every unpinned phase — and a compiled-execution factory that runs a current pin whose contract decision selects `legacy`, `composed-v2`, or `current` through its artifact resolved against the pipeline directory, backs each `legacy` and `composed-v2` player port with one configured agent transport per player id while the roleless `current` player port rejects without an agent transport, backs every profile's Captain and judge ports with one shared configured transport, applies the selected model as the default per-player model, and rejects every pin whose contract decision fails before artifact execution without interpreting that pinned phase ([DR-004](../decisions/004-slc-interpreted-phase-execution.md), [DR-005](../decisions/005-slc-self-hosting-meta-pipeline.md), [DR-024](../decisions/024-playbook-10-schema-3-adoption.md), [DR-028](../decisions/028-contract-based-adoption-without-recompilation.md), [[phase-execution-25](phase-execution.md#phase-execution-25)], [[phase-execution-27](phase-execution.md#phase-execution-27)], [[phase-execution-30](phase-execution.md#phase-execution-30)]).
+When the slc executable runs a directory pipeline, its phase or its link, the executable shall inject into `runSlc` an interpreted executor built on the agent transport — the execution for every unpinned phase — and a compiled-execution factory that runs a current pin whose contract decision selects `legacy`, `composed-v2`, or `current` through its artifact resolved against the pipeline directory, backs each `legacy` and `composed-v2` player port with one configured agent transport per player id while the roleless `current` player port rejects without an agent transport, backs every profile's Captain and judge ports with one shared configured transport, applies the selected model as the default per-player model, and rejects every pin whose contract decision fails before artifact execution without interpreting that pinned phase ([DR-004](../decisions/004-slc-interpreted-phase-execution.md), [DR-005](../decisions/005-slc-self-hosting-meta-pipeline.md), [DR-024](../decisions/024-playbook-10-schema-3-adoption.md), [DR-028](../decisions/028-contract-based-adoption-without-recompilation.md), [[phase-execution-25](phase-execution.md#phase-execution-25)], [[phase-execution-27](phase-execution.md#phase-execution-27)], [[phase-execution-30](phase-execution.md#phase-execution-30)]).
 
 ### cli-40
 
@@ -93,7 +136,7 @@ Where a non-blank `SLC_REVIEWER_AGENT` environment variable, otherwise the confi
 
 ### cli-35
 
-When the slc executable builds run dependencies for a documented invocation form, the executable shall construct a progress reporter that renders phase, streamed-status, and heartbeat events as lines on standard error, inject it into `runSlc` as the run's progress sink, thread it into the compiled-execution factory so streamed runtime status reaches the same reporter, and resolve the stall timeout — a non-blank `SLC_STALL_TIMEOUT` environment variable, otherwise the config file's `stallTimeout` field, otherwise 2400 seconds, `0` disabling — into every agent transport it constructs ([DR-019](../decisions/019-compile-progress-stall-watchdog.md), [DR-043](../decisions/043-stall-watchdog-default-window.md), [[cli-8](#cli-8)], [[cli-32](#cli-32)], [[cli-34](#cli-34)], [[phase-execution-36](phase-execution.md#phase-execution-36)]).
+When the slc executable builds directory pipeline dependencies for a documented invocation form, the executable shall construct a progress reporter that renders phase, streamed-status, and heartbeat events as lines on standard error, inject it into `runSlc` as the run's progress sink, thread it into the compiled-execution factory so streamed runtime status reaches the same reporter, and resolve the stall timeout — a non-blank `SLC_STALL_TIMEOUT` environment variable, otherwise the config file's `stallTimeout` field, otherwise 2400 seconds, `0` disabling — into every agent transport it constructs ([DR-019](../decisions/019-compile-progress-stall-watchdog.md), [DR-043](../decisions/043-stall-watchdog-default-window.md), [[cli-8](#cli-8)], [[cli-32](#cli-32)], [[cli-34](#cli-34)], [[phase-execution-36](phase-execution.md#phase-execution-36)]).
 
 ### cli-9
 
@@ -109,7 +152,7 @@ Where the result is not a source-clarification outcome [[clarification-8](clarif
 
 ### cli-44
 
-When the executable resolves verification configuration for compilation, agentless retained completion, or `slc check fsm`, it shall accept legacy flat YAML `coverageMaxInvocations`, `coverageMaxAttempts` and `coverageMaxDurationMs` and corresponding `SLC_COVERAGE_MAX_INVOCATIONS`, `SLC_COVERAGE_MAX_ATTEMPTS` and `SLC_COVERAGE_MAX_DURATION_MS` solely for compatibility [[verification-62](verification.md#verification-62)], applying existing file discovery and strict schema validation [[cli-20](#cli-20)], [[cli-21](#cli-21)] and per-key non-blank environment precedence, and refusing resolved values outside the positive safe integer ranges 1–64, 1–1024 and 1–1,800,000 respectively before verification or phase execution.
+When the executable resolves verification configuration for directory pipeline compilation, it shall accept legacy flat YAML `coverageMaxInvocations`, `coverageMaxAttempts` and `coverageMaxDurationMs` and corresponding `SLC_COVERAGE_MAX_INVOCATIONS`, `SLC_COVERAGE_MAX_ATTEMPTS` and `SLC_COVERAGE_MAX_DURATION_MS` solely for compatibility [[verification-62](verification.md#verification-62)], applying existing file discovery and strict schema validation [[cli-20](#cli-20)], [[cli-21](#cli-21)] and per-key non-blank environment precedence, and refusing resolved values outside the positive safe integer ranges 1–64, 1–1024 and 1–1,800,000 respectively before verification or phase execution.
 
 ### cli-46
 
@@ -143,16 +186,6 @@ When resolving Coder or Reviewer subagent configuration, the executable shall us
 
 When showing `playbook` compilation help, the executable shall describe automatic preparation of the workflow-owned internal environment [[standalone-compilation-1](standalone-compilation.md#standalone-compilation-1)] and the new `.mjs` entry [[standalone-compilation-4](standalone-compilation.md#standalone-compilation-4)], without presenting an independent/project environment-mode choice.
 
-### cli-54
-
-When invoked as `slc check types <target>`, `slc check fsm <gears> <fsm> [runtime-contract]`, `slc check link <linked> <fsm>`, or `slc check entry <entry> <fsm>`, the CLI shall run the corresponding isolated check without selecting an Agent, emit a JSON report on standard output with mandatory `findings` and an independent `information` array of informational coverage obligations [[verification-73](verification.md#verification-73)], and exit zero on acceptance and nonzero on refusal, applying these definition-selection rules [[verification-88](verification.md#verification-88)]:
-
-| Option | Behavior |
-| --- | --- |
-| `--definitions <directory>` | After the FSM paths, check an existing FSM against the specified producer and linker definitions and any recorded receipt. |
-| `--producer-definitions <directory>` | After the FSM paths, check a freshly produced FSM against those definitions alone, leaving the receipt untouched. |
-| Either option on another check, a missing directory argument, or both options | Exit unsuccessfully with usage on standard error naming both FSM definition options and their directory arguments, without a JSON report. |
-
 ## Verification
 
 ### cli-13
@@ -161,7 +194,7 @@ Where no agent is configured, when the slc executable is run with `--version` or
 
 ### cli-14
 
-Where no agent is configured, when the slc executable is run with `--help` or `-h`, the slc executable shall print usage naming the documented invocation forms, `--rebuild`, the `--config` option, and the Coder and optional Reviewer config keys and environment variables to standard output and exit zero without advertising legacy coverage settings as controls, resolving a pipeline or selecting an agent [[cli-2](#cli-2)], [[cli-9](#cli-9)].
+Where no agent is configured, when the slc executable is run with `--help` or `-h`, the slc executable shall print usage naming the documented invocation forms, public player settings and `--with`, directory-only `--rebuild` and `--config`, and the directory Coder and optional Reviewer config keys and environment variables to standard output and exit zero without advertising legacy coverage settings as controls, resolving a pipeline or selecting an agent [[cli-2](#cli-2)], [[cli-9](#cli-9)].
 
 ### cli-15
 
@@ -193,7 +226,7 @@ While a run is in progress, when the process is interrupted, the slc executable 
 
 ### cli-18
 
-Where neither `SLC_AGENT` nor a config file supplies an agent, or the resolved agent names an unsupported agent CLI, when the slc executable runs a pipeline, the slc executable shall print a diagnostic to standard error, run no phase, and exit non-zero [[cli-4](#cli-4)], [[cli-12](#cli-12)].
+Where neither `SLC_AGENT` nor a config file supplies an agent, or the resolved agent names an unsupported agent CLI, when the slc executable runs a directory pipeline, the slc executable shall print a diagnostic to standard error, run no phase, and exit non-zero [[cli-4](#cli-4)], [[cli-12](#cli-12)].
 
 ### cli-19
 
@@ -250,7 +283,7 @@ Where a pipeline directory pins a phase to a current compiled `playbook` artifac
 
 ### cli-45
 
-Where configuration files and environment values provide legacy coverage settings, when the integration suite runs compilation, retained completion and `slc check fsm`, it shall verify per-key precedence, blank-variable fallback, identical coverage outcomes for valid settings and omitted settings, and refusal of invalid effective values before verification or phase execution [[cli-44](#cli-44)].
+Where configuration files and environment values provide legacy coverage settings, when the integration suite runs a directory pipeline, it shall verify per-key precedence, blank-variable fallback, identical coverage outcomes for valid settings and omitted settings, and refusal of invalid effective values before verification or phase execution [[cli-44](#cli-44)].
 
 ### cli-48
 
@@ -274,6 +307,17 @@ When the integration suite runs the built `slc check` with varied definition opt
 | `fsm` with `--definitions <directory>` | Report an environment conflict and leave the receipt intact [[cli-54](#cli-54)]. |
 | `fsm` with an unsupported later-path obligation, then with that obligation and a contradictory local guard | Report the obligation as informational in JSON and exit zero on the first check, then report the obligation and the concrete defect and exit nonzero on the second [[cli-54](#cli-54)]. |
 | `fsm` with both options, `fsm` with either option missing its directory, or `link` with either option and its directory | Exit unsuccessfully with FSM definition-option usage on standard error and no JSON report [[cli-54](#cli-54)]. |
+
+### cli-58
+
+When integration runs the built checker through real Playbook scripts and directly, the suite shall verify the following matrix:
+
+| Case | Assertion |
+| --- | --- |
+| Prepared attempt, definitions with adjacent helpers, valid raw and normalized Source, GEARS, FSM, link and entry | Resolve the selected installation despite stale SLC configuration, report each gate and finish with the checked bundle without calling an agent [[cli-56](#cli-56)]. |
+| Invalid Source, changed command, malformed GEARS, mistyped FSM or wrong link object | Report the specific defect and exit 1 [[cli-56](#cli-56)] [[cli-57](#cli-57)]. |
+| A defect report exceeding 16,384 bytes | Preserve every finding in the attempt, retain only the path and route the produced defect to repair [[cli-57](#cli-57)]. |
+| Wrong compiler, unavailable runtime, protected input change, stale report, interrupted checker or bad usage | Refuse with exit 2 and no repair or successful completion [[cli-56](#cli-56)] [[cli-57](#cli-57)]. |
 
 ## References
 

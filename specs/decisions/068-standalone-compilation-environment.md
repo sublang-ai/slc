@@ -7,7 +7,7 @@
 
 Accepted (2026-11-17); revised (2026-12-25).
 Amends [DR-009](009-slc-playbook-pipeline-compilation.md), [DR-014](014-cwd-output-invocation-defaults-entry-emission.md), [DR-039](039-strict-fsm-boundary.md), [DR-061](061-consumer-supplied-playbook.md).
-Amended by [DR-071](071-fsm-coverage-scope.md), [DR-072](072-cligent-host-dependencies.md).
+Amended by [DR-071](071-fsm-coverage-scope.md), [DR-072](072-cligent-host-dependencies.md), [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -21,17 +21,18 @@ Agent-selected verification commands have treated missing ambient declarations a
 - Give every workflow one internal environment; provide no independent/project modes or environment-selection flag, and do not select dependencies from surrounding project manifests.
 - Prepare standalone artifacts through Playbook's shared environment service, using compiler-owned private ESM metadata and direct runtime links inside the artifact directory, without an npm project or registry install at the destination root.
 - Select one Playbook/XState pair before Agent work, and use it for authoritative definitions, the default link target, generated imports, checking, and loading.
-- Record that pair, compiler and source identities, compatibility, module formats, and entry location in a versioned build manifest; environment changes invalidate unchecked reuse.
+- Record that pair, compiler and source identities, compatibility, module formats, and entry location in a versioned build manifest.
 - Emit a real JavaScript `.mjs` entry for new workflows; preserve historical `.ts` artifact consumption without introducing another compilation mode.
 - Extend compiler-owned strict verification from FSM roots to linked and emitted entry modules; check changed revisions in fresh execution contexts and require safe entry initialization/disposal before acceptance.
 - Distinguish environment failure, established artifact defects, and missing evidence. Required load and initialization checks still need evidence before acceptance. Coverage gaps remain informational under [DR-071](071-fsm-coverage-scope.md).
-- Keep phase commands, input/output identities, timing, exit status, reuse decisions, and final gate evidence inspectable, without making compiler archives required for runtime loading.
+- Keep phase commands, input/output identities, timing, exit status, and final gate evidence inspectable, without making compiler archives required for runtime loading.
 - Locate managed manifests through explicit entry metadata, reject a lost managed manifest without legacy downgrade, preserve the existing already-in-artifact layout, and add no blanket `-o` directory restriction.
-- Verify packed global installations with separate real Codex and Claude cold-generation samples and an independent reuse check; retain each sampled outcome without claiming all natural-language generation is stable.
+- Verify packed global installations with separate real Codex and Claude cold-generation samples and a separate unchanged Codex repeat that executes each scheduled phase afresh.
+  Retain each sampled outcome without claiming all natural-language generation is stable.
 - Under the user’s narrowed 2026-11-18 acceptance scope, use Codex for the native-platform/parent matrix and only one successful simple-flow Claude/GLM compilation for workability; stop additional Claude scenarios and preserve their records as scope cancellations.
 - Unpacked documentation-only integration does not replace the already immutable public candidate: compare every packed file and run current-head CI, without repeating unaffected model calls or publication; runtime-source or packed-file changes still need a new candidate.
 - Pre-merge validation separates locally built/installed functional candidates from real branch prerelease registry installs, retaining stable publication gates without making a formal stable release a prerequisite.
-- The shared compilation dependency/environment contract supports macOS, Linux and native Windows; POSIX-only historical front-end constraints do not exempt the native Windows compiler/library path.
+- The shared compilation dependency/environment contract supports macOS, Linux and native Windows with a Playbook-compatible `sh`, supplied on Windows by Git for Windows.
 
 ### Amended decisions
 

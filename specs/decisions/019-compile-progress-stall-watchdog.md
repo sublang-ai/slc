@@ -6,7 +6,7 @@
 ## Status
 
 Accepted.
-Amended by [DR-043](043-stall-watchdog-default-window.md).
+Amended by [DR-043](043-stall-watchdog-default-window.md), [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -30,6 +30,8 @@ Every Cligent adapter emits events incrementally — at least at message and too
 An absolute per-phase deadline would misfire on legitimately long phases, whose duration varies from minutes to hours with agent, model, and workload.
 
 ## Decision
+
+These progress and watchdog guarantees apply to the directory pipeline host and its agent transports.
 
 ### Stderr-only progress reporting
 
@@ -65,7 +67,7 @@ An absolute per-phase deadline would misfire on legitimately long phases, whose 
 
 ## Consequences
 
-- A compile is never silent longer than the heartbeat bound: phases announce themselves, targets land with elapsed times, compiled-runtime transitions stream as they happen, and a stalled agent call fails loudly within the stall timeout instead of hanging for hours.
+- A directory pipeline compile is never silent longer than the heartbeat bound: phases announce themselves, targets land with elapsed times, compiled-runtime transitions stream as they happen, and a stalled agent call fails loudly within the stall timeout instead of hanging for hours.
 - `SlcDeps` gains an optional progress sink; hosts that do not supply one keep today's quiet behavior, and the sink addition is not a breaking API change.
 - [[phase-execution-25](../packages/phase-execution.md#phase-execution-25)] is amended for streaming; new items [[cli-32](../packages/cli.md#cli-32)]–[[cli-37](../packages/cli.md#cli-37)] and [[phase-execution-36](../packages/phase-execution.md#phase-execution-36)]–[[phase-execution-38](../packages/phase-execution.md#phase-execution-38)] specify the progress, heartbeat, and watchdog behavior.
 - The structural three-cold-sessions-per-phase cost and the fixed-size Captain prompt remain [[7]]; reducing them needs artifact and `@sublang/playbook` changes under a later decision.

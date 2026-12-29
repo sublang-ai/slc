@@ -216,7 +216,7 @@ When selecting the completion contract for a current controller [[verification-2
 
 | Evidence | Required outcome |
 | --- | --- |
-| Build or retained completion | Read both definitions selected for the target environment [[standalone-compilation-3](standalone-compilation.md#standalone-compilation-3)], including explicit pipeline definitions, even for an FSM-only gate. Verify the producer pair before calling the FSM Coder. A fresh production and its standalone producer check select from these definitions alone, even when a previous receipt binds identical FSM bytes. Replace the receipt only after successful production. Retained completion checks existing evidence against the target pair. |
+| Build or retained completion | Read both definitions selected for the target environment [[standalone-compilation-3](standalone-compilation.md#standalone-compilation-3)], using explicit definitions only for directory pipelines, even for an FSM-only gate. Verify the producer pair before calling the FSM Coder. A fresh production and its standalone producer check select from these definitions alone, even when a previous receipt binds identical FSM bytes. Replace the receipt only after successful production. Retained completion checks existing evidence against the target pair. |
 | Both definitions declare `sublang.playbook.controller-completion.v1` | Apply the declared host completion facts [[verification-86](#verification-86)] regardless of the package version or unrelated definition bytes. |
 | Both definitions are readable and neither declares a section | Use declared-result facts without adding a host settlement contract [[verification-6](#verification-6)]. |
 | Either definition is unavailable, exactly one declares a section, a section is duplicate or malformed, or the identifiers differ or are unsupported | Fail with an unsupported controller contract environment finding under [[verification-73](#verification-73)]. Identify both definitions, their identifiers or declaration problems, and the need for a compatible pair and checker. |
@@ -235,7 +235,7 @@ Where the selected definitions declare `sublang.playbook.controller-completion.v
 
 #### verification-12
 
-When a full reserved-pipeline run for the reserved `slc` or `playbook` identities [[self-hosting-2](self-hosting.md#self-hosting-2)], [[self-hosting-6](self-hosting.md#self-hosting-6)] emits compilation-correctness tests at canonical artifact locations [[pipeline-7](pipeline.md#pipeline-7)], [[pipeline-8](pipeline.md#pipeline-8)], the slc command shall apply the applicable support outcome ([DR-009](../decisions/009-slc-playbook-pipeline-compilation.md), [DR-011](../decisions/011-playbook-1-0-captain-contract-adoption.md)):
+When a full run of the `slc` bootstrap or the public `playbook` compiler [[self-hosting-2](self-hosting.md#self-hosting-2)], [[self-hosting-6](self-hosting.md#self-hosting-6)] emits compilation-correctness tests at canonical artifact locations [[pipeline-7](pipeline.md#pipeline-7)], [[pipeline-8](pipeline.md#pipeline-8)], the slc command shall apply the applicable support outcome ([DR-009](../decisions/009-slc-playbook-pipeline-compilation.md), [DR-011](../decisions/011-playbook-1-0-captain-contract-adoption.md)):
 
 | Artifact generation | Support outcome |
 | --- | --- |
@@ -435,9 +435,9 @@ Where a new or changed registry entry has passed typing and import checks, when 
 
 ### verification-83
 
-Where a planned invocation will execute an Agent-backed phase, when SLC prepares that invocation, it shall preflight the compiler-owned TypeScript/Node checking tools, selected runtime environment, and actual Coder and configured Reviewer SDK/native-runtime readiness through the compiler's own Cligent before the first phase call ([DR-072](../decisions/072-cligent-host-dependencies.md)):
+Where a planned invocation will execute an Agent-backed phase, when SLC prepares that invocation, it shall preflight the compiler-owned TypeScript/Node checking tools, selected runtime environment, and readiness of the selected agents through the Playbook host for public workflows [[compiler-playbooks-4](compiler-playbooks.md#compiler-playbooks-4)] or the compiler's own Cligent for directory pipelines, before the first worker call ([DR-072](../decisions/072-cligent-host-dependencies.md)):
 
-- Check each configured role once per client at the first transport call, independently of Reviewer construction [[phase-execution-56](phase-execution.md#phase-execution-56)]. Use Cligent's structured readiness verdicts for built-in adapters, including during measured runs, admitting a usable `untested` runtime above the tested version.
+- For directory pipelines check each configured role once per client at the first transport call, independently of Reviewer construction [[phase-execution-56](phase-execution.md#phase-execution-56)]. Use Cligent's structured readiness verdicts for built-in adapters, including during measured runs, admitting a usable `untested` runtime above the tested version.
 - Report missing, damaged, unsupported or incompatible selected dependencies as environment failures with the actual identity and remedy, without asking the Coder to change workflow semantics. Use Cligent's installation-specific repair guidance for SDK and native runtime failures.
 - Check provider access separately with an authoritative credential check where available without starting a business task. Classify an authentication or access rejection established during preflight or later as an environment failure and never as a generated-code defect.
 - Require neither an unselected optional adapter nor an Agent credential for completion-only or unchanged-reuse work that invokes no Agent, and never infer provider access from an SDK import.
@@ -786,7 +786,7 @@ When installed-compiler integration drives an Agent reporting success after a wr
 
 ### verification-84
 
-When installed-compiler integration exercises selected Coder and Reviewer prerequisites, the suite shall verify these outcomes [[verification-83](#verification-83)]:
+When installed-compiler integration exercises the public host and directory transport with selected Coder and Reviewer prerequisites, the suite shall verify these outcomes [[verification-83](#verification-83)]:
 
 | Case | Expected outcome |
 | --- | --- |

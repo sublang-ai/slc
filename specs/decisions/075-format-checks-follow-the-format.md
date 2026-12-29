@@ -7,7 +7,7 @@
 
 Accepted (2026-12-23); revised (2026-12-23).
 Amends [DR-002](002-slc-link-phases.md), [DR-013](013-normalize-and-pass-phases.md), [DR-029](029-source-fidelity-gate.md), [DR-033](033-early-conformance-and-mechanical-repair.md).
-Amended by [DR-077](077-playbook-schema-4-adoption.md).
+Amended by [DR-077](077-playbook-schema-4-adoption.md), [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -50,7 +50,7 @@ A format's contract holds for whichever step writes or hands over that format, s
 - A pass on a format whose producing phase has no host check gains none.
 - The reference input a pass is checked against stays protected through the pass's run and checks, like the pass's own source.
 - The check operation stated to a performing agent names a GEARS operand only where the step has one: the GEARS its FSM is checked against, never the step's own source by position.
-- Build-history identities are unchanged ([DR-021](021-incremental-compilation.md)).
+- Directory pipeline build-history identities are unchanged ([DR-021](021-incremental-compilation.md)).
   A pass's reference input is not part of the pass's identity, so a reused pass output is retained without a new check.
 
 ## Consequences
@@ -60,8 +60,10 @@ A format's contract holds for whichever step writes or hands over that format, s
   Direct linking of such objects still works.
 - Each pass costs one more deterministic check: a pure text function for `gears`, the isolated producer check for `fsm`.
 - A producing phase's reference input is its own source, so a changed reference always re-executes it.
-  A pass is the first step whose reference lies outside its identity: a pass output reused from history is not rechecked against a changed Source or GEARS whose change left the pass's own input byte-identical.
-  `--rebuild` rechecks it, and retained-bundle completion checks the canonical artifacts.
+  In a directory pipeline a pass is the first step whose reference lies outside its identity.
+  A pass output reused from history is not rechecked against a changed Source or GEARS whose change left the pass's own input byte-identical.
+  `--rebuild` rechecks it in a directory pipeline.
+  Compiler playbooks execute passes afresh and retained-bundle completion checks the canonical artifacts.
 - An authored fragment is the Source's to word ([DR-029](029-source-fidelity-gate.md)), so a `gears` pass that rewrites one now fails at the pass.
   Retained-bundle completion already rejected that canonical GEARS.
 - Where a pipeline's entry format is `gears`, the GEARS of its FSM is the invocation Source, so an `fsm` pass run alone there needs `--upstream` unless that Source is the FSM's `<basename>.gears.<ext>` sibling.

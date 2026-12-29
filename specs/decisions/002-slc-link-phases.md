@@ -6,7 +6,7 @@
 ## Status
 
 Accepted.
-Amended by [DR-014](014-cwd-output-invocation-defaults-entry-emission.md), [DR-075](075-format-checks-follow-the-format.md).
+Amended by [DR-014](014-cwd-output-invocation-defaults-entry-emission.md), [DR-075](075-format-checks-follow-the-format.md), [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -26,7 +26,7 @@ For example, `playbook` links a state machine to a Playbook runtime.
 
 ### Link Phase
 
-A pipeline may define one reserved link phase as `link.md` directly inside its pipeline directory, following the directory layout in [DR-001](001-slc-pipeline-layout-naming-invocation.md):
+A directory pipeline may define one reserved link phase as `link.md` directly inside its pipeline directory, following the directory layout in [DR-001](001-slc-pipeline-layout-naming-invocation.md):
 
 ```text
 <pipeline-dir>/link.md
@@ -87,7 +87,7 @@ slc <pipeline>.link <object>... <target> [-o <linked-target>]
 slc <pipeline> <source> --link <target> [-o <linked-target>]
 ```
 
-`<target>` is defined by the pipeline's `link.md`.
+The link phase defines `<target>`.
 
 In `.link` invocation, the final positional operand is the link target.
 All earlier positional operands are ordered object artifacts.
@@ -105,7 +105,7 @@ Every other pipeline has no default link target; its full-pipeline linking requi
 
 `--link-option` values are opaque name/value pairs.
 They may be appended to either invocation form.
-`slc` passes them to the link phase; `link.md` declares and validates supported names.
+The link phase receives them and validates the names it supports.
 
 ### Output Locations
 
@@ -115,13 +115,13 @@ When linking runs in a full-pipeline invocation:
 
 - ordinary compile-chain outputs are intermediates
 - the compile-chain exit artifact becomes the object artifact
-- the object artifact is written under `<src-dir>/<basename>.<pipeline>/`
+- the object artifact is written under `<art-dir>/` ([DR-014](014-cwd-output-invocation-defaults-entry-emission.md))
 - the linked artifact is written to
-  `<src-dir>/<basename>.<pipeline>/<basename>.<target-format>.<ext>` unless
+  `<art-dir>/<basename>.<target-format>.<ext>` unless
   `-o <linked-target>` overrides
 - `-o <linked-target>` controls only the linked artifact
 
-For direct `.link` invocation, one object uses [DR-001](001-slc-pipeline-layout-naming-invocation.md)'s source-adjacent directory and basename rules.
+For direct `.link` invocation, one object uses [DR-001](001-slc-pipeline-layout-naming-invocation.md)'s invocation-directory and basename rules.
 Multiple objects require `-o <linked-target>`.
 
 ### Playbook Example
@@ -132,11 +132,12 @@ The runtime contract is owned by Playbook's authored `slc/link.md` source; CODE'
 A `playbook` link phase may use `fsm` as source, `playbook` as target, `.ts` as both extensions, and a link target that supplies the Playbook linker inputs needed to bind players and strategies.
 The link target affects only the linked artifact; it shall not change the reviewable FSM object artifact.
 
-`slc playbook flows/onboarding.md --link playbook-link.ts` may write `flows/onboarding.playbook/onboarding.fsm.ts` as the object artifact and `flows/onboarding.playbook/onboarding.playbook.ts` as the linked artifact.
+`slc playbook flows/onboarding.md --link playbook-link.ts` may write `onboarding.playbook/onboarding.fsm.ts` as the object artifact and `onboarding.playbook/onboarding.playbook.ts` as the linked artifact.
 
 The reserved `slc` pipeline ([DR-005](005-slc-self-hosting-meta-pipeline.md)) is the canonical `playbook` link: it consumes Playbook's authored `slc/link.md`, which declares `## Formats` (`fsm` `.ts` → `playbook` `.ts`) but, being a Playbook-owned phase definition rather than a per-pipeline link config, carries no `## Link Targets` table.
 `slc` resolves the reserved link through [DR-005](005-slc-self-hosting-meta-pipeline.md)'s reserved-link handling rather than this section's generic target-form machinery.
-The `playbook` domain pipeline shares that Playbook-authored link, so the same reserved-link handling and `## Link Targets` exception apply to it and not only to the name `slc` ([DR-009](009-slc-playbook-pipeline-compilation.md)).
+The `## Link Targets` exception follows the `playbook` linked format in any directory pipeline ([DR-009](009-slc-playbook-pipeline-compilation.md)).
+The public `playbook` commands invoke the link playbook ([DR-078](078-public-compiler-playbooks.md)).
 
 ## Consequences
 

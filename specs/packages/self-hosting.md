@@ -6,7 +6,8 @@
 ## Intent
 
 This package specifies the user-facing and component contracts of the reserved `slc` meta-pipeline: how a user compiles a phase or link definition into a runnable compiled artifact, and how `slc` realizes that pipeline and its distinct `playbook` linked format, per [DR-005](../decisions/005-slc-self-hosting-meta-pipeline.md).
-The meta-pipeline is another explicitly named pipeline that runs through the generic mechanics specified in the `pipeline` package, produces an artifact the `phase-execution` package executes and the `pinning` package pins, and shares its Playbook-authored definitions with the `playbook` domain pipeline under [DR-009](../decisions/009-slc-playbook-pipeline-compilation.md), including the successive atomic reviewed-asset adoptions initiated under [DR-011](../decisions/011-playbook-1-0-captain-contract-adoption.md).
+The reserved pipeline uses directory execution and pins, while the public compiler playbooks of [DR-078](../decisions/078-public-compiler-playbooks.md) produce user workflows in the same linked format under [DR-009](../decisions/009-slc-playbook-pipeline-compilation.md).
+
 The definition and artifact set adopted under [DR-024](../decisions/024-playbook-10-schema-3-adoption.md) is current at whichever Playbook release the dependency lock resolves, the compiler emits the entries of [DR-077](../decisions/077-playbook-schema-4-adoption.md), and schema-1 support is retained only for historical artifacts; releases are adopted routinely under [DR-028](../decisions/028-contract-based-adoption-without-recompilation.md), which rebuilt the three meta-phase bundles once as compiled-execution control shells and retains each thereafter by verified equivalence.
 Verification exercises an `slc`-named fixture pipeline, the reserved `slc`, and the `playbook` domain pipeline end to end with a faked agent transport.
 Essential project-specific references: `slc`, this project's compiler CLI; the reserved `slc` pipeline, the `playbook` linked format, and the host-side phase-runner facade of [DR-005](../decisions/005-slc-self-hosting-meta-pipeline.md); and `@sublang/playbook`, which provides the meta-pipeline definitions `slc` consumes.
@@ -27,17 +28,17 @@ Where `-o` is absent, the deterministic entry path does not alias the raw source
 
 #### self-hosting-2
 
-The slc command shall reserve the pipeline name `slc` for the meta-pipeline that compiles phase and link definitions into runnable artifacts, resolving that reference to the shared Playbook-authored definition set [[self-hosting-9](#self-hosting-9)] rather than a duplicate, requiring it to be named explicitly (claiming no default), and leaving the invocation grammar unchanged ([DR-005](../decisions/005-slc-self-hosting-meta-pipeline.md), [DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md)).
+The slc command shall reserve the pipeline name `slc` for the meta-pipeline that compiles phase and link definitions into runnable artifacts, resolving that reference to the Playbook-authored meta-pipeline definitions [[self-hosting-9](#self-hosting-9)] rather than a duplicate, requiring it to be named explicitly (claiming no default), and leaving the invocation grammar unchanged ([DR-005](../decisions/005-slc-self-hosting-meta-pipeline.md), [DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md)).
 
 #### self-hosting-6
 
-When resolving a `playbook` pipeline reference, the slc command shall resolve it to the same shared definition set that backs the reserved `slc` [[self-hosting-9](#self-hosting-9)], so the `playbook` and `slc` pipelines share one definition set, one pin index, and the same compiled artifacts, differing only by name and thus by [DR-001](../decisions/001-slc-pipeline-layout-naming-invocation.md) artifact directory ([DR-009](../decisions/009-slc-playbook-pipeline-compilation.md)).
+When resolving public compilation through `slc playbook` or `slc playbook.<phase>`, the slc command shall use the public compiler host [[compiler-playbooks-5](compiler-playbooks.md#compiler-playbooks-5)] with the selected peer’s transformation definitions and helpers and SLC’s normalization definition [[standalone-compilation-3](standalone-compilation.md#standalone-compilation-3)], independently of directory search, meta-pipeline artifacts and pins ([DR-078](../decisions/078-public-compiler-playbooks.md)).
 
 #### self-hosting-9
 
-When resolving the reserved `slc` or the `playbook` pipeline reference, the slc command shall use the applicable shared definition set ([DR-005](../decisions/005-slc-self-hosting-meta-pipeline.md), [DR-009](../decisions/009-slc-playbook-pipeline-compilation.md)):
+When resolving the reserved `slc` pipeline reference, the slc command shall use the applicable meta-pipeline definitions ([DR-005](../decisions/005-slc-self-hosting-meta-pipeline.md), [DR-009](../decisions/009-slc-playbook-pipeline-compilation.md)):
 
-| Case | Shared definition set |
+| Case | Meta-pipeline definitions |
 | --- | --- |
 | At least one pipeline search root contains a directory named `playbook`. | The pipeline-search-root `playbook` directories — a committed vendor of Playbook's definitions, whose pin index can select compiled execution [[phase-execution-27](phase-execution.md#phase-execution-27)]. |
 | No pipeline search root contains a directory named `playbook`. | The meta-pipeline definitions the installed `@sublang/playbook` provides. |
@@ -48,7 +49,7 @@ When a full invocation carries no `--link`, the slc command shall apply the pipe
 
 | Pipeline | Required link behavior |
 | --- | --- |
-| `playbook` | Supply `src/runtime.ts` from the single selected compatible Playbook runtime, also used for its shared definitions, generated imports and checks [[standalone-compilation-3](standalone-compilation.md#standalone-compilation-3)], as the default link target and run the full-link form against it. |
+| `playbook` | Supply `src/runtime.ts` from the single selected compatible Playbook runtime, also used for its transformation definitions, generated imports and checks [[standalone-compilation-3](standalone-compilation.md#standalone-compilation-3)], as the default link target and run the full-link form against it. |
 | Reserved `slc` or any other pipeline | Infer no default link target; require an explicit `--link` before running the full-link form. |
 
 ### Playbook format
@@ -82,18 +83,13 @@ When emitting an entry's option boundary, the emitter shall apply this capabilit
 
 #### self-hosting-18
 
-Where a full link will produce a non-aliased canonical current entry [[self-hosting-15](#self-hosting-15)], when the compiler executes that link or reuses a retained one [[incremental-compilation-2](incremental-compilation.md#incremental-compilation-2)], [[incremental-compilation-4](incremental-compilation.md#incremental-compilation-4)], the compiler shall enforce the public validator contract through the applicable case, without imposing it on historical `Players` artifacts:
-
-| Link | Enforcement |
-| --- | --- |
-| Newly executed | Require the exported validator through the execution sequence below. |
-| Retained and reused, whether or not its prior build still validates | Apply the checks of steps 3 and 4, failing the run on a finding before any post-link verification suite, verification support file or registry entry is written and without executing the link phase. |
+Where a full link will produce a non-aliased canonical current entry [[self-hosting-15](#self-hosting-15)], when the compiler executes that link, the compiler shall enforce the public validator contract as follows:
 
 1. Derive eligibility from the already produced GEARS role declaration and the planned entry output.
-2. Supply the public synchronous pure `validateOptions` contract to interpreted and compiled performing calls through their output-contract context.
-3. Include missing or non-callable exports, invalid accepted probe results, and strict validator-to-factory type incompatibility using the real linked and declared FSM filenames as ESM roots while preserving their relative imports in the existing bounded same-Coder mechanical findings [[phase-execution-56](phase-execution.md#phase-execution-56)].
+2. Supply the public synchronous pure `validateOptions` contract through the output-contract context of the public link playbook selected for that phase [[self-hosting-6](#self-hosting-6)].
+3. Include missing or non-callable exports, invalid accepted probe results, and strict validator-to-factory type incompatibility using the real linked and declared FSM filenames as ESM roots while preserving their relative imports in the bounded same-Coder repair loop [[compiler-playbooks-10](compiler-playbooks.md#compiler-playbooks-10)].
 4. Probe only absent or empty option slices and universally invalid non-object inputs, allow validation rejection where real required options are unknown, and require accepted results to be plain JSON records without calling the runtime constructor or inventing a valid required catalog.
-5. Recheck custom executor output before link acceptance and preserve ordinary input protection.
+5. Recheck the actual output before link acceptance and preserve ordinary input protection.
 
 #### self-hosting-23
 
@@ -102,7 +98,6 @@ Where a linked artifact will be imported by a current entry [[self-hosting-15](#
 | Linked artifact | Disposition |
 | --- | --- |
 | Newly executed link | Treat the refusal as a mechanical finding beside the link-fidelity findings, corrected or failing the phase as they are [[phase-execution-53](phase-execution.md#phase-execution-53)]. |
-| Retained link selected for reuse [[incremental-compilation-2](incremental-compilation.md#incremental-compilation-2)], [[incremental-compilation-4](incremental-compilation.md#incremental-compilation-4)], whether or not its prior build still validates | Fail the run with the diagnostic without executing the link phase. |
 | Retained bundle being completed | Refuse completion with the diagnostic [[completion-3](completion.md#completion-3)]. |
 
 #### self-hosting-25
@@ -111,7 +106,7 @@ Where a full link or a completion will write a registry entry of either generati
 
 | Route | Disposition of a finding |
 | --- | --- |
-| Full link, whether the link phase was executed or its retained output reused [[incremental-compilation-2](incremental-compilation.md#incremental-compilation-2)], [[incremental-compilation-4](incremental-compilation.md#incremental-compilation-4)] | Fail the link phase with the diagnostic before reporting it finished, and call no agent for it. |
+| Full link | Fail deterministic completion with the diagnostic before publication and call no agent for it. |
 | Completion | Refuse completion with the diagnostic [[completion-3](completion.md#completion-3)]. |
 
 - A historical entry whose option allowlist [[self-hosting-17](#self-hosting-17)] yields options the factory's type does not accept is such a finding.
@@ -120,7 +115,7 @@ Where a full link or a completion will write a registry entry of either generati
 
 #### self-hosting-11
 
-When the SLC repository maintains the shared Playbook definition set, it shall accept the dependencies, shared definitions, reviewed artifacts and pins only as one current set verified from a clean registry install without a sibling checkout ([DR-011](../decisions/011-playbook-1-0-captain-contract-adoption.md), [DR-024](../decisions/024-playbook-10-schema-3-adoption.md), [DR-027](../decisions/027-complete-playbook-10-activation.md), [DR-028](../decisions/028-contract-based-adoption-without-recompilation.md)):
+When the SLC repository maintains the reserved meta-pipeline’s Playbook definition set, it shall accept the dependencies, shared definitions, reviewed artifacts and pins only as one current set verified from a clean registry install without a sibling checkout ([DR-011](../decisions/011-playbook-1-0-captain-contract-adoption.md), [DR-024](../decisions/024-playbook-10-schema-3-adoption.md), [DR-027](../decisions/027-complete-playbook-10-activation.md), [DR-028](../decisions/028-contract-based-adoption-without-recompilation.md)):
 
 | Part | Acceptance condition |
 | --- | --- |
@@ -161,15 +156,15 @@ Where the reserved `slc` resolves to the meta-pipeline definitions `@sublang/pla
 
 #### self-hosting-7
 
-Where the `playbook` pipeline resolves to the definitions `@sublang/playbook` provides — whose `link.md` declares no `## Link Targets` — when the user runs `slc playbook <source> --link <target>`, the slc command shall resolve the `playbook` reference to those shared definitions [[self-hosting-6](#self-hosting-6)], load that target-less link, and write the `playbook` artifact into the working directory's `<basename>.playbook/` at its canonical name ([DR-014](../decisions/014-cwd-output-invocation-defaults-entry-emission.md)).
+Where the `playbook` pipeline resolves to the definitions `@sublang/playbook` provides — whose `link.md` declares no `## Link Targets` — when the user runs `slc playbook <source> --link <target>`, the slc command shall use the installed peer’s definitions through the public compiler host [[self-hosting-6](#self-hosting-6)], load that target-less link, and write the `playbook` artifact into the working directory's `<basename>.playbook/` at its canonical name ([DR-014](../decisions/014-cwd-output-invocation-defaults-entry-emission.md)).
 
 #### self-hosting-8
 
-Where the `playbook` pipeline resolves to the definitions `@sublang/playbook` provides, when interpreted acceptance runs, the slc command shall produce the required outcome for each invocation:
+Where the `playbook` pipeline resolves to the definitions `@sublang/playbook` provides, when public compiler acceptance runs, the slc command shall produce the required outcome for each invocation:
 
 | Invocation | Required outcome |
 | --- | --- |
-| `slc playbook code.md --link <target>` | Write the `code.gears.md` intermediate, the `code.fsm.ts` object, and the `code.playbook.ts` runtime through the shared definition set [[self-hosting-6](#self-hosting-6)], each at its canonical location under the working directory's `code.playbook/`. |
+| `slc playbook code.md --link <target>` | Write the `code.gears.md` intermediate, the `code.fsm.ts` object, and the `code.playbook.ts` runtime through the public compiler host [[self-hosting-6](#self-hosting-6)], each at its canonical location under the working directory's `code.playbook/`. |
 | `slc playbook code.md` | Run the same full-link form against the installed `@sublang/playbook` runtime as the default target [[self-hosting-13](#self-hosting-13)]. |
 
 #### self-hosting-16
@@ -188,18 +183,18 @@ Where the `playbook` pipeline can produce a full-link linked artifact, when entr
 
 #### self-hosting-10
 
-When the slc command resolves the reserved `slc` and the `playbook` references, both shall produce the required outcome for the applicable case [[self-hosting-9](#self-hosting-9)]:
+When the integration suite runs `slc slc`, `slc playbook` and a named public phase against each search-root fixture, it shall verify the resolution matrix:
 
-| Case | Required outcome |
-| --- | --- |
-| A pipeline search root holds a `playbook` directory vendoring the shared definitions. | Resolve both references to that vendored directory. |
-| No search root provides a `playbook` directory. | Resolve both references to the definitions the installed `@sublang/playbook` provides. |
+| Search-root fixture | Reserved pipeline | Public full and named runs |
+| --- | --- | --- |
+| A vendored `playbook` directory with a stale phase pin | Resolve the vendor and refuse the stale pinned phase [[self-hosting-9](#self-hosting-9)]. | Use the public playbooks and installed peer independently of the vendor and pin [[self-hosting-6](#self-hosting-6)]. |
+| No `playbook` directory | Use the installed peer’s meta-pipeline definitions [[self-hosting-9](#self-hosting-9)]. | Use the same public host and peer as before [[self-hosting-6](#self-hosting-6)]. |
 
 ### Artifact-owned option acceptance
 
 #### self-hosting-19
 
-Where real linked modules expose required structured, optional primitive, script, missing, malformed, asynchronous, or runtime-valid but factory-incompatible validator surfaces, when entry emission and an ordinary full-link correction flow run, the integration suite shall verify strict entry typing and validator-to-factory assignability, exact option forwarding, no constructor calls during validation, invalid-input rejection, historical `Players` behavior, same-Coder repair before acceptance, and, for a repeated compilation of a source with an empty `Roles:` or no role declaration whose retained link alone changed, refusal with no phase executed where the validator is no longer exported or is not callable [[self-hosting-17](#self-hosting-17)] [[self-hosting-18](#self-hosting-18)].
+Where real linked modules expose required structured, optional primitive, script, missing, malformed, asynchronous, or runtime-valid but factory-incompatible validator surfaces, when entry emission and an ordinary full-link correction flow run, the integration suite shall verify strict entry typing and validator-to-factory assignability, exact option forwarding, no constructor calls during validation, invalid-input rejection, historical `Players` behavior, and same-Coder repair before acceptance [[self-hosting-17](#self-hosting-17)] [[self-hosting-18](#self-hosting-18)].
 
 #### self-hosting-20
 
@@ -207,16 +202,13 @@ Where a generated current entry requires a structured option, when a host loads 
 
 #### self-hosting-24
 
-Where a source has no role declaration or an explicitly empty `Roles:` one, or is a historical `Players` source, when a full compile links it or reuses its retained link, the integration suite shall verify the required outcome for each case:
+Where a source has no role declaration or an explicitly empty `Roles:` one, or is a historical `Players` source, when a full compile links it, the integration suite shall verify the required outcome for each case:
 
 | Case | Required outcome |
 | --- | --- |
 | The link newly executed for a source without `Players` yields a factory that lost its compatibility record, or a schema-1 factory over flat options | Fail the link phase with the compatibility diagnostic and write no post-link verification suite, verification support file or registry entry [[self-hosting-23](#self-hosting-23)]. |
-| The retained link of a source without `Players` lost its compatibility record after acceptance | Refuse the link with the compatibility diagnostic and execute no phase [[self-hosting-23](#self-hosting-23)]. |
-| A compiled `Players` source loses its declaration while its FSM and link stay byte-identical, over either incompatible factory | Refuse the reused link with the compatibility diagnostic, execute no link phase, and leave every post-link verification suite, verification support file and registry entry as it was [[self-hosting-23](#self-hosting-23)]. |
-| The same declaration change over a compatible factory whose `validateOptions` export is absent or not callable | Refuse the reused link with the validator diagnostic, with the same things left alone [[self-hosting-18](#self-hosting-18)]. |
-| The link newly executed for a `Players` source yields a schema-1 factory of such an options type | Fail the link phase after one execution with the type diagnostic, without reporting it finished, and write no post-link verification suite, verification support file or registry entry [[self-hosting-25](#self-hosting-25)]. |
-| A `Players` source over the schema-1 factory | Emit the unchanged schema-1 entry [[self-hosting-15](#self-hosting-15)]. |
+| The link newly executed for a `Players` source yields a schema-1 factory whose type rejects the historical entry’s allowed options | Fail the link phase after one execution with the type diagnostic, without reporting it finished, and write no post-link verification suite, verification support file or registry entry [[self-hosting-25](#self-hosting-25)]. |
+| A `Players` source over a compatible schema-1 factory | Emit the unchanged schema-1 entry [[self-hosting-15](#self-hosting-15)]. |
 
 ### Adoption acceptance
 
@@ -234,7 +226,7 @@ When the integration suite runs the adoption check on otherwise eligible shared 
 
 Where a clean registry install resolves the locked development Playbook and ordinary Cligent dependencies, when adoption acceptance runs, the suite shall verify the complete adoption matrix [[self-hosting-11](#self-hosting-11)]:
 
-- Both reserved `slc` and `playbook` references resolve to the five vendored definitions and their published sidecar-declared local inputs, byte-identical to the installed release and covered by the SLC-owned semantic closures.
+- The reserved `slc` reference resolves to the vendored definitions and their published sidecar-declared local inputs, byte-identical to the installed release and covered by the SLC-owned semantic closures.
 - All three shared-factory current bundles pass generated verification and independent review, including compiled-execution fidelity wherever declared, and both demo references complete against the installed engine.
 - Every pin is current with the exact release's link-target provenance and shared-engine runtime dependency.
 - A malformed direct Cligent range, union or minimum base version below `0.41.0` fails. Separate valid Cligent resolutions are accepted.

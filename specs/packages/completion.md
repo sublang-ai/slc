@@ -16,7 +16,7 @@ When the user runs `slc playbook <source> --complete`, the slc command shall sel
 
 ### completion-2
 
-When completion resolves its pipeline, the slc executable shall apply existing config discovery, schema validation, and environment-over-file precedence [[cli-22](cli.md#cli-22)] to the pipeline search path without seeding a config, selecting or constructing an agent, invoking an executor, or falling back to a compile.
+When resolving completion, the slc executable shall use only the public compiler’s deterministic tools and installed definitions [[standalone-compilation-3](standalone-compilation.md#standalone-compilation-3)], without consulting or seeding SLC configuration, reading `SLC_*` settings, consulting pins or incremental history, requiring role bindings, selecting or constructing an agent, executing a phase or falling back to compilation ([DR-078](../decisions/078-public-compiler-playbooks.md)).
 
 ### completion-3
 
@@ -31,7 +31,7 @@ Where all selected artifacts are readable regular files, when completion checks 
 
 ### completion-4
 
-When completion loads or probes a selected module during validation or content preparation, the slc command shall detect changes to its selected Source, artifacts, definitions, link target, and discovered local semantic and pin-validation inputs through before/after path identities [[phase-execution-3](phase-execution.md#phase-execution-3)], fail before completion output on mutation even after a probe error, and make no guarantee of reversing arbitrary module side effects.
+When completion loads or probes a selected module during validation or content preparation, the slc command shall detect changes to its selected Source, artifacts, definitions, link target, and discovered local semantic inputs through before/after path identities [[phase-execution-3](phase-execution.md#phase-execution-3)], fail before completion output on mutation even after a probe error, and make no guarantee of reversing arbitrary module side effects.
 
 ### completion-5
 
@@ -41,12 +41,12 @@ Where current-bundle checks and preparation of every promised file succeed and e
 
 ### completion-6
 
-Where real English and Chinese retained bundles, validator-free historical `Players` bundles, bundles whose Source and GEARS declare no roles or an explicitly empty `Roles:`, and absent or existing history are supplied, when the public executable completes them without credentials, the integration suite shall verify the following outcomes:
+Where real English and Chinese retained bundles, validator-free historical `Players` bundles, bundles whose Source and GEARS declare no roles or an explicitly empty `Roles:`, and absent or existing history are supplied with and without an invalid `slc.config.yaml`, conflicting `SLC_*` settings and stale directory pins, when the public executable completes them without credentials, the integration suite shall verify the following outcomes:
 
 - The executable emits loadable entries with source-language metadata, byte-identical for the two roleless declarations, and the normal verification files [[completion-1](#completion-1)], [[completion-3](#completion-3)], [[completion-5](#completion-5)].
 - The emitted verification files and the actual factory contract checks pass when the suite runs them [[completion-3](#completion-3)], [[completion-5](#completion-5)].
 - A host of the exact six ports runs each roleless entry to its successful end on the installed engine [[completion-5](#completion-5)].
-- The executable constructs no agent or seeded configuration [[completion-2](#completion-2)] and preserves the selected input and history bytes [[completion-4](#completion-4)], [[completion-5](#completion-5)].
+- The executable ignores those settings and pins, requires no role bindings, seeds no configuration and runs no agent or phase [[completion-2](#completion-2)] and preserves the selected input and history bytes [[completion-4](#completion-4)], [[completion-5](#completion-5)].
 
 ### completion-7
 

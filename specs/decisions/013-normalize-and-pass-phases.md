@@ -6,7 +6,7 @@
 ## Status
 
 Accepted.
-Amended by [DR-014](014-cwd-output-invocation-defaults-entry-emission.md), [DR-075](075-format-checks-follow-the-format.md), [DR-077](077-playbook-schema-4-adoption.md).
+Amended by [DR-014](014-cwd-output-invocation-defaults-entry-emission.md), [DR-075](075-format-checks-follow-the-format.md), [DR-077](077-playbook-schema-4-adoption.md), [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -22,6 +22,9 @@ Nothing in `slc` can schedule such a transformation: the chain model [[pipeline-
 
 ## Decision
 
+Directory pipelines use the discovery, scheduling and execution rules below.
+For public `playbook` commands, compiler playbooks own normalization and pass execution under the same flags, ordering and artifact naming ([DR-078](078-public-compiler-playbooks.md)).
+
 ### 1. Pass phases
 
 - A phase whose `## Formats` source and target formats are equal is a **pass phase**.
@@ -32,7 +35,7 @@ Nothing in `slc` can schedule such a transformation: the chain model [[pipeline-
   With passes active on a format, the producing phase writes the `.raw` intermediate (`<basename>.<format>.raw<ext>`) and the final pass writes the canonical path, so downstream phases, verification, and pins see the canonical artifact with identical naming whether or not optimization ran.
 - `slc <pipeline>.<pass> <source>` runs one pass standalone; it writes `<basename>.<format>.opt<ext>` (or `-o`) because a pass may not overwrite its own source ([DR-003](003-slc-phase-execution.md)).
 - A pass executes like any phase: interpreted without a pin, compiled through a current pin, fail-closed on a stale one ([DR-007](007-slc-phase-artifact-pinning.md)).
-  Pass definitions are ordinary definitions — compilable by `slc slc`, ownable by the pipeline vendor (the `playbook` pipeline's `prefix.md` is Playbook's [[3]]).
+  Pass definitions are ordinary definitions — compilable by `slc slc`, ownable by the pipeline vendor (Playbook supplies `prefix.md` [[3]]).
 
 ### 2. Generic input normalization
 

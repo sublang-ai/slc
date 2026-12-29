@@ -7,7 +7,7 @@
 
 This package refines the cross-platform global CLI delivery goal [[delivery-acceptance-1](delivery-acceptance.md#delivery-acceptance-1)] and specifies one workflow-owned environment, isolated artifact preparation, target-runtime identity, entry format, and inspectable build evidence for globally installed SLC compiling Playbook workflows under [DR-068](../decisions/068-standalone-compilation-environment.md).
 Essential project-specific references are the `slc` CLI, the `playbook` pipeline, and the installed `@sublang/playbook` environment service and runtime.
-Compilation verification remains owned by the verification package; this package supplies its selected environment.
+The managed entry and build manifest belong to user output, independently of the compiler’s own native registry modules under [DR-078](../decisions/078-public-compiler-playbooks.md).
 
 ## External Behavior
 
@@ -28,7 +28,7 @@ When preparing a workflow's output environment [[standalone-compilation-1](#stan
 When resolving a build's target environment, SLC shall bind all runtime-dependent operations to one compatible resolved Playbook/XState pair, selected from the compiler installation for the workflow-owned environment [[standalone-compilation-1](#standalone-compilation-1)], with XState resolved through the selected Playbook package and artifact resolution required to agree:
 
 - Resolve and validate physical package roots, versions, runtime ABI, artifact schema support, and required compiler assets before Agent work, requiring Node.js 25.5.0 or later with native network permissions so the initialization probe cannot perform network writes through an unpatched transport.
-- Select authoritative phase definitions and the default runtime link target from that Playbook root, retaining explicit pipeline definitions only with their complete semantic-input identity and supported runtime contract [[self-hosting-9](self-hosting.md#self-hosting-9)].
+- Select the authoritative text2gears, prefix, gears2fsm and link definitions, their helper files and the default runtime link target from that Playbook root, with normalization supplied by SLC.
 - Resolve generated imports, dependency declarations, and runtime loading against that same pair; use SLC's own TypeScript and Node typings for compiler-owned checking [[verification-33](verification.md#verification-33)].
 - Refuse a custom link target with an unprovable or incompatible runtime identity instead of mixing it with a different installed engine.
 
@@ -43,21 +43,21 @@ Where entry emission is eligible [[self-hosting-15](self-hosting.md#self-hosting
 
 ### standalone-compilation-5
 
-Where a canonical registry entry is produced, when accepting its managed bundle, SLC shall publish `<art-dir>/build-manifest.json` with schema `sublang.slc.build.v1` as the declared entry and environment record using the exact public schema accepted by the selected Playbook environment service:
+Where a canonical user workflow registry entry is produced, when accepting its managed bundle, SLC shall publish `<art-dir>/build-manifest.json` with schema `sublang.slc.build.v1` as the declared entry and environment record using the exact public schema accepted by the selected Playbook environment service:
 
 - entry path and format, with the manifest location identifying the artifact directory, plus definition and semantic-input digests and compiler package version/build identity;
 - Playbook and XState package names, versions, canonical physical roots and runtime-content digests, runtime ABI and artifact schema;
 - relative paths, module formats and content digests, distinguishing runtime-required FSM/linked/entry/support files from Source, GEARS and checker provenance, excluding a manifest self-digest and not making archived compiler evidence a runtime dependency;
 - compiler-owned gate results, including entry initialization and disposal before success [[verification-79](verification.md#verification-79)], and links to the invocation evidence [[standalone-compilation-8](#standalone-compilation-8)];
-- atomic publication only after every required gate passes, preserving the prior successful `build-manifest.json` on failure [[incremental-compilation-1](incremental-compilation.md#incremental-compilation-1)].
+- atomic publication only after every required gate passes, preserving the prior successful `build-manifest.json` on failure or cancellation.
 
 ### standalone-compilation-6
 
-Where a retained bundle or cached build is available, when evaluating reuse, SLC shall validate its current target environment against the recorded identity [[standalone-compilation-5](#standalone-compilation-5)] before reporting `up to date` [[incremental-compilation-2](incremental-compilation.md#incremental-compilation-2)]:
+Where a workflow already has an artifact directory, when preparing its environment, SLC shall validate the live environment against the selected runtime pair [[standalone-compilation-3](#standalone-compilation-3)] without treating a prior manifest [[standalone-compilation-5](#standalone-compilation-5)] as authority to skip phases or checks:
 
 | Case | Outcome |
 | --- | --- |
-| Same package roots, versions, compatibility, dependency content identity, and checked artifacts | Ordinary content-based reuse remains available. |
+| Same package roots, versions, compatibility, dependency content identity, and checked artifacts | Keep the compatible environment and run the requested compilation afresh [[compiler-playbooks-2](compiler-playbooks.md#compiler-playbooks-2)] or check the explicitly retained bundle [[completion-3](completion.md#completion-3)]. |
 | Changed runtime, changed accepted artifact bytes, or missing identity record | Deterministically revalidate against the selected environment before accepting or recording the current identity; incompatible transformation inputs require normal rebuild rather than silently reusing them. |
 | Dangling managed link | Repair only to an installed compatible target with provisioning authority, followed by revalidation; otherwise diagnose the missing target and require restore or rebuild. |
 | Occupied foreign path in the workflow-owned environment | Fail with the path and remedy without replacing it; surrounding project dependency declarations do not select or block this environment. |
@@ -70,9 +70,9 @@ When environment preparation or validation fails, SLC shall report the workflow 
 
 Where preflight permits safe writes to the artifact directory, when a managed compilation is attempted, SLC shall retain an invocation record under `<art-dir>/.slc/attempts/<unique-id>/` sufficient to trace its execution without provider credentials:
 
-- original argv and effective non-secret configuration, compiler/target identities and resolved Agent SDK/native-runtime versions where exposed by Cligent, source and semantic-input snapshots or retained content-addressed copies, with a snapshot of the file a pass run alone names with `--upstream` [[pipeline-45](pipeline.md#pipeline-45)];
+- original argv and effective non-secret Playbook configuration where used [[compiler-playbooks-4](compiler-playbooks.md#compiler-playbooks-4)], compiler/target identities and resolved Agent SDK/native-runtime versions where exposed by Cligent, source and semantic-input snapshots or retained content-addressed copies, with a snapshot of the file a pass run alone names with `--upstream` [[pipeline-45](pipeline.md#pipeline-45)];
 - ordered phase and check records with input/output paths and digests, executed commands or public API operation names and non-secret parameters, start/end timestamps, elapsed monotonic duration, exit status or structured outcome, and captured stdout/stderr;
-- separate reused, executed, repaired-internally, blocked, failed, and canceled outcomes, including each Coder correction and the findings that caused it;
+- separate executed, repaired-internally, blocked, failed, and canceled outcomes, including each Coder correction and the findings that caused it;
 - checker version and outcome, including any informational FSM coverage obligations [[verification-73](verification.md#verification-73)], and the final manifest or failure diagnostics;
 - redacted authentication data and no unrelated user-home or session contents.
 
@@ -86,9 +86,9 @@ Where the packed candidate is installed alone in an isolated global prefix on a 
 | --- | --- |
 | Empty output directory, also below an unrelated CommonJS ancestor and with spaces or Chinese characters | Automatic workflow-owned environment preparation [[standalone-compilation-1](#standalone-compilation-1)], only internal environment preparation [[standalone-compilation-2](#standalone-compilation-2)], target identity agreement [[standalone-compilation-3](#standalone-compilation-3)], importable true-JavaScript `.mjs` entry [[standalone-compilation-4](#standalone-compilation-4)], and accepted manifest [[standalone-compilation-5](#standalone-compilation-5)]. |
 | Surrounding project declares compatible, incompatible or missing Playbook/XState dependencies, or no runtime dependency; a separate fixture occupies an internal managed path | The same workflow-owned environment in every surrounding project, without using or changing its dependencies [[standalone-compilation-1](#standalone-compilation-1)], and an occupied-path refusal preserving user content [[standalone-compilation-7](#standalone-compilation-7)]. |
-| Repeated compile, changed package content/version/root, removed global target, or legacy record without environment identity | Correct unchanged reuse or revalidation/rebuild requirement with no false cache success [[standalone-compilation-6](#standalone-compilation-6)]. |
+| Repeated compile, changed package content/version/root, removed global target, or legacy record without environment identity | Fresh execution even on unchanged input, with revalidation, compatible repair or an actionable environment refusal [[standalone-compilation-6](#standalone-compilation-6)]. |
 | Informational FSM coverage during an otherwise successful build | Record the informational obligations with the accepting checker outcome [[standalone-compilation-8](#standalone-compilation-8)] and publish the manifest after the required entry gate passes [[standalone-compilation-5](#standalone-compilation-5)]. |
-| Failure and cancellation during generation or checking | Inspectable phase inputs, outputs, timing, commands, corrections and final cause [[standalone-compilation-8](#standalone-compilation-8)], with no newly accepted manifest [[standalone-compilation-5](#standalone-compilation-5)]. |
+| Failure and cancellation during generation or checking | Inspectable phase inputs, outputs, timing, commands, corrections and final cause [[standalone-compilation-8](#standalone-compilation-8)], with the prior accepted manifest unchanged or none published on a first attempt [[standalone-compilation-5](#standalone-compilation-5)]. |
 
 ### standalone-compilation-10
 

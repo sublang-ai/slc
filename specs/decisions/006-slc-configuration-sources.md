@@ -6,7 +6,7 @@
 ## Status
 
 Accepted.
-Amended by [DR-015](015-first-run-config-seeding.md), [DR-062](062-independent-ultracode-configuration.md), [DR-063](063-adapter-model-defaults-and-subagent-selection.md).
+Amended by [DR-015](015-first-run-config-seeding.md), [DR-062](062-independent-ultracode-configuration.md), [DR-063](063-adapter-model-defaults-and-subagent-selection.md), [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -20,7 +20,7 @@ This DR settles the sources and their precedence, discovery, the schema (includi
 
 ### Sources and precedence
 
-- Configuration is drawn from three sources, resolved independently per key, highest precedence first:
+- Directory pipeline configuration is drawn from three sources, resolved independently per key, highest precedence first:
   1. the matching environment variable;
   2. the config file;
   3. the built-in default.

@@ -6,7 +6,8 @@
 ## Status
 
 Accepted (2026-12-25); revised (2026-12-26).
-Amends [DR-005](005-slc-self-hosting-meta-pipeline.md), [DR-013](013-normalize-and-pass-phases.md), [DR-014](014-cwd-output-invocation-defaults-entry-emission.md), [DR-024](024-playbook-10-schema-3-adoption.md), [DR-027](027-complete-playbook-10-activation.md), [DR-028](028-contract-based-adoption-without-recompilation.md), [DR-029](029-source-fidelity-gate.md), [DR-044](044-artifact-owned-entry-options.md), [DR-052](052-prefixed-prompt-acceptance.md), [DR-056](056-source-role-names.md), [DR-071](071-fsm-coverage-scope.md), [DR-075](075-format-checks-follow-the-format.md), [DR-076](076-a-pipeline-is-extended-through-playbooks.md).
+Amends [DR-005](005-slc-self-hosting-meta-pipeline.md), [DR-013](013-normalize-and-pass-phases.md), [DR-014](014-cwd-output-invocation-defaults-entry-emission.md), [DR-024](024-playbook-10-schema-3-adoption.md), [DR-027](027-complete-playbook-10-activation.md), [DR-028](028-contract-based-adoption-without-recompilation.md), [DR-029](029-source-fidelity-gate.md), [DR-044](044-artifact-owned-entry-options.md), [DR-052](052-prefixed-prompt-acceptance.md), [DR-056](056-source-role-names.md), [DR-071](071-fsm-coverage-scope.md), [DR-075](075-format-checks-follow-the-format.md).
+Amended by [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -51,7 +52,7 @@ Three facts bear on how:
 - **The linked factory receives the configured options and nothing else** [[phase-execution-49](../packages/phase-execution.md#phase-execution-49)] [[self-hosting-15](../packages/self-hosting.md#self-hosting-15)].
 - **The session carries the absolute working directory** every script step runs in [[phase-execution-23](../packages/phase-execution.md#phase-execution-23)].
   A current entry accepts no directory of its own and falls back to none of the process.
-- The phase host offers nothing of a repository, and a result that says an effect is unresolved is no result [[phase-execution-24](../packages/phase-execution.md#phase-execution-24)].
+- The directory phase host offers nothing of a repository, and a result that says an effect is unresolved is no result [[phase-execution-24](../packages/phase-execution.md#phase-execution-24)].
 - **Every current link exports its option validator, new or retained** [[self-hosting-17](../packages/self-hosting.md#self-hosting-17)].
   The allowlist an entry once carried in its place knew only the directory.
 - SLC uses no export of Playbook that serves only a host bound to a repository.
@@ -63,7 +64,8 @@ Three facts bear on how:
 - SLC's phase bundles and demo references are compiled again to schema 4, and are released together with their pins and the vendored definitions.
 - A malformed command or milestone costs no agent call.
 - A script item an optimize pass derived is refused.
-- SLC still discovers and schedules passes from the pipeline's directory, and Playbook's one remaining pass is the prompt-prefix pass.
+- Directory pipelines discover passes in their directories.
+  The public compiler calls the prompt-prefix playbook as its only optimization pass ([DR-078](078-public-compiler-playbooks.md)).
 - A milestone marker or a prompt an agent loses, adds or changes while normalizing a raw Source is not detected: from there on the normalized text is the Source the checks hold to.
 - The machine's milestones are compared by what they declare.
   Only a run shows that a script's milestone stands on the arm of its zero exit.

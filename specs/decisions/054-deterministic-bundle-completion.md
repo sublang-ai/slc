@@ -7,7 +7,7 @@
 
 Accepted.
 Amends [DR-014](014-cwd-output-invocation-defaults-entry-emission.md), [DR-015](015-first-run-config-seeding.md), [DR-021](021-incremental-compilation.md).
-Amended by [DR-071](071-fsm-coverage-scope.md).
+Amended by [DR-071](071-fsm-coverage-scope.md), [DR-078](078-public-compiler-playbooks.md).
 
 ## Context
 
@@ -19,7 +19,8 @@ Rerunning an already accepted model link only to emit derived files is unnecessa
 
 - Add `slc playbook <entry-form-source> --complete`, optionally declaring the retained link target with `--link <target>`; the installed Playbook runtime remains the default.
 - Require the explicitly selected Source and its canonical GEARS, FSM, and linked module under the invocation-directory naming rule; refuse raw normalization, output relocation, optimization, rebuilding, link options, other pipelines, and named-phase forms.
-- Resolve definitions and configuration without selecting or constructing an agent, seeding configuration, executing a phase, or falling back to compilation.
+- Use the installed definitions without configuration discovery, agent selection or construction, phase execution or fallback to compilation.
+- Refuse `--config` and ignore `SLC_*` settings, including coverage limits.
 - Validate the current artifacts using Source conservation, GEARS contracts, strict FSM typing, conformance, continuation, child suspension, local transition checks, linked composition/schema, retained entry-option boundary, and import integrity before emitting the usual verification support, tests, and registry entry. Coverage gaps are informational, including when accompanied by conclusive findings ([DR-071](071-fsm-coverage-scope.md)).
 - Require the linked module's declared FSM object edge to import the selected TypeScript artifact; refuse a JavaScript object edge instead of probing TypeScript and emitting an entry that loads different runtime bytes, while permitting an unused JavaScript sibling.
 - Protect those inputs and every derived output by the existing physical-alias rules; detect input mutation during module loading and probes before completion output, including when a probe fails, without claiming to undo arbitrary module side effects.
