@@ -5,14 +5,15 @@
 
 ## Intent
 
-This package defines stateless source clarification across all compiler phases under [DR-032](../decisions/032-noninteractive-source-clarification.md).
-The user resolves reported questions by editing the original source and repeating the command.
+This package defines source questions in public workflows and stateless clarification in SLC invocations under [DR-032](../decisions/032-noninteractive-source-clarification.md).
+Public callers can answer in session.
+SLC users edit the original source and repeat the command.
 
 ## External Behavior
 
 ### clarification-1
 
-Where producing a complete artifact would require choosing missing, contradictory, or materially ambiguous domain behavior, when a transformation-performing agent finishes, the agent shall stop producing the artifact and request clarification with concrete questions instead of inventing the choice:
+Where producing a complete directory pipeline artifact would require choosing missing, contradictory, or materially ambiguous domain behavior, when a transformation-performing agent finishes, the agent shall stop producing the artifact and request clarification with concrete questions instead of inventing the choice:
 
 | Question field | Value |
 | --- | --- |
@@ -32,11 +33,14 @@ When a directory pipeline host prompts a transformation-performing agent, the ho
 
 ### clarification-4
 
-When a valid clarification request survives the public workflow audit [[compiler-playbooks-11](compiler-playbooks.md#compiler-playbooks-11)] or the directory phase's protected-input and chain checks [[phase-execution-5](phase-execution.md#phase-execution-5)] and physical target-safety checks [[phase-execution-39](phase-execution.md#phase-execution-39)], the compiler shall stop before subsequent phases and deterministic completion, expose outcome `clarification-required` with schema `sublang.slc.clarification.v1`, phase, target, original invocation source paths (`sources`), and questions, and instruct the user to edit those inputs and repeat the same command.
+When SLC receives a valid clarification request, it shall stop before subsequent phases and deterministic completion, expose outcome `clarification-required` with schema `sublang.slc.clarification.v1`, stopped phase, target, original invocation source paths (`sources`) and questions, and instruct the user to edit those inputs and repeat the same command:
+
+- Public workflow launched by SLC — pending questions converted from the active frame [[clarification-11](#clarification-11)].
+- Directory phase — a decoded request [[clarification-2](#clarification-2)] that passes protected-input and chain checks [[phase-execution-5](phase-execution.md#phase-execution-5)] and physical target-safety checks [[phase-execution-39](phase-execution.md#phase-execution-39)].
 
 ### clarification-5
 
-When a clarification stops a run, the compiler shall stop without publishing a build, creating clarification state, reading answers, or emitting a continuation command from an intermediate.
+When clarification stops an SLC invocation [[clarification-4](#clarification-4)], SLC shall stop without publishing a build, creating clarification state, reading answers, or emitting a continuation command from an intermediate.
 
 ### clarification-6
 
@@ -50,12 +54,21 @@ When a compiled directory phase reports clarification, the compiled executor sha
 
 When the CLI receives outcome `clarification-required` [[clarification-4](#clarification-4)], the CLI shall write the actionable report to standard error including one `SLC_CLARIFICATION: ` line followed by the complete single-line JSON report, write nothing to standard output, and exit `2` without requesting terminal input.
 
+### clarification-13
+
+When a worker needs a source decision in a direct or nested public compiler call, the workflow shall ask Boss a concrete question through ordinary Playbook suspension, keeping the same work open for the answer without a directory clarification marker or terminal result.
+
+### clarification-14
+
+When Boss answers a pending question [[clarification-13](#clarification-13)], the public workflow shall resume the suspended work with that answer in the same invocation.
+
 ### clarification-11
 
-When a public compiler invocation receives a pending Boss question [[compiler-playbooks-16](compiler-playbooks.md#compiler-playbooks-16)], its finalizer shall translate it into a clarification question [[clarification-1](#clarification-1)] without asking for a reply:
+When the SLC launcher's single turn [[compiler-playbooks-5](compiler-playbooks.md#compiler-playbooks-5)] leaves Boss questions pending [[clarification-13](#clarification-13)], the launcher alone shall convert every pending question on the active frame of the public session snapshot into a report question [[clarification-1](#clarification-1)]:
 
-- Preserve the question id and exact text. Identify which operation the asker cannot finish without the answer as the reason. Locate the uncertainty by original input, phase, asker and source item when supplied. Invent no quotation, answer or choices.
-- Preserve authored structured questions unchanged. Propagate a child's clarification through the parent with the original invocation's source paths [[clarification-4](#clarification-4)]. A malformed question, failed audit, cancellation or host fault takes precedence as failure.
+- Preserve each question’s id and exact text.
+- Derive the reason from the operation awaiting the answer and the evidence from available context such as the original source, phase, asker and source item.
+- Invent no quotation, answer or choices.
 
 ## Verification
 
@@ -69,10 +82,9 @@ Where real interpreted, reviewed, and compiled executors use fixture agent trans
 
 ### clarification-12
 
-When a standalone phase and a nested invocation each receive a worker question, the system suite shall verify the applicable result:
+When a standalone phase and a phase nested in the pipeline each ask Boss for a source decision, the system suite shall verify the following cases:
 
-| Case | Assertion |
+| Caller | Assertion |
 | --- | --- |
-| Pending Boss question | Settle immediately without parking, preserve question identity, text and evidence [[clarification-11](#clarification-11)] and provide the original-source report [[clarification-4](#clarification-4)] with no continuation [[clarification-5](#clarification-5)] and CLI exit 2 with complete JSON [[clarification-8](#clarification-8)]. |
-| Authored question | Preserve all fields [[clarification-11](#clarification-11)]. |
-| Cancellation or protected-input mutation with a question | Fail without offering clarification [[clarification-11](#clarification-11)]. |
+| Ordinary Playbook host | Observe suspension without a marker or terminal result [[clarification-13](#clarification-13)], answer and verify the same work resumes with the answer [[clarification-14](#clarification-14)]. |
+| SLC CLI and `runSlc` | Verify all active-frame questions, including multiple questions with no source quotation, retain their ids and text with grounded reasons and evidence [[clarification-11](#clarification-11)]. Require the original sources, stopped phase, target and rerun guidance [[clarification-4](#clarification-4)], no later work [[clarification-4](#clarification-4)] or retained clarification state [[clarification-5](#clarification-5)] and, for the CLI, complete JSON on stderr, empty stdout and exit `2` [[clarification-8](#clarification-8)]. |

@@ -5,7 +5,7 @@
 
 ## Status
 
-Accepted (2026-12-23); revised (2026-12-23).
+Accepted (2026-12-23); revised (2026-12-29).
 Amends [DR-002](002-slc-link-phases.md), [DR-013](013-normalize-and-pass-phases.md), [DR-029](029-source-fidelity-gate.md), [DR-033](033-early-conformance-and-mechanical-repair.md).
 Amended by [DR-077](077-playbook-schema-4-adoption.md), [DR-078](078-public-compiler-playbooks.md).
 
@@ -19,7 +19,7 @@ Three runs of the built compiler over scratch pipeline copies, with a stub execu
 | A `gears` pass after `text2gears` | The pass rewrote a line the Source authored. | Source fidelity ran only where the step's source was `text`. The rewritten GEARS reached `gears2fsm` with no finding. |
 | A format-preserving pass on `fsm` | The host stated the FSM check operation to the pass's agent. | The operation named the pass's own FSM source as its GEARS operand, and the pass's output had no conformance check against any GEARS. |
 
-Only retained-bundle completion compared the link's declared source format and checked the canonical GEARS against the Source ([DR-054](054-deterministic-bundle-completion.md)), which a compile does not run.
+Only retained-bundle completion compared the link's declared source format and checked the canonical GEARS against the Source ([DR-054](054-deterministic-bundle-completion.md)).
 
 Each check was bound to one phase shape: a `text` source, a `gears` source, or a filename suffix.
 A format's contract holds for whichever step writes or hands over that format, so a step outside the expected shape left the format unchecked.

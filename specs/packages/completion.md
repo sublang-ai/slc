@@ -12,7 +12,12 @@ It owns neither phase execution nor proof of the retained bundle's compilation o
 
 ### completion-1
 
-When the user runs `slc playbook <source> --complete`, the slc command shall select the entry-form Source named explicitly and the canonical GEARS, FSM, and linked module under the invocation-directory rule [[pipeline-6](pipeline.md#pipeline-6)], [[pipeline-7](pipeline.md#pipeline-7)], [[pipeline-15](pipeline.md#pipeline-15)], using the same automatic workflow-owned environment [[standalone-compilation-1](standalone-compilation.md#standalone-compilation-1)] and accepting optional `--link <target>` to declare the retained link target otherwise defaulted to the installed runtime [[self-hosting-13](self-hosting.md#self-hosting-13)], requiring the declared text `.md` → GEARS `.md` → FSM `.ts` → Playbook `.ts` formats and a regular-file runtime target, and refusing other pipelines, named phases, raw input, `-o`, normalization, optimization, rebuilding, and link options.
+When invoked as `slc playbook <source> --complete`, SLC shall select the supplied entry-form Source and its canonical GEARS, FSM and link in the workflow environment [[standalone-compilation-1](standalone-compilation.md#standalone-compilation-1)]:
+
+- Use the invocation directory rules [[pipeline-6](pipeline.md#pipeline-6)] [[pipeline-7](pipeline.md#pipeline-7)] [[pipeline-15](pipeline.md#pipeline-15)] and require the declared text `.md` → GEARS `.md` → FSM `.ts` → Playbook `.ts` formats.
+- Require a regular-file runtime target from `--link <target>` or the installed default [[self-hosting-13](self-hosting.md#self-hosting-13)].
+- With `--original <path>`, include that original input in output alias protection [[phase-execution-42](phase-execution.md#phase-execution-42)], including entry omission if it aliases that input [[self-hosting-15](self-hosting.md#self-hosting-15)]. The entry-form Source remains the operand.
+- Refuse other pipelines, named phases, a raw operand, `-o`, normalization, optimization, rebuilding and link options.
 
 ### completion-2
 
@@ -35,7 +40,12 @@ When completion loads or probes a selected module during validation or content p
 
 ### completion-5
 
-Where current-bundle checks and preparation of every promised file succeed and every derived target passes physical alias protection [[phase-execution-42](phase-execution.md#phase-execution-42)], when completion emits outputs, the slc command shall emit artifact-local verification support and tests [[verification-2](verification.md#verification-2)], [[verification-4](verification.md#verification-4)], [[verification-5](verification.md#verification-5)], [[verification-90](verification.md#verification-90)] and a registry entry derived from the explicit Source and GEARS through the retained entry boundary [[self-hosting-15](self-hosting.md#self-hosting-15)], [[self-hosting-17](self-hosting.md#self-hosting-17)], report those output paths, a current-bundle/no-phase-execution diagnostic and any informational coverage obligations [[compiler-13](compiler.md#compiler-13)], and leave authored artifacts and build history unchanged while recording the managed-bundle lifecycle gate [[verification-79](verification.md#verification-79)] and invocation evidence [[standalone-compilation-8](standalone-compilation.md#standalone-compilation-8)] without asserting prior compilation, semantic review, host registration, or business execution, while an output-write failure reports failure and the paths already written without claiming rollback.
+Where current-bundle checks and preparation of every promised file succeed and every derived target passes physical alias protection [[phase-execution-42](phase-execution.md#phase-execution-42)], when completion emits outputs, the slc command shall preserve authored artifacts and build history and apply the following output rules:
+
+- Emit artifact-local verification support and tests [[verification-2](verification.md#verification-2)], [[verification-4](verification.md#verification-4)], [[verification-5](verification.md#verification-5)], [[verification-90](verification.md#verification-90)] and a registry entry derived from the explicit Source and GEARS through the retained entry boundary [[self-hosting-15](self-hosting.md#self-hosting-15)], [[self-hosting-17](self-hosting.md#self-hosting-17)].
+- Where an entry is emitted, write the managed manifest last [[standalone-compilation-5](standalone-compilation.md#standalone-compilation-5)].
+- On success, report the output paths, current-bundle checks, absence of phase execution and any informational coverage obligations [[compiler-13](compiler.md#compiler-13)] without asserting prior compilation, semantic review, host registration or business execution.
+- On a write failure, leave files in place and report the failure and paths already written.
 
 ## Verification
 
@@ -43,7 +53,8 @@ Where current-bundle checks and preparation of every promised file succeed and e
 
 Where real English and Chinese retained bundles, validator-free historical `Players` bundles, bundles whose Source and GEARS declare no roles or an explicitly empty `Roles:`, and absent or existing history are supplied with and without an invalid `slc.config.yaml`, conflicting `SLC_*` settings and stale directory pins, when the public executable completes them without credentials, the integration suite shall verify the following outcomes:
 
-- The executable emits loadable entries with source-language metadata, byte-identical for the two roleless declarations, and the normal verification files [[completion-1](#completion-1)], [[completion-3](#completion-3)], [[completion-5](#completion-5)].
+- The executable emits loadable entries with source-language metadata, byte-identical for the two roleless declarations, and the normal verification files followed by the managed manifest [[completion-1](#completion-1)], [[completion-3](#completion-3)], [[completion-5](#completion-5)].
+- With `--original` naming a raw file at the entry location, the file survives and the entry and manifest are omitted with a diagnostic [[completion-1](#completion-1)] [[completion-5](#completion-5)].
 - The emitted verification files and the actual factory contract checks pass when the suite runs them [[completion-3](#completion-3)], [[completion-5](#completion-5)].
 - A host of the exact six ports runs each roleless entry to its successful end on the installed engine [[completion-5](#completion-5)].
 - The executable ignores those settings and pins, requires no role bindings, seeds no configuration and runs no agent or phase [[completion-2](#completion-2)] and preserves the selected input and history bytes [[completion-4](#completion-4)], [[completion-5](#completion-5)].

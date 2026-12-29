@@ -29,7 +29,7 @@ When a run completes successfully, the slc executable shall print to standard ou
 
 ### cli-4
 
-When a run cannot complete — because the invocation or pipeline is rejected, a phase fails, or a phase reports `BLOCKED` — the slc executable shall print the failure report to standard error, naming the failing phase and its target artifact when a phase is at fault, and exit with a non-zero status ([DR-003](../decisions/003-slc-phase-execution.md), [[compiler-4](compiler.md#compiler-4)]).
+When a run cannot complete — because the invocation or pipeline is rejected, a phase fails, or a phase reports `BLOCKED` — the slc executable shall print the failure report to standard error, naming the failing phase, reason and any known target when a phase is at fault, and exit with a non-zero status ([DR-003](../decisions/003-slc-phase-execution.md), [[compiler-4](compiler.md#compiler-4)]).
 
 ### cli-5
 
@@ -61,46 +61,44 @@ Where no config file exists in the working directory or the user config location
 
 ### cli-54
 
-When invoked as `slc check types <target>`, `slc check fsm <gears> <fsm> [runtime-contract]`, `slc check link <linked> <fsm>`, or `slc check entry <entry> <fsm>`, the CLI shall run the corresponding isolated check without selecting an Agent, produce a JSON report with mandatory `findings` and an independent `information` array of informational coverage obligations [[verification-73](verification.md#verification-73)] and report the check disposition on the selected output channel [[cli-57](#cli-57)], applying these definition-selection rules [[verification-88](verification.md#verification-88)]:
+When invoked as `slc check` on a machine or module, the CLI shall run the selected check on the supplied files without agents or transformations:
 
-| Option | Behavior |
+| Operation | Check |
 | --- | --- |
-| `--definitions <directory>` | After the FSM paths, check an existing FSM against the specified producer and linker definitions and any recorded receipt. |
-| `--producer-definitions <directory>` | After the FSM paths, check a freshly produced FSM against those definitions alone, leaving the receipt untouched. |
-| Either option on another check, a missing directory argument, or both options | Exit unsuccessfully with usage on standard error naming both FSM definition options and their directory arguments, without a JSON report. |
+| `types <target>` | Strict types [[verification-33](verification.md#verification-33)]. |
+| `fsm <gears> <fsm> [runtime-contract]` or `fsm <fsm> [--runtime <path>]` | Strict types, loading, schema, continuation and child suspension [[verification-33](verification.md#verification-33)] [[verification-72](verification.md#verification-72)] [[verification-21](verification.md#verification-21)] [[verification-35](verification.md#verification-35)] [[verification-45](verification.md#verification-45)]. With GEARS, require conformance, scripts, milestones, transition coverage and relays [[verification-1](verification.md#verification-1)] [[verification-15](verification.md#verification-15)] [[verification-16](verification.md#verification-16)] [[verification-95](verification.md#verification-95)] [[verification-6](verification.md#verification-6)] [[verification-39](verification.md#verification-39)]. The single-file form uses compatible sibling GEARS when present. |
+| `link <linked> <fsm> [--entry <path>]` | Strict types, imports, fidelity and the actual TypeScript FSM edge even beside JavaScript [[verification-33](verification.md#verification-33)] [[verification-18](verification.md#verification-18)] [[verification-27](verification.md#verification-27)] [[completion-3](completion.md#completion-3)]. For a planned entry check the validator and factory [[self-hosting-18](self-hosting.md#self-hosting-18)] [[self-hosting-23](self-hosting.md#self-hosting-23)]. Report an incorrect object import without editing it. |
+| `entry <entry> <fsm>` | Entry typing [[self-hosting-25](self-hosting.md#self-hosting-25)] and initialization and disposal [[verification-79](verification.md#verification-79)]. |
+
+- Check the FSM against the supplied runtime or the installed default [[self-hosting-13](self-hosting.md#self-hosting-13)]. For `fsm`, select the installed producer and linker definitions [[verification-88](verification.md#verification-88)] unless `--definitions <directory>` or its existing producer spelling `--producer-definitions <directory>` follows the operands.
+- Reject both together, a missing directory argument or use on another operation with usage naming both forms.
 
 ### cli-56
 
-When invoked by a compiler playbook or directly, `slc check` shall expose the same deterministic operations without selecting an Agent, discovering SLC configuration or running transformations ([DR-078](../decisions/078-public-compiler-playbooks.md)):
+When invoked by a script or directly, `slc check` shall also provide the following agentless operations on explicit operands, independently of SLC configuration ([DR-078](../decisions/078-public-compiler-playbooks.md)):
 
-| Operation | Inputs and effect |
+| Operation | Effect |
 | --- | --- |
-| `env <id> <expected-version>` | In the invocation directory read a JSON object from stdin with `request` (the exact call text [[compiler-playbooks-6](compiler-playbooks.md#compiler-playbooks-6)]), `configuration` (effective non-secret settings) and `argv` when supplied by the launcher [[compiler-playbooks-16](compiler-playbooks.md#compiler-playbooks-16)]. Require the registry's embedded version [[compiler-playbooks-1](compiler-playbooks.md#compiler-playbooks-1)] to equal the installed tool's version [[cli-1](#cli-1)] and any parent attempt's version before preparing files or invoking workers. Validate the request and environment [[compiler-playbooks-8](compiler-playbooks.md#compiler-playbooks-8)], open or join the attempt [[standalone-compilation-8](standalone-compilation.md#standalone-compilation-8)] and return its absolute record path. Clean up a partial open on failure. |
-| `request <attempt> <phase-id>` | Serialize the complete child request [[compiler-playbooks-6](compiler-playbooks.md#compiler-playbooks-6)] selected by the pipeline from the active attempt's inputs, accepted products, planned paths and options. Require matching preceding evidence. Return one JSON text, preserving all path and option values. |
-| `source <source>` | Check Source role names [[verification-54](verification.md#verification-54)], commands and milestones [[verification-93](verification.md#verification-93)]. |
-| `normalized <raw> <source>` | Require command preservation [[verification-98](verification.md#verification-98)] and valid Source form [[verification-54](verification.md#verification-54)] [[verification-93](verification.md#verification-93)]. |
-| `gears <gears> [<source>]` | Check actor, result and package contracts [[verification-47](verification.md#verification-47)] [[verification-29](verification.md#verification-29)] [[verification-68](verification.md#verification-68)] and, with a Source, fidelity [[verification-25](verification.md#verification-25)]. |
-| `types`, `fsm`, `link` and `entry` | Run the isolated checks [[cli-54](#cli-54)]. For standalone linking, check the FSM input even without a GEARS file. Only a producing link check may correct an import [[compiler-playbooks-9](compiler-playbooks.md#compiler-playbooks-9)]. |
-| `finish <attempt>` | Read the registry's disposition [[compiler-playbooks-16](compiler-playbooks.md#compiler-playbooks-16)] as JSON from stdin. Audit and close the attempt on every outcome [[compiler-playbooks-11](compiler-playbooks.md#compiler-playbooks-11)] and return the finalized record [[compiler-playbooks-7](compiler-playbooks.md#compiler-playbooks-7)] to the registry when available. |
+| `definition <phase>` | Print the selected definition’s absolute path for the Coder to resolve adjacent references [[self-hosting-6](self-hosting.md#self-hosting-6)]. Accept `runtime` for the default runtime path [[self-hosting-13](self-hosting.md#self-hosting-13)]. For FSM production validate the producer and linker pair [[verification-88](verification.md#verification-88)]. |
+| `input [--target <path>]… <file>…` | Require each destination to be absent or a single-link regular file, outside reserved `.slc` and `.slc-verify` directories and physically distinct from inputs and other destinations. Print one fingerprint of the ordered input files’ contents. Fail on missing or unreadable files. |
+| `input --same <fingerprint> <file>…` | Succeed silently on a match. Fail if an input is missing, unreadable or changed. |
+| `source <source>` | Check role names [[verification-54](verification.md#verification-54)], commands and milestones [[verification-93](verification.md#verification-93)]. |
+| `normalized <raw> <source>` | Check Source form and command preservation [[verification-98](verification.md#verification-98)]. |
+| `gears <gears> [source]` | Check actor, result and package contracts [[verification-47](verification.md#verification-47)] [[verification-29](verification.md#verification-29)] [[verification-68](verification.md#verification-68)] and fidelity when given a Source [[verification-25](verification.md#verification-25)]. |
 
-- On every file check, including `normalized` and `gears`, `--attempt <path>` selects the active record and applies the corresponding input or product gates [[compiler-playbooks-8](compiler-playbooks.md#compiler-playbooks-8)] [[compiler-playbooks-9](compiler-playbooks.md#compiler-playbooks-9)]. Derive omitted operands from the record. Bind each fresh on-disk report to this invocation, step, round and exact input and candidate identities. Reject mismatched operands, stale reports and incomplete evidence.
-- For `slc-prefix`, pass the input GEARS path explicitly to `gears` for preflight. The operand-free `gears --attempt <path>` checks the prefix candidate against the original entry Source named by `upstream` [[compiler-playbooks-6](compiler-playbooks.md#compiler-playbooks-6)]. A missing candidate fails the product check without falling back to the input.
-- Keep `--complete` for independently supplied retained files [[completion-1](completion.md#completion-1)].
+- Use the workflow environment [[standalone-compilation-2](standalone-compilation.md#standalone-compilation-2)] and selected runtime pair [[standalone-compilation-3](standalone-compilation.md#standalone-compilation-3)] for runtime-dependent checks.
 
 ### cli-57
 
-When reporting an agentless operation [[cli-54](#cli-54)] [[cli-56](#cli-56)], the CLI shall distinguish acceptance, demonstrated defects and operational failure [[verification-73](verification.md#verification-73)]:
+When reporting a `slc check` operation [[cli-54](#cli-54)] [[cli-56](#cli-56)], the CLI shall distinguish the following outcomes [[verification-73](verification.md#verification-73)]:
 
-| Exit | Meaning |
+| Exit | Output |
 | --- | --- |
-| 0 | Operation completed, including an accepted check with only informational obligations. For `finish`, successful closure can report a failed compilation. |
-| 1 | Only demonstrated artifact findings. |
-| 2 | Usage, environment, unsafe or changed inputs, missing mandatory evidence, cancellation, checker failure or any mixture with such a failure. |
+| 0 | Requested value, silent match or a JSON check result on stdout with empty `findings` and a separate `information` array for any coverage obligations. |
+| 1 | Demonstrated file defects only. Write JSON with nonempty `findings` and independent `information` to stdout. |
+| 2 | Usage, unsafe destination, input change, missing evidence, environment or checker fault, including mixed failures. Write the reason to stderr and leave stdout empty. |
 
-- A standalone file check writes its full JSON findings and information to stdout. File-check usage errors go to stderr without a JSON report.
-- The registry reads the path from `env` and the terminal JSON from `finish` directly. On an `env` refusal, leave stdout empty and write one JSON object to stderr with `diagnostics` identifying the failed precondition and a remedy. Neither operation passes through a script.
-- A successful `request` writes exactly the encoded child text to stdout without a trailing newline. Refuse invalid UTF-8, NUL or more than 16,384 bytes before calling the child. Never truncate.
-- A file check with `--attempt` writes the full report to disk and only its decimal exit status to stdout without a newline. The script keeps that one string and exits with the same status. On the nonzero arm a second script requires exactly `1` before offering repair of a produced target. An input defect, absent or invalid report, unexpected status or script error never authorizes repair.
+- Fit file-check JSON within Playbook’s 16,384-byte UTF-8 limit [[2]]. On overflow keep an actionable summary, prioritizing defects, with the number omitted and the full diagnostics on stderr. Preserve the exit status.
 
 ## Internal Behavior
 
@@ -204,7 +202,7 @@ Where the run succeeds, when the slc executable runs a documented invocation for
 
 ### cli-16
 
-Where a run is rejected, a phase fails, or a phase reports `BLOCKED`, when the slc executable runs, the slc executable shall print the failure report — naming the failing phase and its target when a phase is at fault — to standard error, write nothing to standard output, and exit non-zero [[cli-4](#cli-4)], [[cli-11](#cli-11)].
+Where a run is rejected, a phase fails, or a phase reports `BLOCKED`, when the slc executable runs, the slc executable shall print the failure report — naming the failing phase, reason and any known target when a phase is at fault — to standard error, write nothing to standard output, and exit non-zero [[cli-4](#cli-4)], [[cli-11](#cli-11)].
 
 ### cli-38
 
@@ -301,30 +299,27 @@ When subprocess integration invokes help and compiles fixtures from an empty dir
 
 ### cli-55
 
-When the integration suite runs the built `slc check` with varied definition options using a recorded Captain with an unmarked receipt for its exact bytes and marked target definitions, it shall verify the applicable outcome:
-
-| Invocation | Required outcome |
-| --- | --- |
-| `fsm` with `--producer-definitions <directory>` | Succeed and leave the receipt intact [[cli-54](#cli-54)]. |
-| `fsm` with `--definitions <directory>` | Report an environment conflict and leave the receipt intact [[cli-54](#cli-54)]. |
-| `fsm` with an unsupported later-path obligation, then with that obligation and a contradictory local guard | Report the obligation as informational in JSON and exit zero on the first check, then report the obligation and the concrete defect and exit nonzero on the second [[cli-54](#cli-54)]. |
-| `fsm` with both options, `fsm` with either option missing its directory, or `link` with either option and its directory | Exit unsuccessfully with FSM definition-option usage on standard error and no JSON report [[cli-54](#cli-54)]. |
-
-### cli-58
-
-When integration runs the built checker through real Playbook scripts and directly, the suite shall verify the following matrix:
+When integration runs the built `slc check fsm` on a recorded Captain, the suite shall verify these cases:
 
 | Case | Assertion |
 | --- | --- |
-| Prepared attempt, definitions with adjacent helpers, valid raw and normalized Source, GEARS, FSM, link and entry | Resolve the selected installation despite stale SLC configuration, report each gate and finish with the checked bundle without calling an agent [[cli-56](#cli-56)]. |
-| Invalid Source, changed command, malformed GEARS, mistyped FSM or wrong link object | Report the specific defect and exit 1 [[cli-56](#cli-56)] [[cli-57](#cli-57)]. |
-| Normalization or prefix attempt with an unchanged valid input and defective output | Apply the product gates to the candidate. Verify separate prefix input preflight, failure on a missing candidate and comparison with `upstream` for changed prompts [[cli-56](#cli-56)]. |
-| A defect report exceeding 16,384 bytes | Preserve every finding in the attempt, retain only `1` and route the produced defect to repair [[cli-57](#cli-57)]. |
-| Child request with quotes, backslashes, Unicode and a newline in paths | Parse the one retained value as the complete request and recover the exact paths. Accept 16,384 bytes and refuse one byte more without a call [[cli-56](#cli-56)] [[cli-57](#cli-57)]. |
-| Missing or mismatched tool version, including a different release candidate | Refuse before opening an attempt or starting work [[cli-56](#cli-56)], with empty stdout and a structured diagnostic on stderr [[cli-57](#cli-57)]. |
-| Closure after a pending question | The registry receives the failed terminal JSON even though the close operation succeeded [[cli-56](#cli-56)] [[cli-57](#cli-57)]. |
-| Unavailable runtime, protected input change, stale report, interrupted checker or bad usage | Refuse with exit 2 and no repair or successful completion [[cli-56](#cli-56)] [[cli-57](#cli-57)]. |
+| Compatible definition pair selected by either option, with and without a stale sidecar | Use the selected pair without creating or changing a sidecar [[cli-54](#cli-54)]. |
+| Unsupported later-path obligation, alone and alongside a contradictory local guard | Retain the information on both checks. Exit 0 then 1 with the concrete finding [[cli-57](#cli-57)]. |
+| Both options, missing directory argument, or either option on `link` | Report usage for both options [[cli-54](#cli-54)] on stderr without JSON [[cli-57](#cli-57)]. |
+
+### cli-58
+
+When integration runs the installed checker directly and through Playbook scripts, the suite shall verify these cases:
+
+| Case | Assertion |
+| --- | --- |
+| Stale SLC configuration and valid files through entry | Resolve the installed definition, helpers and runtime [[cli-56](#cli-56)] and pass each machine and module check without agents [[cli-54](#cli-54)]. |
+| Invalid Source, lost command, malformed GEARS or changed prefix prompt | Identify the defect against the specified input [[cli-56](#cli-56)] and return findings with exit 1 [[cli-57](#cli-57)]. |
+| Standalone FSM with a custom runtime and no GEARS, mistyped module, or link importing a JavaScript sibling | Run independent checks, reject each actual defect and leave files unchanged [[cli-54](#cli-54)]. |
+| Findings larger than 16,384 bytes | The script receives valid bounded JSON with a finding and omitted count, complete diagnostics reach stderr and the check still exits 1 [[cli-57](#cli-57)]. |
+| Unchanged then missing or modified input, aliased destination, unavailable runtime or failed checker | Compare multiple inputs and reject aliases [[cli-56](#cli-56)]. Distinguish success from operational failures with empty stdout and exit 2 [[cli-57](#cli-57)]. |
 
 ## References
 
 [1]: https://www.npmjs.com/package/@sublang/cligent "Cligent: Unified TypeScript SDK for AI Coding Agent CLIs"
+[2]: https://github.com/sublang-ai/playbook/blob/v23.0.0/slc/link.md#script-execution "Playbook script output"
