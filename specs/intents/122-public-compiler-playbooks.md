@@ -5,8 +5,8 @@
 
 ## Status
 
-Design revised for review.
-Implementation awaits separate requests.
+The design revision is recorded in `cb172dc` with review corrections in `d222aef` and `d0abd5e`.
+All four implementation tasks below await separate requests.
 
 ## Intent
 
@@ -30,5 +30,14 @@ Each task is one commit including its integration or system tests.
 
 ## Verification
 
-- For the design, run global Spex 3.0.0 `spex lint`, check the specs-only diff and review each requirement for unnecessary machinery.
-- For implementation, run `npm run release:check` from a clean locked install. Confirm that a wrapper runs its extra step only on success, a host can answer a nested question, and the CLI reports that question with exit 2 without disturbing another session.
+### Design revision
+
+- Run `spex lint` with global Spex 3.0.0.
+- Set `base=$(git merge-base origin/main HEAD)`. Run `git diff --check "$base" HEAD` and confirm `git diff --name-only "$base" HEAD` lists only files under `specs/`.
+- In a clean checkout of the same revision, run `npm ci` and `npm run prepush -- "$base"` to check the outgoing commits, specs and types.
+- Require a clean independent review of `git diff "$base" HEAD`, including the decision and its corrections. Check that a phase author can use the file arguments, results and ordinary script steps without a second execution lifecycle.
+
+### Implementation
+
+Run `npm run release:check` from a clean locked install.
+Confirm that a wrapper runs its extra step only on success, a host can answer a nested question, and the CLI reports that question with exit 2 without disturbing another session.
