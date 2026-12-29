@@ -10,7 +10,8 @@ import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { RuntimePaths } from './verify-typescript.js';
 import type { EntryRequirements } from './entry-options.js';
-import { CompilerEnvironmentError, errorCode, messageOf } from './errors.js';
+import { CompilerEnvironmentError, messageOf } from './errors.js';
+import { isBarePackageSpecifier } from './runtime-package.js';
 
 let controllerEvidence: string | undefined;
 const information: string[] = [];
@@ -22,29 +23,9 @@ function fault(reason: string) {
   return reason;
 }
 
-function failure(
-  context: string,
-  error: unknown,
-  otherwise: 'artifact' | 'unverified' = 'artifact',
-) {
+function failure(context: string, error: unknown) {
   if (error instanceof CompilerEnvironmentError) return fault(messageOf(error));
-  const detail = `${context}: ${messageOf(error)}`;
-  const code = errorCode(error);
-  if (code === 'ERR_ACCESS_DENIED' && otherwise === 'unverified')
-    return messageOf(error);
-  if (
-    [
-      'ERR_MODULE_NOT_FOUND',
-      'MODULE_NOT_FOUND',
-      'ERR_PACKAGE_IMPORT_NOT_DEFINED',
-      'ERR_PACKAGE_PATH_NOT_EXPORTED',
-      'ENOENT',
-    ].includes(code)
-  )
-    return fault(`environment: ${detail}`);
-  return otherwise === 'unverified'
-    ? fault(`unverified: ${detail}`)
-    : `artifact: ${detail}`;
+  return `artifact: ${context}: ${messageOf(error)}`;
 }
 
 const onAdvisory = (finding: string) => information.push(finding);
@@ -76,9 +57,17 @@ async function check(
       ).href;
       registerHooks({
         resolve(specifier, context, nextResolve) {
-          return specifier === 'xstate'
-            ? { url: selected, shortCircuit: true }
-            : nextResolve(specifier, context);
+          if (specifier === 'xstate')
+            return { url: selected, shortCircuit: true };
+          try {
+            return nextResolve(specifier, context);
+          } catch (error) {
+            if (!isBarePackageSpecifier(specifier)) throw error;
+            throw new CompilerEnvironmentError(
+              `environment: cannot resolve package ${specifier}: ${messageOf(error)}`,
+              { cause: error },
+            );
+          }
         },
       });
     } catch (error) {
@@ -94,7 +83,7 @@ async function check(
     checkFsmTypeScript(file, undefined, roots, runtime);
   const { checkLinkedModuleContract, loadFsmModule, findMachineConfig } =
     await import('./verify.js');
-  const { checkEntryFactory, checkEntryOptions } =
+  const { checkEntryFactory, checkEntryOptions, validationIoFailed } =
     await import('./entry-options.js');
   const { fsmConformanceFindings, fsmContinuationFindings } =
     await import('./runner.js');
@@ -192,13 +181,7 @@ async function check(
       try {
         findMachineConfig(await loadFsmModule(fsmPath));
       } catch (error) {
-        return [
-          failure(
-            `cannot inspect the selected FSM ${fsmPath}`,
-            error,
-            'unverified',
-          ),
-        ];
+        return [failure(`cannot inspect the selected FSM ${fsmPath}`, error)];
       }
     }
     return [
@@ -264,11 +247,14 @@ async function check(
         options = entry.validateOptions(supplied);
         observe('validateOptions', 'passed', options);
       } catch (error) {
+        if (
+          error instanceof CompilerEnvironmentError ||
+          validationIoFailed(error)
+        )
+          throw error;
         return [
-          failure(
-            'safe initialization needs a source-permitted startup option fixture',
-            error,
-            'unverified',
+          fault(
+            `unverified: safe initialization needs a source-permitted startup option fixture: ${messageOf(error)}`,
           ),
         ];
       }

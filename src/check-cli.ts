@@ -8,7 +8,7 @@ import { parseSource } from './artifacts.js';
 import { resolveDefinitionControllerContract } from './controller-contract-evidence.js';
 import { errorCode, messageOf } from './errors.js';
 import { assertSafeTarget, pathsAlias } from './execution.js';
-import { hashBytes, hashFile } from './hash.js';
+import { hashBytes } from './hash.js';
 import { isolatedCheck } from './isolated-check.js';
 import { prepareManagedEnvironment } from './managed-compilation.js';
 import {
@@ -50,12 +50,15 @@ function usage(): never {
   );
 }
 
-async function requireFile(path: string, product = false) {
+async function readInput(path: string, product = false) {
   const info = await (product ? lstat(path) : stat(path));
   if (!info.isFile() || (product && info.nlink !== 1))
     throw new Error(
       `expected a ${product ? 'single-link ' : ''}regular file: ${path}`,
     );
+  // Establish readability before TypeScript or the loader can turn an
+  // input I/O error into a diagnostic about the checked file.
+  return readFile(path);
 }
 
 async function definition(phase: string) {
@@ -80,8 +83,7 @@ async function definition(phase: string) {
     default:
       return usage();
   }
-  await requireFile(path);
-  await readFile(path);
+  await readInput(path);
   return path;
 }
 
@@ -102,10 +104,7 @@ async function input(args: string[]) {
   if (!args.length || args.some((arg) => arg.startsWith('--'))) usage();
   const files = args.map((arg) => resolve(arg));
   const hashes = [];
-  for (const file of files) {
-    await requireFile(file);
-    hashes.push(await hashFile(file));
-  }
+  for (const file of files) hashes.push(hashBytes(await readInput(file)));
   for (const target of targets) {
     await assertSafeTarget(target, files);
     files.push(target);
@@ -186,26 +185,24 @@ async function checkFiles(
   const paths = args.map((arg) => resolve(arg));
   const [first, second, third] = paths;
   if (kind === 'source' && paths.length === 1) {
-    await requireFile(first);
-    return sourceFindings(await readFile(first, 'utf8'));
+    return sourceFindings((await readInput(first)).toString('utf8'));
   }
   if (kind === 'normalized' && paths.length === 2) {
-    await requireFile(first);
-    await requireFile(second, true);
-    const raw = await readFile(first, 'utf8');
-    const text = await readFile(second, 'utf8');
+    const raw = (await readInput(first)).toString('utf8');
+    const text = (await readInput(second, true)).toString('utf8');
     return [...sourceFindings(text), ...checkNormalizedCommands(raw, text)];
   }
   if (kind === 'gears' && (paths.length === 1 || paths.length === 2)) {
-    await requireFile(first, true);
-    const gears = await readFile(first, 'utf8');
-    if (second) await requireFile(second);
+    const gears = (await readInput(first, true)).toString('utf8');
     return [
       ...checkGearsResultContract(gears),
       ...checkGearsActorContract(gears),
       ...checkGearsPackageContract(gears),
       ...(second
-        ? checkSourceGearsContract(await readFile(second, 'utf8'), gears)
+        ? checkSourceGearsContract(
+            (await readInput(second)).toString('utf8'),
+            gears,
+          )
         : []),
     ];
   }
@@ -215,35 +212,35 @@ async function checkFiles(
   let artifact: string;
   if (kind === 'fsm' && paths.length >= 1 && paths.length <= 3) {
     artifact = second ?? first;
-    await requireFile(artifact, true);
+    await readInput(artifact, true);
     let gears: string | undefined = second ? first : fsmPaths(artifact).gears;
     try {
-      await requireFile(gears);
+      await readInput(gears);
     } catch (error) {
       if (second || errorCode(error) !== 'ENOENT') throw error;
       gears = undefined;
     }
     runtime ??= third ?? defaultPlaybookLinkTarget();
-    await requireFile(runtime);
+    await readInput(runtime);
     definitions ??= reservedSlcPipelineDir();
     job = 'fsm';
     values = [gears, artifact, runtime, definitions, true];
   } else if (kind === 'types' && paths.length === 1) {
     artifact = first;
-    await requireFile(artifact, true);
+    await readInput(artifact, true);
     job = 'types';
     values = [first];
   } else if ((kind === 'link' || kind === 'entry') && paths.length === 2) {
     artifact = second;
-    await requireFile(first, true);
-    await requireFile(second);
+    await readInput(first, true);
+    await readInput(second);
     job = kind === 'link' ? 'linked' : 'lifecycle';
     let requirements;
     if (original) {
-      await requireFile(original);
+      await readInput(original);
       const { gears, entry } = fsmPaths(artifact);
       if (!(await pathsAlias(original, entry))) {
-        await requireFile(gears);
+        await readInput(gears);
         requirements = await entryRequirements(gears);
       }
     }

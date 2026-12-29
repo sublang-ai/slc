@@ -7,7 +7,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { errorCode, messageOf } from './errors.js';
+import { CompilerEnvironmentError, errorCode, messageOf } from './errors.js';
 import {
   type CheckRuntime,
   checkFsmTypeScript,
@@ -143,6 +143,14 @@ function plainJson(value: unknown, active = new Set<object>()): boolean {
   return valid;
 }
 
+/** A failed system call or denied side effect is not an option rejection. */
+export function validationIoFailed(error: unknown): boolean {
+  return (
+    (error instanceof Error && 'syscall' in error) ||
+    errorCode(error) === 'ERR_ACCESS_DENIED'
+  );
+}
+
 /** No runtime instance is constructed and no valid required option is invented. */
 export async function checkEntryOptions(opts: {
   linkedPath: string;
@@ -169,7 +177,8 @@ export async function checkEntryOptions(opts: {
     try {
       returned = validate(value);
     } catch (error) {
-      if (errorCode(error) === 'ERR_ACCESS_DENIED')
+      if (error instanceof CompilerEnvironmentError) throw error;
+      if (validationIoFailed(error))
         findings.add(`entry options contract: ${messageOf(error)}`);
       continue;
     } // A real required option may be absent from either empty probe.

@@ -3,6 +3,7 @@
 
 import { execFile } from 'node:child_process';
 import {
+  chmod,
   cp,
   link,
   mkdir,
@@ -15,7 +16,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -92,7 +93,7 @@ describe('agentless file checks (cli-58)', () => {
     return json.findings.join('\n') as string;
   }
 
-  async function refusal(reason: RegExp, ...args: string[]) {
+  async function refusal(reason: RegExp | string, ...args: string[]) {
     const { stdout } = await check(2, ...args);
     expect(stdout).toMatch(/^[^\r\n]+\n?$/);
     expect(stdout).not.toContain('findings');
@@ -312,6 +313,18 @@ describe('agentless file checks (cli-58)', () => {
     await report(0, 'types', target);
   });
 
+  it('checks an erased default interface export as ESM in an untyped project', async () => {
+    await writeFile(join(cwd, 'package.json'), '{}');
+    await writeFile(join(cwd, 'helper.ts'), 'export type T = string;');
+    const target = join(cwd, 'main.ts');
+    // CommonJS would allow this extensionless type import.
+    await writeFile(
+      target,
+      "export default interface X { value: import('./helper').T }",
+    );
+    expect(await report(1, 'types', target)).toMatch(/TS2835.*helper/);
+  });
+
   it('distinguishes missing relative and package side-effect imports', async () => {
     const target = join(cwd, 'main.ts');
     await writeFile(target, "import './absent.ts';\n");
@@ -416,7 +429,7 @@ describe('agentless file checks (cli-58)', () => {
     expect(await readFile(manifest, 'utf8')).toBe('{"type":"commonjs"}');
   });
 
-  it('distinguishes forbidden writes during import and validation from missing startup data', async () => {
+  it('distinguishes failed I/O during import and validation from missing startup data', async () => {
     const { linked, fsm, gears, source } = await bundle();
     const fs = "import { writeFileSync } from 'node:fs';\n";
     const write = `writeFileSync(${JSON.stringify(source)}, 'changed');\n`;
@@ -441,6 +454,19 @@ describe('agentless file checks (cli-58)', () => {
     ).toContain(denied);
     expect(await report(1, 'entry', entry, fsm)).toContain(denied);
     expect(await readFile(source, 'utf8')).toBe(rolelessSource(''));
+
+    await writeFile(
+      linked,
+      "import { readFileSync } from 'node:fs';\n" +
+        rolelessLinked.replace(
+          'if (options',
+          "readFileSync(new URL('./absent.txt', import.meta.url));\n  if (options",
+        ),
+    );
+    expect(
+      await report(1, 'link', linked, fsm, '--original', source),
+    ).toContain('absent.txt');
+    expect(await report(1, 'entry', entry, fsm)).toContain('absent.txt');
 
     await writeFile(
       linked,
@@ -484,10 +510,66 @@ export const flowMachine = createMachine({
       expect(findings).toContain(state + ': invoke.input does not carry');
   });
 
-  it.each(['fsm', 'link'])(
-    'refuses a dependency with declarations but no JavaScript during %s verification',
-    async (operation) => {
-      const { fsm, linked } = await bundle();
+  it.for([
+    ['types', 'fsm'],
+    ['fsm', 'fsm'],
+    ['fsm', 'gears'],
+    ['gears', 'gears'],
+    ['link', 'linked'],
+  ] as const)(
+    'refuses an unreadable input for %s (%s)',
+    async ([operation, file], { skip }) => {
+      const files = await bundle();
+      const target = files[file];
+      await chmod(target, 0);
+      try {
+        // Windows and privileged accounts may still be able to read the file.
+        const denied = await readFile(target).catch((error) => error.code);
+        skip(Buffer.isBuffer(denied), 'File mode does not restrict reads');
+        expect(denied).toBe('EACCES');
+        const args = {
+          types: [files.fsm],
+          fsm: [files.fsm],
+          gears: [files.gears],
+          link: [files.linked, files.fsm],
+        };
+        await refusal(basename(target), operation, ...args[operation]);
+      } finally {
+        await chmod(target, 0o600);
+      }
+    },
+  );
+
+  describe.each(['fsm', 'link'])('%s load failures', (operation) => {
+    async function loadFixture(code: string) {
+      const { dir, fsm, linked } = await bundle();
+      if (operation === 'fsm') {
+        await writeFile(fsm, code + '\n' + rolelessFsm);
+        return [operation, fsm];
+      }
+      await writeFile(join(dir, 'loader.ts'), code);
+      await writeFile(linked, "import './loader.ts';\n" + rolelessLinked);
+      return [operation, linked, fsm];
+    }
+
+    it('reports a missing JavaScript import even when TypeScript resolves its sibling', async () => {
+      const args = await loadFixture("import './helper.js';");
+      await writeFile(
+        join(cwd, 'flow.playbook', 'helper.ts'),
+        'export const value = 1;',
+      );
+      expect(await report(1, ...args)).toContain('helper.js');
+    });
+
+    it('reports a missing file opened during import', async () => {
+      const args = await loadFixture(
+        "import { readFileSync } from 'node:fs';\n" +
+          "readFileSync(new URL('./absent.txt', import.meta.url));",
+      );
+      expect(await report(1, ...args)).toContain('absent.txt');
+    });
+
+    it('refuses a dependency with declarations but no JavaScript', async () => {
       const pkg = join(cwd, 'node_modules', 'probe-adapter');
       await mkdir(pkg, { recursive: true });
       await writeFile(
@@ -495,15 +577,12 @@ export const flowMachine = createMachine({
         '{"type":"module","types":"index.d.ts","main":"index.js"}',
       );
       await writeFile(join(pkg, 'index.d.ts'), 'export const version: string;');
-      await writeFile(
-        operation === 'fsm' ? fsm : linked,
-        "export { version } from 'probe-adapter';\n" +
-          (operation === 'fsm' ? rolelessFsm : rolelessLinked),
+      const args = await loadFixture(
+        "export { version } from 'probe-adapter';",
       );
-      const args = operation === 'fsm' ? [fsm] : [linked, fsm];
-      await refusal(/probe-adapter/, operation, ...args);
-    },
-  );
+      await refusal(/probe-adapter/, ...args);
+    });
+  });
 
   it('keeps a bounded UTF-8 report through Playbook scripts and sends all findings to stderr', async () => {
     const path = join(cwd, "角色 '一'.md");

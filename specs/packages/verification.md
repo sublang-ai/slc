@@ -132,7 +132,8 @@ When checking a TypeScript FSM, linked module, or emitted entry, SLC shall apply
 
 - SLC's installed TypeScript and Node ambient types, ES2022 NodeNext strict checking, unused-local, unused-parameter, implicit-override, switch-fallthrough, isolated-module, case-consistency, verbatim-module and erasable-syntax checks;
 - native `.ts` imports under `noEmit`, installed declaration checking skipped, original filenames and relative imports preserved, and runtime declarations resolved from the selected target environment [[standalone-compilation-3](standalone-compilation.md#standalone-compilation-3)];
-- actual standalone ESM scope or project module formats, including `allowJs` and `checkJs` for emitted JavaScript-entry import and export checking, without reading project tsconfig, using a project/global compiler, checking unrelated tests, modifying sources or dependencies, or emitting files;
+- actual standalone ESM scope or project module formats, treating an ambiguous project file with an import or export declaration in the original source as ESM even if type stripping erases it;
+- `allowJs` and `checkJs` for emitted JavaScript-entry import and export checking, without reading project tsconfig, using a project/global compiler, checking unrelated tests, modifying sources or dependencies, or emitting files;
 - deterministic file/line/code diagnostics, separate checker-environment failure, and cancellation checked before local work and after yielding pending cancellation events ([DR-039](../decisions/039-strict-fsm-boundary.md), [DR-068](../decisions/068-standalone-compilation-environment.md)).
 
 ### Test generation
@@ -420,7 +421,8 @@ When a compiler-owned check returns findings or fails to finish, SLC shall repor
 
 | Cause | Diagnostic and consequence |
 | --- | --- |
-| Missing or incompatible checker, SDK, runtime, declaration, or module environment | Environment failure naming the actual dependency or path and remedy. |
+| Unreadable check input or missing or incompatible checker, SDK, runtime, declaration or module environment | Environment failure naming the actual dependency or path and remedy. |
+| Failure while loading or running the checked file, including a missing relative module or a missing file the code opens | Artifact defect unless the checker’s own environment is at fault or a package the file or its helpers import by name cannot be resolved. Report either exception as an environment failure. |
 | Established invalid artifact type, export, structural or local transition contract, relay, or source preservation in a mandatory check | Artifact defect with phase, location and concrete finding, eligible for bounded same-Coder correction where applicable [[phase-execution-56](phase-execution.md#phase-execution-56)]. |
 | Unproved local coverage [[verification-6](#verification-6)] or child-input composition [[verification-39](#verification-39)] | Identify the state or item, the unresolved obligation and the missing evidence as machine-readable information, including when an analysis limit is reached or mandatory findings appear beside it. Retain it without refusal, Coder correction, a change in Reviewer scheduling, or a change to acceptance history at the producer, post-acceptance recheck, supplied-input preflight, retained completion, standalone check, CI or emitted suite. |
 | Missing evidence for an independently required check | Unverified, naming the missing evidence and requirement. Apply that check's mandatory acceptance rule. |

@@ -96,8 +96,8 @@ When reporting a `slc check` operation [[cli-54](#cli-54)] [[cli-56](#cli-56)], 
 | Exit | Output |
 | --- | --- |
 | 0 | Requested value, silent match or a JSON check result on stdout with empty `findings` and a separate `information` array for any coverage obligations. |
-| 1 | Demonstrated file defects only. Write JSON with nonempty `findings` and independent `information` to stdout. |
-| 2 | Usage, unsafe destination, input change, missing evidence, environment or checker fault, including mixed failures. Write a single-line reason without `findings` to stdout for the calling script. Send any additional detail to stderr. |
+| 1 | Demonstrated file defects only. Failures while loading or running the file count as defects unless a package the file or its helpers import by name cannot be resolved or the checker’s own environment is at fault. Write JSON with nonempty `findings` and independent `information` to stdout. |
+| 2 | Usage, unsafe destination, unreadable or changed input, missing evidence, environment or checker fault, including mixed failures. Write a single-line reason without `findings` to stdout for the calling script. Send any additional detail to stderr. |
 
 - Bound diagnostic output on stdout to Playbook’s 16,384 UTF-8 bytes [[2]]. For oversized reports keep a valid JSON summary prioritizing findings with an omitted count, send full diagnostics to stderr and preserve the exit status.
 
@@ -314,13 +314,16 @@ When integration runs the installed checker directly and through Playbook script
 
 | Case | Assertion |
 | --- | --- |
-| Stale SLC configuration and valid files through entry | Resolve all five definitions, helpers and runtime, with no trailing newline on paths or fingerprints [[cli-56](#cli-56)] and pass each machine and module check without agents [[cli-54](#cli-54)]. |
-| Standalone checks inside a fresh artifact directory and outside it | Prepare the canonical environment and check external files in place against the same installed pair. Refuse incompatible imports without changing the surrounding project [[cli-56](#cli-56)]. |
-| Link with `--original` | Apply the validator and factory checks to an eligible current entry. Skip them for historical GEARS or an entry alias of the original input [[cli-54](#cli-54)]. |
-| Invalid Source, lost command, malformed GEARS or changed prefix prompt | Identify the defect against the specified input [[cli-56](#cli-56)] and return findings with exit 1 [[cli-57](#cli-57)]. |
-| Standalone FSM with a custom runtime and no GEARS, mistyped module, or link importing a JavaScript sibling | Run independent checks, reject each actual defect and leave files unchanged [[cli-54](#cli-54)]. |
-| Findings larger than 16,384 bytes | The script receives valid bounded JSON with a finding and omitted count, complete diagnostics reach stderr and the check still exits 1 [[cli-57](#cli-57)]. |
-| Unchanged then missing or modified input, aliased destination, unavailable runtime or failed checker | Compare multiple inputs and reject aliases [[cli-56](#cli-56)]. Require exit 2 with the concrete reason on retained stdout and no findings for operational failures [[cli-57](#cli-57)]. |
+| Stale SLC configuration and a fresh canonical bundle | Resolve all five definitions, adjacent helpers and runtime, print paths without a trailing newline and prepare the installed runtime pair [[cli-56](#cli-56)]. Pass every machine and module check through entry without agents [[cli-54](#cli-54)]. |
+| Multiple inputs and destinations | Print one fingerprint without a trailing newline, match silently, detect reordering, changes and removal, and reject reserved, nonregular or aliased targets without writing [[cli-56](#cli-56)]. Fail with exit 2 and a one-line reason [[cli-57](#cli-57)]. |
+| Invalid roles, command or instruction fence, lost command, malformed GEARS results or changed prefix prompt | Identify the defect against the supplied files [[cli-56](#cli-56)] and return findings with exit 1 [[cli-57](#cli-57)]. |
+| External project with absent, untyped or explicit package metadata | Follow ESM imports through entry, apply ESM resolution even to an erased default interface export, accept a CommonJS helper and refuse conflicting module settings or a different runtime installation without changing the project [[cli-56](#cli-56)]. |
+| FSM with sibling GEARS or with a custom runtime alone | Detect command drift, child suspension defects and missing continuation inputs even for states named like diagnostic categories [[cli-54](#cli-54)]. Report these and strict type errors as findings with exit 1 [[cli-57](#cli-57)]. |
+| Link with an absent FSM edge, a JavaScript sibling or `--original` | Report wrong imports without editing. Check compatibility and validator exports for an eligible current entry only, skipping historical GEARS and an entry alias of the original input [[cli-54](#cli-54)]. |
+| Missing imports during typing, FSM loading or loading a link helper | Exit 1 for a missing relative import, even with a TypeScript sibling, or a missing file opened at import. Exit 2 for a missing package, even with declarations or a concurrent file defect [[cli-57](#cli-57)]. |
+| Forbidden writes during import or validation, failed reads during validation, or missing startup data | Preserve the file and report failed I/O as findings with exit 1. Report missing evidence with exit 2 [[cli-57](#cli-57)]. |
+| Unreadable inputs to `types`, `fsm` (including sibling GEARS), `gears` or `link`, missing or changed runtime, or premature checker exit | Exit 2 with the concrete one-line reason on stdout and no findings [[cli-57](#cli-57)]. |
+| Oversized UTF-8 findings and a missing Source through Playbook scripts | Retain the same stdout and exit as direct checks. For exit 1 keep valid JSON within 16,384 bytes with findings and an omitted count and send full diagnostics to stderr. For exit 2 retain the missing path [[cli-57](#cli-57)]. |
 
 ## References
 

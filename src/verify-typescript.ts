@@ -11,7 +11,10 @@ import {
 import { basename, dirname, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { compileFunction } from 'node:vm';
-import { resolveRuntimePackage } from './runtime-package.js';
+import {
+  isBarePackageSpecifier,
+  resolveRuntimePackage,
+} from './runtime-package.js';
 import { setTimeout as delay } from 'node:timers/promises';
 
 export interface RuntimePaths {
@@ -24,7 +27,11 @@ export interface CheckRuntime extends RuntimePaths {
 }
 
 /** Node detects ESM syntax in ambiguous standalone .ts and .js files. */
-function standaloneEsm(path: string, text: string): boolean {
+function standaloneEsm(
+  ts: typeof import('typescript'),
+  path: string,
+  text: string,
+): boolean {
   if (!/\.[jt]s$/.test(path) || /[/\\]node_modules[/\\]/.test(path))
     return false;
   const manifest = findPackageJSON(pathToFileURL(path));
@@ -35,9 +42,13 @@ function standaloneEsm(path: string, text: string): boolean {
     JSON.parse(readFileSync(manifest, 'utf8')).type
   )
     return false;
-  // Parse as Node's CommonJS wrapper without running it. Only syntax that
-  // fails this parse needs the ESM fallback (including top-level await).
-  // TypeScript still diagnoses invalid syntax on the unchanged source.
+  // The program forces module detection. Ask the parser about the original
+  // syntax before Node erases type-only imports and exports.
+  if (
+    ts.isExternalModule(ts.createSourceFile(path, text, ts.ScriptTarget.Latest))
+  )
+    return true;
+  // Other syntax such as top-level await also rules out a CommonJS wrapper.
   try {
     compileFunction(path.endsWith('.ts') ? stripTypeScriptTypes(text) : text, [
       'exports',
@@ -174,7 +185,7 @@ function check(
       source &&
       !source.isDeclarationFile &&
       source.impliedNodeFormat !== ts.ModuleKind.ESNext &&
-      standaloneEsm(name, source.text)
+      standaloneEsm(ts, name, source.text)
     )
       source.impliedNodeFormat = ts.ModuleKind.ESNext;
     return source;
@@ -198,11 +209,7 @@ function check(
     ) =>
       imports.map((literal) => {
         const specifier = literal.text;
-        if (
-          !source.isDeclarationFile &&
-          !ts.isExternalModuleNameRelative(specifier) &&
-          !URL.canParse(specifier)
-        )
+        if (!source.isDeclarationFile && isBarePackageSpecifier(specifier))
           packageImports.add(`${from}:${literal.getStart(source)}`);
         const mode = ts.getModeForUsageLocation(source, literal, options);
         const result = ts.resolveModuleName(
