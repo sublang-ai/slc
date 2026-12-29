@@ -6,7 +6,8 @@
 ## Status
 
 Design recorded in `27aaf9a` and reviewed through `20ee4b2`.
-Full-change review, owner acceptance and merge to `sublang-ai/slc` `main` remain pending.
+The four review corrections below are incorporated in the design.
+Owner acceptance is pending.
 This pull request contains the decision, revised specs and implementation plan only.
 The numbered tasks await separate requests after merge.
 
@@ -19,7 +20,7 @@ Keep verification independent of the chosen agents.
 ## Deliverables
 
 - [x] Decision and spec contracts for composition, configuration, verification, publication and migration, with a plan for the follow-up work.
-- [ ] Agentless checks, reports and recoverable attempts, including the four review corrections (tasks 1–2).
+- [ ] Agentless checks, reports and recoverable attempts, with verification of the four review corrections (tasks 1–2).
 - [ ] Five callable phases and the `slc-compile` pipeline, with a host test of the extra packaging step used by skillc (tasks 3–4).
 - [ ] Thin CLI and library invocation, player configuration and migration guidance (task 5).
 - [ ] Matching npm and public Spex packages with release checks (task 6).
@@ -28,7 +29,7 @@ Keep verification independent of the chosen agents.
 
 Each task is one commit with its integration or system tests, any corresponding spec and map corrections, and progress here.
 
-1. [ ] Expose the standalone Source, normalization and GEARS checks and separate findings from operational failures [[cli-56](../packages/cli.md#cli-56)] [[cli-57](../packages/cli.md#cli-57)]. Settle the four review corrections below in this commit and repoint the obsolete decision comment in `scripts/test-acceptance.mjs` at [DR-078](../decisions/078-public-compiler-playbooks.md).
+1. [ ] Expose the standalone Source, normalization and GEARS checks and separate findings from operational failures [[cli-56](../packages/cli.md#cli-56)] [[cli-57](../packages/cli.md#cli-57)]. Verify the four design corrections below against this commit and repoint the obsolete decision comment in `scripts/test-acceptance.mjs` at [DR-078](../decisions/078-public-compiler-playbooks.md).
 2. [ ] Implement `env`, `request`, attempt-bound checks and `finish` [[cli-56](../packages/cli.md#cli-56)]. Cover staging, protected inputs, controller receipts, file-backed reports, recovery and rollback [[compiler-playbooks-11](../packages/compiler-playbooks.md#compiler-playbooks-11)].
 3. [ ] Author the five phase Sources and the pipeline Source with their package manifests, roles and dependencies [[compiler-playbooks-1](../packages/compiler-playbooks.md#compiler-playbooks-1)]. Put ordering and optional passes in the pipeline [[compiler-playbooks-2](../packages/compiler-playbooks.md#compiler-playbooks-2)] and bounded checks, review and correction in the phases [[compiler-playbooks-10](../packages/compiler-playbooks.md#compiler-playbooks-10)]. Check Source form and the declared dependency graph.
 4. [ ] Build and review the six workflows with the locked bootstrap pair [[compiler-playbooks-1](../packages/compiler-playbooks.md#compiler-playbooks-1)]. Adopt the released Playbook lifecycle, supply registry companions and exercise direct, nested and interrupted calls [[compiler-playbooks-16](../packages/compiler-playbooks.md#compiler-playbooks-16)]. Use a wrapper fixture that packages only a verified result [[compiler-playbooks-12](../packages/compiler-playbooks.md#compiler-playbooks-12)].
@@ -57,7 +58,7 @@ Check each correction separately in the task 1 commit and again at the final imp
 | --- | --- |
 | Prefix recovery | Check the migration advice in [DR-078](../decisions/078-public-compiler-playbooks.md) and the recovery case in [[compiler-playbooks-14](../packages/compiler-playbooks.md#compiler-playbooks-14)]. Require both `--upstream <entry-source>` and `-o <art-dir>/<basename>.gears.md` so the next phase can consume the result instead of the standalone pass default [[pipeline-33](../packages/pipeline.md#pipeline-33)]. |
 | Retained layout | Check step 2 of [[compiler-playbooks-11](../packages/compiler-playbooks.md#compiler-playbooks-11)] for artifact-relative names, including the FSM's companion receipt [[verification-88](../packages/verification.md#verification-88)]. Verify the pair can be copied back together. |
-| Cancellation | Limit the recovery advice to refusals. Compare the migration row with [[compiler-playbooks-7](../packages/compiler-playbooks.md#compiler-playbooks-7)] and the finalizer. Cancellation retains copies without promising a refusal report. |
+| Cancellation | Check that the recovery advice covers refusals only. Compare the migration row with [[compiler-playbooks-7](../packages/compiler-playbooks.md#compiler-playbooks-7)] and the finalizer. Cancellation retains copies without promising a refusal report. |
 | Launcher arguments | Compare [[compiler-playbooks-5](../packages/compiler-playbooks.md#compiler-playbooks-5)] with the open step in [[compiler-playbooks-16](../packages/compiler-playbooks.md#compiler-playbooks-16)]. Both should call the original argument vector “launcher arguments” and keep it outside the public request. |
 
 ### Implementation acceptance after merge
