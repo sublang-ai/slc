@@ -11,6 +11,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-30
+
 ### Added
 
 - Six composable compiler playbooks under `packages/`. Call `slc-compile`
@@ -18,6 +20,14 @@ and this project adheres to
   The npm and Spex installations share the same checked runnable files.
   [Maintainer instructions](README.md#completing-the-spex-release) cover
   ordered publication and retries after the GitHub and npm release.
+- `slc check` can locate phase definitions, fingerprint inputs, check output
+  paths and validate Source, normalized text and GEARS without agents.
+  Scripts can distinguish file defects (exit 1) from invocation or
+  environment errors (exit 2).
+- `slc check fsm <fsm> [--runtime <path>]` checks a machine on its own
+  and uses compatible sibling GEARS when available.
+- `slc check link` and `slc playbook --complete` accept `--original` to
+  protect the raw input when emitting an entry after normalization.
 
 ### Changed
 
@@ -29,6 +39,9 @@ and this project adheres to
   [migration guide](README.md#migrating-public-compilation).
   Directory pipelines retain SLC settings and incremental builds.
   `--complete` remains agentless.
+- Public builds, standalone checks and `--complete` use the selected FSM
+  producer and linker definitions directly. Only directory pipelines
+  use recorded controller receipts.
 - Require Playbook `^23.0.1` for repeated steps and interrupted requests.
 
 ### Fixed
@@ -1374,7 +1387,8 @@ they are, stay on SLC 0.25 with Playbook 21.
 - Made demo repository-root initialization safe inside a containing checkout.
 - Rejected unrelated shared-engine imports as pinned runtime factories.
 
-[Unreleased]: https://github.com/sublang-ai/slc/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/sublang-ai/slc/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/sublang-ai/slc/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/sublang-ai/slc/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/sublang-ai/slc/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/sublang-ai/slc/compare/v0.23.0...v0.24.0
