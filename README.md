@@ -89,9 +89,22 @@ Genuinely historical entries retain the legacy loader behavior
 
 ## Quick start
 
-Create `${SPEX_HOME:-$HOME/.spex}/config/playbook.config.yaml` or merge
-these settings into your existing Playbook configuration. This example
-uses Codex. For Claude Code, change all three `adapter` values to `claude`.
+SLC and the `playbook` command normally read
+`${SPEX_HOME:-$HOME/.spex}/config/playbook.config.yaml`.
+If you use **Spex IDE**, you can skip creating that file. Find your global
+Spex repository under `${SPEX_HOME:-$HOME/.spex}/workspace/` and pass its
+`config/playbook.config.yaml` to SLC. Replace `<repo-folder>` with the name
+of that repository’s folder.
+
+```sh
+ide_settings="${SPEX_HOME:-$HOME/.spex}/workspace/<repo-folder>/config/playbook.config.yaml"
+slc playbook my-workflow.md --with "$ide_settings"
+```
+
+If both files exist, the IDE settings override the shared settings for
+this run. To set up the shared file instead, create it or merge in the
+following settings. This example uses Codex. For Claude Code, change all
+three `adapter` values to `claude`.
 
 ```yaml
 captain:
@@ -279,7 +292,30 @@ printing or exiting. A pending question returns `ok: false` with a
 clarification report. Injected `buildSlcDeps` executors are for directory
 pipelines only.
 
-For in-session Boss replies or custom follow-up steps, use the exported
+To launch your own pipeline around `slc-compile`, supply its root and any
+other roleless playbooks as registry module URLs. The same private launcher
+provides the six compiler playbooks, phase bindings and `slc` on `PATH`.
+
+```js
+import { runCompilerPlaybook } from '@sublang/slc'
+
+const result = await runCompilerPlaybook({
+  id: 'build',
+  text: 'Source: my-workflow.md',
+  modules: {
+    build: new URL('./build.registry.mjs', import.meta.url).href,
+    package: new URL('./package.registry.mjs', import.meta.url).href,
+  },
+})
+```
+
+Pass the argument text without the slash command. Optional `withPaths`
+applies the same files as repeated `--with` flags. `cwd`, `signal` and
+`progress` work as in `runSlc`. Check `result.kind` for `terminal` (the
+root’s `terminal` and `output`, including authored refusals), `pending`
+(`questions`) or `failed` (`reason`).
+
+For in-session Boss replies, use the exported
 `compilerModules` map in your own Playbook host with Playbook `^23.0.1`,
 matching `slc` and POSIX `sh` on `PATH`. Send `Source: my-workflow.md` to
 `slc-compile`. Individual phases also need a separate `Target:` line,

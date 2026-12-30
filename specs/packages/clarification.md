@@ -33,7 +33,7 @@ When a directory pipeline host prompts a transformation-performing agent, the ho
 
 ### clarification-4
 
-When SLC receives a valid clarification request, it shall stop before subsequent phases and deterministic completion, expose outcome `clarification-required` with schema `sublang.slc.clarification.v1`, stopped phase, target, original invocation source paths (`sources`) and questions, and instruct the user to edit those inputs and repeat the same command:
+When the CLI or `runSlc` receives a valid clarification request, it shall stop before subsequent phases and deterministic completion, expose outcome `clarification-required` with schema `sublang.slc.clarification.v1`, stopped phase, target, original invocation source paths (`sources`) and questions, and instruct the user to edit those inputs and repeat the same command:
 
 - Public workflow launched by SLC — pending questions converted from the active frame [[clarification-11](#clarification-11)].
 - Directory phase — a decoded request [[clarification-2](#clarification-2)] that passes protected-input and chain checks [[phase-execution-5](phase-execution.md#phase-execution-5)] and physical target-safety checks [[phase-execution-39](phase-execution.md#phase-execution-39)].
@@ -64,7 +64,7 @@ When Boss answers a pending question [[clarification-13](#clarification-13)], th
 
 ### clarification-11
 
-When the SLC launcher's single turn [[compiler-playbooks-5](compiler-playbooks.md#compiler-playbooks-5)] leaves Boss questions pending [[clarification-13](#clarification-13)], the launcher alone shall convert every pending question on the active frame of the public session snapshot into a report question [[clarification-1](#clarification-1)]:
+When a public compilation through the CLI or `runSlc` [[compiler-playbooks-5](compiler-playbooks.md#compiler-playbooks-5)] leaves Boss questions pending [[clarification-13](#clarification-13)], SLC shall convert every pending question on the active frame of the public session snapshot into a report question [[clarification-1](#clarification-1)]:
 
 - Preserve each question’s id and exact text.
 - Derive the reason from the operation awaiting the answer and the evidence from available context such as the original source, phase, asker and source item.
