@@ -4,14 +4,14 @@
 format: 3
 org: sublang
 name: slc-compile
-version: 0.26.0
+version: 0.27.0
 description: Compile a playbook
 license: Apache-2.0
 main:
   - playbooks/slc-compile
 dependencies:
-  sublang/slc-normalize: 0.26.0
-  sublang/slc-text2gears: 0.26.0
-  sublang/slc-prefix: 0.26.0
-  sublang/slc-gears2fsm: 0.26.0
-  sublang/slc-link: 0.26.0
+  sublang/slc-normalize: 0.27.0
+  sublang/slc-text2gears: 0.27.0
+  sublang/slc-prefix: 0.27.0
+  sublang/slc-gears2fsm: 0.27.0
+  sublang/slc-link: 0.27.0

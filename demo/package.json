@@ -5,6 +5,6 @@
   "description": "Consumer project for the slc demo: npm install here, then compile and run the workflow from this directory.",
   "dependencies": {
     "@sublang/playbook": "^23.0.1",
-    "@sublang/slc": "^0.26.0"
+    "@sublang/slc": "^0.27.0"
   }
 }
