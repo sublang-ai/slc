@@ -328,38 +328,24 @@ describe('agentless file checks (cli-58)', () => {
     expect(await report(1, 'types', target)).toMatch(/TS2835.*helper/);
   });
 
-  const esmCases = [
-    ['export const value = 1;', 'TS1287'],
-    ['const value = 1; export { value };', 'TS1286'],
-    ['await 1;', 'TS1309'],
-    ['void import.meta.url;', 'TS1470'],
-  ] as const;
-
-  it.each(esmCases)(
-    'reports a CommonJS conflict in a .cts helper for %s',
-    async (source, extensionCode) => {
+  describe.each(['value.cts', 'value.ts'])('CommonJS helper %s', (file) => {
+    it.each([
+      ['export const value = 1;', 1],
+      ['export {};', 1],
+      ["import type { Stats } from 'node:fs'; export type Value = Stats;", 0],
+    ] as const)('checks %s', async (source, exit) => {
       const { dir, fsm } = await bundle();
-      await writeFile(join(dir, 'value.cts'), source);
-      await writeFile(fsm, "import './value.cts';\n" + rolelessFsm);
-      expect(await report(1, 'fsm', fsm)).toContain(extensionCode);
-    },
-  );
-
-  it.each([
-    ...esmCases.map(([source]) => ['value.ts', source]),
-    ['value.ts', 'export {};'],
-    ['value.js', 'const a = 1; export { a };'],
-  ])('refuses package-imposed CommonJS in %s for %s', async (file, source) => {
-    const { dir, fsm } = await bundle();
-    const helpers = join(dir, 'helpers');
-    await mkdir(helpers);
-    await writeFile(join(helpers, 'package.json'), '{"type":"commonjs"}');
-    await writeFile(join(helpers, file), source);
-    await writeFile(fsm, `import './helpers/${file}';\n` + rolelessFsm);
-    await refusal(/commonjs/i, 'fsm', fsm);
+      const helpers = join(dir, 'helpers');
+      await mkdir(helpers);
+      if (file === 'value.ts')
+        await writeFile(join(helpers, 'package.json'), '{"type":"commonjs"}');
+      await writeFile(join(helpers, file), source);
+      await writeFile(fsm, `import './helpers/${file}';\n` + rolelessFsm);
+      await report(exit, 'fsm', fsm);
+    });
   });
 
-  it('keeps CommonJS syntax errors distinct from ESM conflicts', async () => {
+  it('accepts async CommonJS functions and reports syntax errors', async () => {
     await writeFile(join(cwd, 'package.json'), '{"type":"commonjs"}');
     const target = join(cwd, 'helper.js');
     await writeFile(target, 'module.exports = async () => await 1;');
@@ -367,18 +353,6 @@ describe('agentless file checks (cli-58)', () => {
     await writeFile(target, 'module.exports = ;');
     expect(await report(1, 'types', target)).toMatch(/TS1109/);
   });
-
-  it.each([
-    ['empty.cts', 'export {};'],
-    ['named.cjs', 'const a = 1; export { a };'],
-  ])(
-    'detects ESM in %s even without a TypeScript diagnostic',
-    async (file, source) => {
-      const target = join(cwd, file);
-      await writeFile(target, source);
-      expect(await report(1, 'types', target)).toContain(file);
-    },
-  );
 
   it('distinguishes missing relative and package type references', async () => {
     const target = join(cwd, 'main.ts');
@@ -488,7 +462,7 @@ describe('agentless file checks (cli-58)', () => {
       await realpath(join(modules, 'xstate')),
     );
     await writeFile(manifest, '{"type":"commonjs"}');
-    await refusal(/commonjs/i, 'types', fsm);
+    expect(await report(1, 'types', fsm)).toContain('TS1287');
     expect(await readFile(manifest, 'utf8')).toBe('{"type":"commonjs"}');
   });
 

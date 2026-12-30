@@ -34,12 +34,13 @@ export const ENTRY_OPTIONS_CONTRACT = [
   '- validation must not construct or initialize the runtime.',
 ].join('\n');
 
-async function loadLinked(opts: {
-  linkedPath: string;
-  fsmPath: string;
-}): Promise<Record<string, unknown>> {
+type LinkedArtifact = Parameters<typeof loadLinkedModuleForVerification>[0];
+
+async function loadLinked(
+  opts: LinkedArtifact,
+): Promise<Record<string, unknown>> {
   return (
-    existsSync(opts.fsmPath)
+    opts.load || existsSync(opts.fsmPath)
       ? await loadLinkedModuleForVerification(opts)
       : await loadFsmModule(opts.linkedPath)
   ) as Record<string, unknown>;
@@ -51,10 +52,9 @@ async function loadLinked(opts: {
  * factory without `compat`, which that decision may read as historical, is
  * refused here.
  */
-export async function checkEntryFactory(opts: {
-  linkedPath: string;
-  fsmPath: string;
-}): Promise<string[]> {
+export async function checkEntryFactory(
+  opts: LinkedArtifact,
+): Promise<string[]> {
   if (!existsSync(opts.linkedPath)) return []; // The generic target check owns absence.
   let linked: { default?: unknown };
   try {
@@ -96,10 +96,7 @@ export async function checkPreparedEntry(opts: {
 }
 
 /** Capability detection, not a version, date, arity or option-schema inference. */
-async function linkedOptionsValidator(opts: {
-  linkedPath: string;
-  fsmPath: string;
-}): Promise<unknown> {
+async function linkedOptionsValidator(opts: LinkedArtifact): Promise<unknown> {
   const module = await loadLinked(opts);
   if (!Object.hasOwn(module, 'validateOptions')) return undefined;
   if (typeof module.validateOptions !== 'function') {
@@ -152,12 +149,9 @@ export function validationIoFailed(error: unknown): boolean {
 }
 
 /** No runtime instance is constructed and no valid required option is invented. */
-export async function checkEntryOptions(opts: {
-  linkedPath: string;
-  fsmPath: string;
-  runtime?: CheckRuntime;
-  signal?: AbortSignal;
-}): Promise<string[]> {
+export async function checkEntryOptions(
+  opts: LinkedArtifact & { runtime?: CheckRuntime; signal?: AbortSignal },
+): Promise<string[]> {
   if (!existsSync(opts.linkedPath)) return []; // The generic target check owns absence.
   opts.signal?.throwIfAborted();
   let candidate: unknown;

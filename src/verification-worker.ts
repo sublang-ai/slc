@@ -88,6 +88,12 @@ async function check(
   const { fsmConformanceFindings, fsmContinuationFindings } =
     await import('./runner.js');
 
+  // A public check already has a fresh process. Let Node strip types
+  // before wrapping CommonJS, and share one module graph for this check.
+  const load = runtime
+    ? (path: string) => import(pathToFileURL(path).href)
+    : undefined;
+
   if (job === 'fsm') {
     const [source, target, linkTarget, definitionsDir, fresh] = args as [
       string | undefined,
@@ -107,6 +113,7 @@ async function check(
           {
             definitionsDir,
             fresh,
+            load,
             onAdvisory,
             describeFailure: runtime
               ? (error) =>
@@ -142,9 +149,9 @@ async function check(
     entry: EntryRequirements,
   ) => [
     ...(entry.currentFactory
-      ? await checkEntryFactory({ linkedPath, fsmPath })
+      ? await checkEntryFactory({ linkedPath, fsmPath, load })
       : []),
-    ...(await checkEntryOptions({ linkedPath, fsmPath, runtime })),
+    ...(await checkEntryOptions({ linkedPath, fsmPath, runtime, load })),
   ];
   if (job === 'entry')
     return entryFindings(...(args as [string, string, EntryRequirements]));
@@ -163,7 +170,7 @@ async function check(
         ...types,
         `artifact: linked runtime imports an unchecked JavaScript FSM sibling (${edges.javascript.join(', ')}); import the actual checked TypeScript FSM ${fsmPath}`,
       ];
-    if (runtime) {
+    if (load) {
       if (!edges.typescript.length)
         return [
           ...types,
@@ -179,7 +186,7 @@ async function check(
       // The directory gate can defer an unavailable FSM to a later phase.
       // An explicit file check has no later opportunity to verify fidelity.
       try {
-        findMachineConfig(await loadFsmModule(fsmPath));
+        findMachineConfig(await load(fsmPath));
       } catch (error) {
         return [failure(`cannot inspect the selected FSM ${fsmPath}`, error)];
       }
@@ -189,6 +196,7 @@ async function check(
       ...(await checkLinkedModuleContract({
         linkedPath,
         fsmPath,
+        load,
         describeLoadFailure: runtime
           ? (error) => failure('linked module could not be imported', error)
           : undefined,
@@ -311,7 +319,7 @@ async function check(
           `artifact: initialization performed business work: ${effects.join(', ')}`,
         ];
       // Ensure native import of the actual FSM is possible, not a staged substitute.
-      await loadFsmModule(fsmPath);
+      await (load ?? loadFsmModule)(fsmPath);
       return [];
     } catch (error) {
       observe('lifecycle', 'failed', messageOf(error));

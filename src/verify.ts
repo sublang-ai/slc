@@ -4770,7 +4770,9 @@ export async function loadFsmModule(fsmPath: string): Promise<unknown> {
 export async function loadLinkedModuleForVerification(opts: {
   linkedPath: string;
   fsmPath: string;
+  load?: typeof loadFsmModule;
 }): Promise<unknown> {
+  if (opts.load) return opts.load(opts.linkedPath);
   const linkedSource = await readFile(opts.linkedPath, 'utf8');
   const fsmStem = basename(opts.fsmPath, '.ts');
   const runtimeSpecifier = `./${fsmStem}.js`;
@@ -5175,6 +5177,7 @@ async function inspectLinkedPromptContract(opts: {
   config: MachineConfigLike;
   linkedPath: string;
   fsmPath: string;
+  load?: typeof loadFsmModule;
   evidence: {
     provenance?: unknown;
     runtimeDeclaration?: PlaybookRuntimeDeclaration;
@@ -5209,10 +5212,7 @@ async function inspectLinkedPromptContract(opts: {
     };
   };
   try {
-    linked = (await loadLinkedModuleForVerification({
-      linkedPath: opts.linkedPath,
-      fsmPath: opts.fsmPath,
-    })) as typeof linked;
+    linked = (await loadLinkedModuleForVerification(opts)) as typeof linked;
   } catch (error) {
     return withoutModule({ loadError: { cause: error } });
   }
@@ -5277,20 +5277,22 @@ async function inspectLinkedPromptContract(opts: {
 export async function checkLinkedModuleContract(opts: {
   linkedPath: string;
   fsmPath: string;
+  load?: typeof loadFsmModule;
   describeLoadFailure?: (error: unknown) => string;
 }): Promise<string[]> {
   if (!existsSync(opts.linkedPath) || !existsSync(opts.fsmPath)) return [];
   let config: MachineConfigLike;
   try {
-    config = findMachineConfig(await loadFsmModule(opts.fsmPath));
+    config = findMachineConfig(
+      await (opts.load ?? loadFsmModule)(opts.fsmPath),
+    );
   } catch {
     return [];
   }
 
   const contract = await inspectLinkedPromptContract({
     config,
-    linkedPath: opts.linkedPath,
-    fsmPath: opts.fsmPath,
+    ...opts,
     evidence: {},
   });
   const findings = [...contract.schemaFindings];

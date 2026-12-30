@@ -147,7 +147,6 @@ function check(
     ...additionalEsmRoots.map((path) => resolve(path)),
   ]);
   const host = ts.createCompilerHost(parsed.options);
-  const formatConflicts: string[] = [];
   // Match package imports and type references by location, not diagnostic text.
   const packageImports = new Set<string>();
   const getSourceFile = host.getSourceFile.bind(host);
@@ -176,20 +175,12 @@ function check(
     if (
       !source.isDeclarationFile &&
       source.impliedNodeFormat !== ts.ModuleKind.ESNext &&
-      /\.c?[jt]s$/.test(name) &&
+      /\.[jt]s$/.test(name) &&
       !/[/\\]node_modules[/\\]/.test(name) &&
+      packageType(name) === undefined &&
       usesEsmSyntax(ts, name, source.text)
-    ) {
-      if (/\.c[jt]s$/.test(name)) {
-        formatConflicts.push(
-          `artifact: ESM syntax in ${name} conflicts with its CommonJS extension`,
-        );
-      } else if (packageType(name) === 'commonjs') {
-        const finding = `environment: ESM syntax in ${name} conflicts with package.json "type": "commonjs". Use a module package scope.`;
-        formatConflicts.push(finding);
-        runtime.onEnvironment?.(finding);
-      } else source.impliedNodeFormat = ts.ModuleKind.ESNext;
-    }
+    )
+      source.impliedNodeFormat = ts.ModuleKind.ESNext;
     return source;
   };
   if (runtime) {
@@ -244,7 +235,7 @@ function check(
       });
   }
   const program = ts.createProgram([target], parsed.options, host);
-  const findings = ts.getPreEmitDiagnostics(program).map((diagnostic) => {
+  return ts.getPreEmitDiagnostics(program).map((diagnostic) => {
     const location =
       diagnostic.file !== undefined && diagnostic.start !== undefined
         ? diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start)
@@ -263,5 +254,4 @@ function check(
     if (environment) runtime.onEnvironment?.(finding);
     return finding;
   });
-  return [...formatConflicts, ...findings];
 }

@@ -1835,6 +1835,7 @@ export async function fsmConformanceFindings(
   contract: {
     definitionsDir?: string;
     fresh?: boolean;
+    load?: typeof loadFsmModule;
     record?: (evidence: string) => void;
     onAdvisory?: (finding: string) => void;
     describeFailure?: (error: unknown) => string;
@@ -1852,7 +1853,7 @@ export async function fsmConformanceFindings(
   try {
     const [gears, fsm, fsmBytes] = await Promise.all([
       source === undefined ? undefined : readFile(source, 'utf8'),
-      loadFsmModule(target),
+      (contract.load ?? loadFsmModule)(target),
       readFile(target),
     ]);
     const config = findMachineConfig(fsm);
