@@ -17,7 +17,7 @@ When invoked as `slc playbook <source> --complete`, SLC shall select the supplie
 - Use the invocation directory rules [[pipeline-6](pipeline.md#pipeline-6)] [[pipeline-7](pipeline.md#pipeline-7)] [[pipeline-15](pipeline.md#pipeline-15)] and require the declared text `.md` → GEARS `.md` → FSM `.ts` → Playbook `.ts` formats.
 - Require a regular-file runtime target from `--link <target>` or the installed default [[self-hosting-13](self-hosting.md#self-hosting-13)].
 - With `--original <path>`, include that original input in output alias protection [[phase-execution-42](phase-execution.md#phase-execution-42)], including entry omission if it aliases that input [[self-hosting-15](self-hosting.md#self-hosting-15)]. The entry-form Source remains the operand.
-- Refuse other pipelines, named phases, a raw operand, `-o`, normalization, optimization, rebuilding and link options.
+- Refuse other pipelines, named phases, a raw operand, `--config`, `-o`, normalization, optimization, rebuilding and link options.
 
 ### completion-2
 

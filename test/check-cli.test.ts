@@ -17,7 +17,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 import { createXStatePlaybookRuntime } from '@sublang/playbook/xstate-runtime';
@@ -46,14 +46,17 @@ const invoke = promisify(execFile);
 
 describe('agentless file checks (cli-58)', () => {
   let cwd: string;
+  let nodeArgs: string[];
   beforeEach(async () => {
+    nodeArgs = [];
     cwd = await mkdtemp(join(tmpdir(), 'slc check-'));
     await writeFile(join(cwd, 'slc.config.yaml'), 'stale: [');
   });
   afterEach(async () => rm(cwd, { recursive: true, force: true }));
 
   async function check(code: number, ...args: string[]) {
-    const result = await invoke(process.execPath, [cli, 'check', ...args], {
+    const command = [...nodeArgs, cli, 'check', ...args];
+    const result = await invoke(process.execPath, command, {
       cwd,
       env: {
         ...process.env,
@@ -325,24 +328,55 @@ describe('agentless file checks (cli-58)', () => {
     expect(await report(1, 'types', target)).toMatch(/TS2835.*helper/);
   });
 
-  it.each([
-    ['export const value = 1;', 'TS1287', 'TS1287'],
-    ['const value = 1; export { value };', 'TS1286', 'TS1295'],
-    ['await 1;', 'TS1309', 'TS1309'],
-    ['void import.meta.url;', 'TS1470', 'TS1470'],
-  ])(
-    'distinguishes CommonJS selected by a helper extension from package metadata for %s',
-    async (source, extensionCode, packageCode) => {
+  const esmCases = [
+    ['export const value = 1;', 'TS1287'],
+    ['const value = 1; export { value };', 'TS1286'],
+    ['await 1;', 'TS1309'],
+    ['void import.meta.url;', 'TS1470'],
+  ] as const;
+
+  it.each(esmCases)(
+    'reports a CommonJS conflict in a .cts helper for %s',
+    async (source, extensionCode) => {
       const { dir, fsm } = await bundle();
-      const helpers = join(dir, 'helpers');
-      await mkdir(helpers);
-      await writeFile(join(helpers, 'package.json'), '{"type":"commonjs"}');
       await writeFile(join(dir, 'value.cts'), source);
       await writeFile(fsm, "import './value.cts';\n" + rolelessFsm);
       expect(await report(1, 'fsm', fsm)).toContain(extensionCode);
-      await writeFile(join(helpers, 'value.ts'), source);
-      await writeFile(fsm, "import './helpers/value.ts';\n" + rolelessFsm);
-      await refusal(packageCode, 'fsm', fsm);
+    },
+  );
+
+  it.each([
+    ...esmCases.map(([source]) => ['value.ts', source]),
+    ['value.ts', 'export {};'],
+    ['value.js', 'const a = 1; export { a };'],
+  ])('refuses package-imposed CommonJS in %s for %s', async (file, source) => {
+    const { dir, fsm } = await bundle();
+    const helpers = join(dir, 'helpers');
+    await mkdir(helpers);
+    await writeFile(join(helpers, 'package.json'), '{"type":"commonjs"}');
+    await writeFile(join(helpers, file), source);
+    await writeFile(fsm, `import './helpers/${file}';\n` + rolelessFsm);
+    await refusal(/commonjs/i, 'fsm', fsm);
+  });
+
+  it('keeps CommonJS syntax errors distinct from ESM conflicts', async () => {
+    await writeFile(join(cwd, 'package.json'), '{"type":"commonjs"}');
+    const target = join(cwd, 'helper.js');
+    await writeFile(target, 'module.exports = async () => await 1;');
+    await report(0, 'types', target);
+    await writeFile(target, 'module.exports = ;');
+    expect(await report(1, 'types', target)).toMatch(/TS1109/);
+  });
+
+  it.each([
+    ['empty.cts', 'export {};'],
+    ['named.cjs', 'const a = 1; export { a };'],
+  ])(
+    'detects ESM in %s even without a TypeScript diagnostic',
+    async (file, source) => {
+      const target = join(cwd, file);
+      await writeFile(target, source);
+      expect(await report(1, 'types', target)).toContain(file);
     },
   );
 
@@ -581,6 +615,34 @@ export const flowMachine = createMachine({
     },
   );
 
+  // Advance only the parent's clock after a real worker event. Keep the
+  // import, reporting channel and worker shutdown on their normal paths.
+  async function expireDeadlineAfter(event: 'spawn' | 'message') {
+    const preload = join(cwd, 'deadline.mjs');
+    await writeFile(
+      preload,
+      `
+import { subscribe } from 'node:diagnostics_channel';
+import { mock } from 'node:test';
+subscribe('child_process', ({ process: child }) => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  child.once('${event}', () => queueMicrotask(() => mock.timers.tick(300_000)));
+});
+`,
+    );
+    nodeArgs = ['--import', pathToFileURL(preload).href];
+  }
+
+  it('reports a checker timeout before a completed report', async () => {
+    const { fsm } = await bundle();
+    await expireDeadlineAfter('spawn');
+    await refusal(
+      /checker-failed: isolated verification exceeded 300000ms/,
+      'fsm',
+      fsm,
+    );
+  });
+
   describe.each(['fsm', 'link'])('%s load failures', (operation) => {
     async function loadFixture(code: string) {
       const { dir, fsm, linked } = await bundle();
@@ -592,6 +654,12 @@ export const flowMachine = createMachine({
       await writeFile(linked, "import './loader.ts';\n" + rolelessLinked);
       return [operation, linked, fsm];
     }
+
+    it('reports a live handle after a completed report as a file defect', async () => {
+      const args = await loadFixture('setInterval(() => {}, 1000);');
+      await expireDeadlineAfter('message');
+      expect(await report(1, ...args)).toMatch(/kept.*running.*300000ms/);
+    });
 
     it('reports a missing JavaScript import even when TypeScript resolves its sibling', async () => {
       const args = await loadFixture("import './helper.js';");

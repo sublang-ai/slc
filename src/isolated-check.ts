@@ -71,16 +71,18 @@ export async function isolatedCheck(
       };
       const abort = () => end(signal?.reason);
       const limit = 300_000;
-      const timer = setTimeout(
-        () =>
-          end(
-            new Error(
-              `checker-failed: isolated verification exceeded ${limit}ms`,
-            ),
-          ),
-        limit,
-      );
       let success: (() => void) | undefined;
+      const timer = setTimeout(() => {
+        if (success)
+          return end(undefined, [
+            `artifact: checked file kept the worker running past the ${limit}ms verification deadline`,
+          ]);
+        end(
+          new Error(
+            `checker-failed: isolated verification exceeded ${limit}ms`,
+          ),
+        );
+      }, limit);
       child.on('message', (raw: unknown) => {
         const value =
           raw && typeof raw === 'object'

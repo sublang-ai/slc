@@ -3,14 +3,9 @@
 
 import { readFileSync, realpathSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import {
-  createRequire,
-  findPackageJSON,
-  stripTypeScriptTypes,
-} from 'node:module';
+import { createRequire, findPackageJSON } from 'node:module';
 import { basename, dirname, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { compileFunction } from 'node:vm';
 import {
   isBarePackageSpecifier,
   resolveRuntimePackage,
@@ -33,32 +28,26 @@ function packageType(path: string): unknown {
     return JSON.parse(readFileSync(manifest, 'utf8')).type;
 }
 
-/** Node detects ESM syntax in ambiguous standalone .ts and .js files. */
-function standaloneEsm(
+/** Inspect original syntax without the program's forced module detection. */
+function usesEsmSyntax(
   ts: typeof import('typescript'),
   path: string,
   text: string,
 ): boolean {
-  // The program forces module detection. Ask the parser about the original
-  // syntax before Node erases type-only imports and exports.
-  if (
-    ts.isExternalModule(ts.createSourceFile(path, text, ts.ScriptTarget.Latest))
-  )
-    return true;
-  // Other syntax such as top-level await also rules out a CommonJS wrapper.
-  try {
-    compileFunction(path.endsWith('.ts') ? stripTypeScriptTypes(text) : text, [
-      'exports',
-      'require',
-      'module',
-      '__filename',
-      '__dirname',
-    ]);
-    return false;
-  } catch (error) {
-    if (error instanceof SyntaxError) return true;
-    throw error;
+  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest);
+  // TypeScript recognizes imports, exports (including erased ones) and
+  // import.meta. Only await outside a function also requires a module.
+  function topLevelAwait(node: import('typescript').Node): boolean {
+    if (ts.isFunctionLike(node)) return false;
+    return (
+      ts.isAwaitExpression(node) ||
+      (ts.isForOfStatement(node) && !!node.awaitModifier) ||
+      (ts.isVariableDeclarationList(node) &&
+        (node.flags & ts.NodeFlags.AwaitUsing) === ts.NodeFlags.AwaitUsing) ||
+      !!ts.forEachChild(node, topLevelAwait)
+    );
   }
+  return ts.isExternalModule(source) || topLevelAwait(source);
 }
 
 /** Strict standalone FSM check without changing source or dependency resolution. */
@@ -158,7 +147,7 @@ function check(
     ...additionalEsmRoots.map((path) => resolve(path)),
   ]);
   const host = ts.createCompilerHost(parsed.options);
-  const packageCommonJs = new Set<string>();
+  const formatConflicts: string[] = [];
   // Match package imports and type references by location, not diagnostic text.
   const packageImports = new Set<string>();
   const getSourceFile = host.getSourceFile.bind(host);
@@ -187,15 +176,19 @@ function check(
     if (
       !source.isDeclarationFile &&
       source.impliedNodeFormat !== ts.ModuleKind.ESNext &&
-      /\.[jt]s$/.test(name) &&
-      !/[/\\]node_modules[/\\]/.test(name)
+      /\.c?[jt]s$/.test(name) &&
+      !/[/\\]node_modules[/\\]/.test(name) &&
+      usesEsmSyntax(ts, name, source.text)
     ) {
-      // Only a package-selected format can turn ESM syntax into an
-      // environment conflict. A .cts or .cjs file selects CommonJS itself.
-      const type = packageType(name);
-      if (type === 'commonjs') packageCommonJs.add(source.fileName);
-      else if (!type && standaloneEsm(ts, name, source.text))
-        source.impliedNodeFormat = ts.ModuleKind.ESNext;
+      if (/\.c[jt]s$/.test(name)) {
+        formatConflicts.push(
+          `artifact: ESM syntax in ${name} conflicts with its CommonJS extension`,
+        );
+      } else if (packageType(name) === 'commonjs') {
+        const finding = `environment: ESM syntax in ${name} conflicts with package.json "type": "commonjs". Use a module package scope.`;
+        formatConflicts.push(finding);
+        runtime.onEnvironment?.(finding);
+      } else source.impliedNodeFormat = ts.ModuleKind.ESNext;
     }
     return source;
   };
@@ -251,7 +244,7 @@ function check(
       });
   }
   const program = ts.createProgram([target], parsed.options, host);
-  return ts.getPreEmitDiagnostics(program).map((diagnostic) => {
+  const findings = ts.getPreEmitDiagnostics(program).map((diagnostic) => {
     const location =
       diagnostic.file !== undefined && diagnostic.start !== undefined
         ? diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start)
@@ -264,12 +257,11 @@ function check(
     const environment =
       runtime &&
       ((diagnostic.code === 2688 && !diagnostic.file) ||
-        (packageCommonJs.has(file) &&
-          [1287, 1295, 1309, 1470].includes(diagnostic.code)) ||
         ([2307, 2688, 2882, 7016].includes(diagnostic.code) &&
           packageImports.has(`${file}:${diagnostic.start}`)));
     const finding = `${environment ? 'environment: ' : ''}${at}: TS${diagnostic.code}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')}`;
     if (environment) runtime.onEnvironment?.(finding);
     return finding;
   });
+  return [...formatConflicts, ...findings];
 }

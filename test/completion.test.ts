@@ -1063,6 +1063,7 @@ export default createXStatePlaybookRuntime(captainMachine, {
   it('refuses compile flags, other forms, and raw Source without seeding config', async () => {
     await fixture();
     for (const args of [
+      ['--config', 'nonexistent.yaml'],
       ['-o', 'elsewhere.ts'],
       ['--normalize'],
       ['-O'],

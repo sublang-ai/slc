@@ -100,7 +100,9 @@ When reporting a `slc check` operation [[cli-54](#cli-54)] [[cli-56](#cli-56)], 
 | 2 | Usage, unsafe destination, unreadable or changed input, missing evidence, environment or checker fault, including mixed failures. Write a single-line reason without `findings` to stdout for the calling script. Send any additional detail to stderr. |
 
 - Bound diagnostic output on stdout to Playbook’s 16,384 UTF-8 bytes [[2]]. For oversized reports keep a valid JSON summary prioritizing findings with an omitted count, send full diagnostics to stderr and preserve the exit status.
-- Before reporting success, wait for work the checked code started that keeps Node running, including work the code did not await.
+- Treat ESM syntax in a file whose extension selects CommonJS as a file defect and a conflict with CommonJS imposed by package metadata as an environment fault [[cli-56](#cli-56)].
+- For checks that execute the file, wait for the worker to exit cleanly before reporting success. Apply the same failure rule to uncaught exceptions, unhandled rejections and attempts by the file to exit the worker.
+- At the five-minute verification deadline, report a file defect if the worker has reported success but work started by the file keeps it running. Without a complete report, report a checker fault.
 
 ## Internal Behavior
 
@@ -319,11 +321,12 @@ When integration runs the installed checker directly and through Playbook script
 | Multiple inputs and destinations | Print one fingerprint without a trailing newline, match silently, detect reordering, changes and removal, and reject reserved, nonregular or aliased targets without writing [[cli-56](#cli-56)]. Fail with exit 2 and a one-line reason [[cli-57](#cli-57)]. |
 | Invalid roles, command or instruction fence, lost command, malformed GEARS results or changed prefix prompt | Identify the defect against the supplied files [[cli-56](#cli-56)] and return findings with exit 1 [[cli-57](#cli-57)]. |
 | External project with absent, untyped or explicit package metadata | Follow ESM imports through entry, apply ESM resolution even to an erased default interface export, accept a CommonJS helper and refuse conflicting module settings or a different runtime installation without changing the project [[cli-56](#cli-56)]. |
-| ESM exports, top-level `await` or `import.meta` in a CommonJS helper | Exit 1 for a `.cts` helper and 2 for a `.ts` helper under `type: commonjs` [[cli-57](#cli-57)]. |
+| ESM exports, top-level `await` or `import.meta` in a CommonJS file | Exit 1 for `.cts` and `.cjs` files and 2 for `.ts` and `.js` helpers under `type: commonjs`, even without a TypeScript diagnostic. Accept `await` in an async function and report malformed CommonJS as a file defect [[cli-57](#cli-57)]. |
 | FSM with sibling GEARS or with a custom runtime alone | Detect command drift, child suspension defects and missing continuation inputs even for states named like diagnostic categories [[cli-54](#cli-54)]. Report these and strict type errors as findings with exit 1 [[cli-57](#cli-57)]. |
 | Link with an absent FSM edge, a JavaScript sibling or `--original` | Report wrong imports without editing. Check compatibility and validator exports for an eligible current entry only, skipping historical GEARS and an entry alias of the original input [[cli-54](#cli-54)]. |
 | Missing imports or type references during typing, FSM loading or loading a link helper | Exit 1 for a missing relative reference, even with a TypeScript sibling. Exit 2 for a missing package, even with declarations, a concurrent file defect or an unawaited dynamic import [[cli-57](#cli-57)]. |
 | FSM or link helper opens a missing file synchronously, with an unawaited promise or with a stream, leaves a rejection unhandled, throws from work scheduled at shutdown, calls `process.exit` or sets a nonzero exit code | Report the file failure with exit 1 in every case [[cli-57](#cli-57)]. |
+| Verification deadline before a report or with an interval left running by the FSM or link helper after a successful report | Exit 2 for the missing report and 1 for work keeping the worker alive [[cli-57](#cli-57)]. |
 | Forbidden writes during import or validation, failed reads or attempted exit during validation, or missing startup data | Preserve the file and report failed I/O or attempted exit as findings with exit 1. Report missing evidence with exit 2 [[cli-57](#cli-57)]. |
 | Unreadable inputs to `types`, `fsm` (including sibling GEARS), `gears` or `link`, missing or changed runtime, or premature checker exit | Exit 2 with the concrete one-line reason on stdout and no findings [[cli-57](#cli-57)]. |
 | Oversized UTF-8 findings and a missing Source through Playbook scripts | Retain the same stdout and exit as direct checks. For exit 1 keep valid JSON within 16,384 bytes with findings and an omitted count and send full diagnostics to stderr. For exit 2 retain the missing path [[cli-57](#cli-57)]. |

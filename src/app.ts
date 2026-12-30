@@ -444,6 +444,8 @@ export async function run(
     // work. Ordinary invocations retain first-run seeding even when incomplete.
     const completing =
       requestsCompletion(rest) && parseInvocation(rest).kind === 'complete';
+    if (completing && extracted.configPath !== undefined)
+      throw new Error('--complete requires an invocation without --config');
     const build =
       options.buildDeps ?? (completing ? buildCompletionDeps : buildSlcDeps);
     deps = await build({
