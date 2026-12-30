@@ -22,27 +22,47 @@ and this project adheres to
   ordered publication and retries after the GitHub and npm release.
 - `slc check` can locate phase definitions, fingerprint inputs, check output
   paths and validate Source, normalized text and GEARS without agents.
-  Scripts can distinguish file defects (exit 1) from invocation or
-  environment errors (exit 2).
 - `slc check fsm <fsm> [--runtime <path>]` checks a machine on its own
   and uses compatible sibling GEARS when available.
-- `slc check link` and `slc playbook --complete` accept `--original` to
-  protect the raw input when emitting an entry after normalization.
+- After normalization, `slc playbook <source> --complete --original <path>`
+  protects the raw input. If the entry would overwrite that file,
+  completion skips the entry and its build manifest.
 
 ### Changed
 
 - **Breaking** — `slc playbook`, its named phases and the corresponding
-  `runSlc` calls now use a fresh private Playbook session. Configure Captain,
-  `dev.coder` and `dev.reviewer` in `playbook.config.yaml`. Replace `--config`
-  with `--with` fragments and drop `--rebuild`. Public runs ignore SLC
-  settings and write directly to targets. See the
+  `runSlc` calls now use a fresh private Playbook session. These workflows
+  require a POSIX `sh` on `PATH`, including on Windows. Configure Captain,
+  `dev.coder` and `dev.reviewer` in `playbook.config.yaml` and enable review
+  per phase. Replace `--config` with `--with` fragments and drop `--rebuild`.
+  Public runs ignore SLC settings and write directly to targets. Directory
+  pipelines retain SLC settings and incremental builds. See the
   [migration guide](README.md#migrating-public-compilation).
-  Directory pipelines retain SLC settings and incremental builds.
-  `--complete` remains agentless.
+- **Breaking** — `slc playbook <source> --complete` rejects both `--config`
+  and `--with`. Drop these flags for agentless completion. It uses the
+  installed definitions and ignores SLC configuration, local `playbook`
+  directories and `SLC_PIPELINE_PATH`.
+- **Breaking** — `slc check` now reserves exit 1 and JSON findings for
+  file defects. Usage errors, unsafe paths, unreadable or changed inputs,
+  missing evidence and environment or checker failures take precedence.
+  They return exit 2 with a single line of plain text on stdout. Reports
+  over 16,384 bytes get a JSON summary on stdout and the full report on
+  stderr.
+- `slc check link` now requires a value import of the checked TypeScript
+  FSM. Pass `--original <path>` to check the options validator and runtime
+  factory for eligible current entries. Without the flag, the link check
+  skips entry validation. It never emits an entry.
 - Public builds, standalone checks and `--complete` use the selected FSM
   producer and linker definitions directly. Only directory pipelines
   use recorded controller receipts.
 - Require Playbook `^23.0.1` for repeated steps and interrupted requests.
+
+### Removed
+
+- SLC no longer archives phase, agent and checker evidence for each run
+  under `<art-dir>/.slc/attempts/<id>/`. A successful build that emits an
+  entry records its checks in `<art-dir>/build-manifest.json`. A failed run
+  can leave changed files beside the previous manifest.
 
 ### Fixed
 
