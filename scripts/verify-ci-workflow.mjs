@@ -609,6 +609,7 @@ const exactScripts = new Map([
     'verify:pins',
     'node scripts/generate-pins.mjs && git diff --exit-code -- pipelines/playbook/slc.pins.json',
   ],
+  ['verify:compiler-playbooks', 'node scripts/verify-compiler-playbooks.mjs'],
   ['test:package', 'node scripts/test-package.mjs'],
 ]);
 for (const [name, command] of exactScripts) {

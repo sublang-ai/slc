@@ -386,6 +386,7 @@ const requiredReleaseChecks = [
   'npm run verify:definitions',
   'npm run verify:release',
   'npm run verify:artifacts',
+  'npm run verify:compiler-playbooks',
   'npm run verify:pins',
   'npm run test:package',
 ];

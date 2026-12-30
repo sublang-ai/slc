@@ -288,6 +288,13 @@ Answer a suspended question in that session. Continue only on a
 `compiled` result, using the returned absolute paths. A `refused` result
 names the phase and reason. See the [workflow contract](specs/packages/compiler-playbooks.md).
 
+Once the matching Spex release is available, a host can also install
+`sublang/slc-compile` from `https://spex.sublang.ai` with
+`spex add sublang/slc-compile@<version>`. Use the exact SLC version.
+This brings in all five phases. To use just one, request its own package,
+for example `sublang/slc-prefix`. Each entry is at
+`playbooks/<id>/<id>.registry.mjs` in its package.
+
 ## Directory pipelines
 
 Directory pipelines, including `slc slc`, keep SLC configuration, pins,
@@ -500,7 +507,9 @@ A pull request merges on the minimal checks in
 the build and the fast tests (`npm run test:fast`). The full checks
 (`npm run release:check`) add the slow tests, the compiled meta-phase bundle
 reviews, byte-identical pin regeneration, both demo references and the
-installed-package smoke. To run them on GitHub without releasing, dispatch
+installed-package smoke. The full checks also reproduce the six compiler
+entries, compare the packed and Spex trees, and exercise both installations
+with scripted players. To run them on GitHub without releasing, dispatch
 **Full Checks** on any branch.
 
 To release, merge the version, changelog and demo dependency changes into
@@ -516,6 +525,37 @@ and publishes the package they checked. Pushing a tag releases nothing. If
 publishing fails partway, re-run the failed jobs to finish. See the
 [release spec](specs/packages/release.md) for the checklist and for release
 candidates.
+
+### Completing the Spex release
+
+When preparing a version, set every `packages/<id>/meta.yaml` version and
+the five dependencies of `slc-compile` to the exact npm version, including
+any `-rc.N`. The build stages the reviewed files in `dist/packages` and
+adds JavaScript companions for Node installations. CI uses a disposable
+local registry with a test account.
+
+After **Release** has succeeded on GitHub and npm, the designated maintainer
+checks out its tag in a clean directory, signs in to GitHub with `gh` and
+to `https://spex.sublang.ai` with Spex 10 as a publisher for `sublang`,
+and runs the following commands.
+
+```sh
+npm ci
+npm run build
+node scripts/publish-compiler-playbooks.mjs <release-run-id>
+```
+
+The script checks the workflow run, commit, tag, GitHub release and
+published npm package. It creates a temporary format 2 `spex.yaml` with
+one path request per package. It uploads missing phases and verifies
+each anonymous download before publishing the pipeline, then installs the
+exact pipeline version anonymously in an empty project. All six packages
+must match the checked files, including their executable bits.
+
+On a transient failure, keep the published versions and rerun the same
+command from the same tag. The script verifies existing versions before
+reusing them. A content mismatch stops the release and requires a new
+SLC version.
 
 ## Contributing
 

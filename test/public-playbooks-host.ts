@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
 
+import { realpathSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { isAbsolute, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { PlaybookCaptainRegistryEntry } from '@sublang/playbook/playbook-captain';
 import type {
   PlaybookCallResult,
@@ -12,14 +16,46 @@ import type {
 
 import { wrapper } from './public-playbooks-wrapper.js';
 
-async function compilerRuntime(id: string, review: boolean) {
-  const url = new URL(
-    `../packages/${id}/playbooks/${id}/${id}.registry.mjs`,
-    import.meta.url,
+const consumer = process.env.SLC_TEST_CONSUMER;
+const spex = process.env.SLC_TEST_SPEX_PACKAGES;
+if (consumer !== undefined && !isAbsolute(consumer))
+  throw new Error('SLC_TEST_CONSUMER must be absolute');
+if (spex !== undefined && (!consumer || !isAbsolute(spex)))
+  throw new Error(
+    'SLC_TEST_SPEX_PACKAGES requires a consumer and an absolute path',
   );
-  const entry: PlaybookCaptainRegistryEntry = (
-    await import(/* @vite-ignore */ url.href)
-  ).default;
+
+const compiler = consumer
+  ? join(consumer, 'node_modules/@sublang/slc')
+  : fileURLToPath(new URL('../', import.meta.url));
+export const cli = join(compiler, 'dist/cli.js');
+
+// Bypass Vite's checkout resolution for both installed distributions.
+const load = consumer && createRequire(join(consumer, 'package.json'));
+async function registryEntry(
+  id: string,
+): Promise<PlaybookCaptainRegistryEntry> {
+  const relative = `${id}/playbooks/${id}/${id}.registry.mjs`;
+  if (load) {
+    const file = spex
+      ? join(spex, relative)
+      : fileURLToPath(load('@sublang/slc').compilerModules[id]);
+    if (
+      realpathSync(file) !==
+      join(realpathSync(spex ?? join(compiler, 'dist/packages')), relative)
+    )
+      throw new Error(`Unexpected registry entry for ${id}: ${file}`);
+    const engine = '@sublang/playbook/xstate-runtime';
+    if (createRequire(file).resolve(engine) !== load.resolve(engine))
+      throw new Error(`${id} does not resolve the consumer's Playbook runtime`);
+    return load(file).default;
+  }
+  const url = new URL(`../packages/${relative}`, import.meta.url);
+  return (await import(/* @vite-ignore */ url.href)).default;
+}
+
+async function compilerRuntime(id: string, review: boolean) {
+  const entry = await registryEntry(id);
   const options = review && id !== 'slc-compile' ? { review: true } : {};
   return entry.createRuntime(entry.validateOptions(options));
 }

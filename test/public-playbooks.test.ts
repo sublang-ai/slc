@@ -13,7 +13,6 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { PlaybookRunResult } from '@sublang/playbook/runtime';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -23,7 +22,12 @@ import {
   rolelessFsm,
   rolelessLinked,
 } from './fixtures/roleless-script-artifact.js';
-import { CompilerHost, written, type Work } from './public-playbooks-host.js';
+import {
+  cli,
+  CompilerHost,
+  written,
+  type Work,
+} from './public-playbooks-host.js';
 
 const source = rolelessSource('');
 const gears = rolelessGears('');
@@ -46,7 +50,6 @@ const artifact = (suffix: string) => path('flow.playbook/flow.' + suffix);
 
 beforeEach(async () => {
   cwd = await realpath(await mkdtemp(join(tmpdir(), 'public slc-')));
-  const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
   await writeFile(path('slc'), `#!/bin/sh\nexec node "$TEST_SLC_CLI" "$@"\n`, {
     mode: 0o755,
   });

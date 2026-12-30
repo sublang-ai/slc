@@ -6,8 +6,9 @@
 ## Status
 
 The design revision is recorded in `cb172dc` with review corrections in `d222aef` and `d0abd5e`.
-Tasks 1 and 2 provide the agentless checks and six public workflows.
-Task 3 launches them from the CLI and library. Distribution in task 4 is next.
+All four implementation tasks are complete. The CLI and library launch the six public workflows.
+The packed npm and temporary Spex installations passed the same host checks.
+Independent review and the full CI checks are pending. Public release is a separate maintainer step.
 
 ## Intent
 
@@ -20,7 +21,7 @@ A caller can add its own step using the returned paths.
 - [x] Agentless checks usable from scripts.
 - [x] Six runnable workflows and their package manifests.
 - [x] CLI and library launcher, installed tests and migration guidance.
-- [ ] Matching npm and Spex distributions.
+- [x] Matching npm and Spex distributions.
 
 ## Tasks
 
@@ -29,7 +30,7 @@ Each task is one commit including its integration or system tests.
 1. [x] Expose the file checks, input comparison and definition lookup [[cli-56](../packages/cli.md#cli-56)]. Use the selected controller definitions for live checks [[verification-88](../packages/verification.md#verification-88)]. Remove the `.slc/attempts` archive code and support `--original` in the link check [[cli-54](../packages/cli.md#cli-54)] and agentless completion [[completion-1](../packages/completion.md#completion-1)].
 2. [x] Pin Playbook 23.0.1 and require its fixes on hosts. Author, build and review the six Sources, entries and package manifests with the locked tools [[compiler-playbooks-1](../packages/compiler-playbooks.md#compiler-playbooks-1)]. Exercise standalone calls, the pipeline inside a wrapper, Boss replies, bounded repair, optional review and failures [[compiler-playbooks-12](../packages/compiler-playbooks.md#compiler-playbooks-12)] [[compiler-playbooks-14](../packages/compiler-playbooks.md#compiler-playbooks-14)]. Cover dynamic XState resolution and import examples in comments in the script checks [[cli-58](../packages/cli.md#cli-58)].
 3. [x] Route full and named invocations through the public entries [[compiler-playbooks-5](../packages/compiler-playbooks.md#compiler-playbooks-5)] [[compiler-playbooks-15](../packages/compiler-playbooks.md#compiler-playbooks-15)]. Cover player configuration, private sessions, clarification, resumed completion and migration in installed tests and user guidance [[compiler-playbooks-13](../packages/compiler-playbooks.md#compiler-playbooks-13)]. Compile one small Source with Codex and again with Claude Code by changing only Playbook configuration and record the runs. Use public phase timing for benchmarks and retain directory call measurements [[compilation-measurement-2](../packages/compilation-measurement.md#compilation-measurement-2)]. Preserve directory pipelines and `slc slc`.
-4. [ ] Ship the reviewed entries in npm and prepare the matching six public packages. Verify parity [[continuous-integration-16](../packages/continuous-integration.md#continuous-integration-16)] and ordered publication and retry against a temporary registry [[release-37](../packages/release.md#release-37)]. Actual publication follows the release process.
+4. [x] Ship the reviewed entries in npm and prepare the matching six public packages. Verify parity [[continuous-integration-16](../packages/continuous-integration.md#continuous-integration-16)] and ordered publication and retry against a temporary registry [[release-37](../packages/release.md#release-37)]. Actual publication follows the release process.
 
 ## Verification
 
@@ -51,6 +52,11 @@ For task 3, run `npm run build` and `npm run test:package` to check the installe
 Use `test/public-launcher.test.ts` for player settings, private storage, pending questions, resumed success and refusal, progress and cancellation.
 Run `npx vitest run test/benchmark-public.test.mjs test/benchmark-compile.test.mjs test/phase-probe.test.ts` to compare public phase timing and directory call accounting.
 
+For task 4, start from a clean `npm ci` and `npm run build`.
+Run `npm run verify:compiler-playbooks` to repeat completion with both the locked compiler and the candidate, run the generated tests and compare the staged files with a fresh build.
+Run `npx vitest run test/compiler-packages.test.mjs` for refusal cases and stable and candidate publication against a temporary Spex registry.
+Run `npm run test:package` to compare the packed installation with all six anonymous downloads and run the same scripted host tests on both installations.
+
 Run `npm run release:check` in CI from a clean locked install.
 Confirm that a wrapper runs its extra step only on success, a host can answer a nested question, and the CLI reports that question with exit 2 without disturbing another session.
 
@@ -68,3 +74,4 @@ Only the Playbook settings changed. In each private `SPEX_HOME/config/playbook.c
 Both runs exited 0 through text2gears, gears2fsm, link and completion.
 Both returned GEARS, FSM, linked module, entry and manifest paths. Both `probe.mjs` entries imported with id `probe`.
 Both manifests recorded passing phase contracts, strict TypeScript and entry initialization and disposal.
+The same two live checks passed again with the task 4 dependencies on 2026-12-29.

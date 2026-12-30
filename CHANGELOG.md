@@ -15,6 +15,9 @@ and this project adheres to
 
 - Six composable compiler playbooks under `packages/`. Call `slc-compile`
   or a single phase and use the returned paths in a subsequent step.
+  The npm and Spex installations share the same checked runnable files.
+  [Maintainer instructions](README.md#completing-the-spex-release) cover
+  ordered publication and retries after the GitHub and npm release.
 
 ### Changed
 

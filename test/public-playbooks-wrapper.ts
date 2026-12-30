@@ -1,8 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
 
-import { createXStatePlaybookRuntime } from '@sublang/playbook/xstate-runtime';
-import { assign, fromPromise, setup } from 'xstate';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+
+// Resolve the caller's engine and XState in the same project as the workflows.
+const consumer = process.env.SLC_TEST_CONSUMER;
+const load = createRequire(
+  consumer ? join(consumer, 'package.json') : import.meta.url,
+);
+const {
+  createXStatePlaybookRuntime,
+}: typeof import('@sublang/playbook/xstate-runtime') = load(
+  '@sublang/playbook/xstate-runtime',
+);
+const { assign, fromPromise, setup }: typeof import('xstate') = load('xstate');
 
 // A downstream Playbook caller. Its only knowledge of SLC is the command,
 // labelled request and returned record. A refusal never enters the package step.

@@ -20,6 +20,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { verifyInstalledSdks } from './verify-installed-sdks.mjs';
+import { publishCompilerPackages } from './publish-compiler-playbooks.mjs';
+import { rehearsalRegistry } from './rehearsal-registry.mjs';
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const manifest = JSON.parse(
@@ -464,22 +466,52 @@ try {
     );
   }
 
-  // Run the same direct and Playbook script checks against the packed CLI
-  // and the consumer's own peer, including a fresh workflow environment.
-  execFileSync(
-    process.execPath,
-    [
-      join(repoRoot, 'node_modules/vitest/vitest.mjs'),
-      'run',
-      'test/check-cli.test.ts',
-      'test/public-launcher.test.ts',
-    ],
-    {
-      cwd: repoRoot,
-      stdio: 'inherit',
-      env: { ...process.env, SLC_TEST_CONSUMER: consumer },
-    },
-  );
+  // The checked tarball and a fresh, anonymous Spex install both run on
+  // the consumer's exact Playbook peer, with the same wrapper and players.
+  const registry = await rehearsalRegistry(scratch);
+  let installed;
+  try {
+    const head = 'a'.repeat(40);
+    installed = await publishCompilerPackages({
+      version: manifest.version,
+      head,
+      tagCommit: head,
+      run: {
+        path: '.github/workflows/release.yml',
+        event: 'workflow_dispatch',
+        status: 'completed',
+        conclusion: 'success',
+        head_sha: head,
+      },
+      release: { tag_name: 'v' + manifest.version, draft: false },
+      packages: join(repoRoot, 'dist/packages'),
+      npmPackages: join(consumer, 'node_modules/@sublang/slc/dist/packages'),
+      registry: registry.url,
+      publisherHome: registry.publisherHome,
+      work: consumer,
+    });
+  } finally {
+    await registry.close();
+  }
+
+  for (const spex of [false, true]) {
+    console.log(`Checking public workflows from ${spex ? 'Spex' : 'npm'}`);
+    const env = { ...process.env, SLC_TEST_CONSUMER: consumer };
+    if (spex) env.SLC_TEST_SPEX_PACKAGES = installed;
+    else delete env.SLC_TEST_SPEX_PACKAGES;
+    execFileSync(
+      process.execPath,
+      [
+        join(repoRoot, 'node_modules/vitest/vitest.mjs'),
+        'run',
+        'test/public-playbooks.test.ts',
+        ...(spex
+          ? []
+          : ['test/check-cli.test.ts', 'test/public-launcher.test.ts']),
+      ],
+      { cwd: repoRoot, stdio: 'inherit', env },
+    );
+  }
 
   cpSync(
     join(repoRoot, 'demo', 'reference', 'workflow.playbook'),
