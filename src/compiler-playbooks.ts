@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
 
+import { statSync } from 'node:fs';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
@@ -119,7 +120,7 @@ export async function compilerPlan(
   const dir = await mkdtemp(join(tmpdir(), 'slc-config-'));
   try {
     const overlayPaths = withPaths.map((path) => resolve(cwd, path));
-    if (!overlayPaths.length || (await stat(config, { throwIfNoEntry: false })))
+    if (!overlayPaths.length || statSync(config, { throwIfNoEntry: false }))
       overlayPaths.unshift(config);
     const playerIds = new Set<string>();
     for (const path of overlayPaths) {

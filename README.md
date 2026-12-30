@@ -91,13 +91,14 @@ Genuinely historical entries retain the legacy loader behavior
 
 SLC and the `playbook` command normally read
 `${SPEX_HOME:-$HOME/.spex}/config/playbook.config.yaml`.
-If you use **Spex IDE**, you can skip creating that file. Find your global
-Spex repository under `${SPEX_HOME:-$HOME/.spex}/workspace/` and pass its
-`config/playbook.config.yaml` to SLC. Replace `<repo-folder>` with the name
-of that repository’s folder.
+If you use **Spex IDE**, you can skip creating that file. Pass the settings
+from your **global** Spex repository with `--with`. Replace both occurrences
+of `<own>` with your personal folder name under `workspace/`. For example,
+if that folder is `alex`, use `alex/alex-spex`. A sibling repository such
+as `alex/my-project-spex` holds project-specific settings.
 
 ```sh
-ide_settings="${SPEX_HOME:-$HOME/.spex}/workspace/<repo-folder>/config/playbook.config.yaml"
+ide_settings="${SPEX_HOME:-$HOME/.spex}/workspace/<own>/<own>-spex/config/playbook.config.yaml"
 slc playbook my-workflow.md --with "$ide_settings"
 ```
 

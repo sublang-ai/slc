@@ -57,6 +57,8 @@ let guard;
 let asked = false;
 
 function captain(prompt) {
+  if (mode === 'agentless')
+    appendFileSync(process.env.TEST_SLC_CALLS, '{"role":"captain"}\n');
   if (prompt.includes('Check whether existing instructions already answer'))
     return JSON.stringify({ instructionIndex: mode === 'resume' ? 0 : null });
   if (prompt.includes('Classify the following Boss message'))

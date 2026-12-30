@@ -191,7 +191,7 @@ function success(args: string[], outputs: string[]) {
 describe('installed compiler launcher (compiler-playbooks-13)', () => {
   it('runs a full build with only an explicit IDE configuration', () => {
     rmSync(path(settings));
-    const repo = 'spex/workspace/my-global-repo/config';
+    const repo = 'spex/workspace/alex/alex-spex/config';
     mkdirSync(path(repo), { recursive: true });
     const ide = repo + '/playbook.config.yaml';
     write(ide, config);
@@ -212,6 +212,41 @@ describe('installed compiler launcher (compiler-playbooks-13)', () => {
     expect(existsSync(path('flow.mjs'))).toBe(true);
     expect(existsSync(path(settings))).toBe(false);
   }, 180_000);
+
+  it('rejects extra modules with roles or bundled ids before agent calls', () => {
+    const root = new URL('./fixtures/launcher-root.mjs', import.meta.url);
+    const module = path('roleful.mjs');
+    writeFileSync(
+      module,
+      `import wrapper from ${JSON.stringify(root.href)};
+       export default { ...wrapper, requiredRoleIds: ['coder'] };`,
+    );
+    write(settings, {
+      ...config,
+      playbooks: { wrapper: { roles: { coder: 'dev.coder' } } },
+    });
+    const run = invoke(
+      [module],
+      'agentless',
+      `
+        import assert from 'node:assert/strict';
+        import {runCompilerPlaybook} from '@sublang/slc';
+        for (const [id, reason] of [
+          ['wrapper', /Extra playbook wrapper must declare no roles/],
+          ['slc-link', /Cannot replace bundled playbook slc-link/],
+        ]) {
+          const result = await runCompilerPlaybook({
+            id, text: 'Source: flow.md', modules: {[id]: process.argv[1]},
+            cwd: process.env.HOME,
+          });
+          assert.equal(result.kind, 'failed');
+          assert.match(result.reason, reason);
+        }
+      `,
+    );
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.calls).toEqual([]);
+  });
 
   it.each(['success', 'pending', 'closing-error', 'interrupt'])(
     'settles a roleless wrapper around slc-compile on %s',
