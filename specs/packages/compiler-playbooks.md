@@ -117,17 +117,31 @@ When releasing the compiler, SLC shall deliver the same six ordinary runnable en
 
 When preparing a public invocation, the launcher shall use Playbook configuration and role binding [[4]]:
 
-- Load `${SPEX_HOME:-$HOME/.spex}/config/playbook.config.yaml` followed by repeated `--with <path>` fragments in order. Require a working Captain and use Playbook’s player settings and defaults, including adapter, model, effort and subagent choices.
+- Load `${SPEX_HOME:-$HOME/.spex}/config/playbook.config.yaml` followed by repeated `--with <path>` files in order, with later settings taking precedence. If the shared file is absent, accept the supplied files alone without creating it. Require every explicit file. Require a working Captain and use Playbook’s player settings and defaults, including adapter, model, effort and subagent choices.
 - Bind each phase’s Coder and Reviewer through `playbooks.<id>.roles.coder` and `playbooks.<id>.roles.reviewer`, defaulting to `dev.coder` and `dev.reviewer`. Require both bindings. Shared player ids share a conversation. Require distinct players when `playbooks.<id>.review` is true, off by default.
 - Refuse missing configuration or unusable bindings before work with setup guidance. Ignore SLC configuration files and `SLC_*` settings, seed nothing and reject `--config` and `--rebuild` with migration guidance.
 
+#### compiler-playbooks-8
+
+When called through `@sublang/slc`, `runCompilerPlaybook({ id, text, modules, withPaths, cwd, signal, progress })` shall run the requested root for one explicit command turn in a fresh private Playbook session:
+
+- Send `text` as the argument to the command for `id`. Accept an optional `modules` map from extra playbook ids to registry module locations. Require roleless extras with ids distinct from the six bundled workflows [[compiler-playbooks-1](#compiler-playbooks-1)]. Supply all six for an extra root or the pipeline, and just the requested phase for a bundled phase root.
+- Apply the compiler configuration and phase bindings [[compiler-playbooks-4](#compiler-playbooks-4)] with optional ordered `withPaths` as the `--with` files. Use the same working directory, cancellation and compiler phase progress as `runSlc` [[compiler-playbooks-15](#compiler-playbooks-15)]. Put SLC’s own executable first on the script search path.
+- Return the following outcome without printing or exiting. Dispose and remove the private session on every exit without adopting or disturbing user sessions.
+
+| Outcome | Result |
+| --- | --- |
+| Questions pending on the active frame | `{kind: 'pending', questions}` with all original Playbook questions. |
+| Root terminal, including after resuming a child call [[5]] | `{kind: 'terminal', terminal, output}` with the root’s terminal descriptor and JSON result unchanged. Require a successful turn settled in chat mode for a success terminal. Preserve an authored failure terminal even if the closing Captain reply fails. |
+| Other outcomes, including cancellation, setup failure or missing root result | `{kind: 'failed', reason}` with the failure diagnostic. |
+
 #### compiler-playbooks-5
 
-When launching a public compilation other than agentless `--complete` [[completion-2](completion.md#completion-2)], SLC shall submit one explicit command turn to the requested bundled workflow in a fresh private Playbook session with the selected configuration [[compiler-playbooks-4](#compiler-playbooks-4)]:
+When launching a public compilation other than agentless `--complete` [[completion-2](completion.md#completion-2)], SLC shall use the same single-turn launcher [[compiler-playbooks-8](#compiler-playbooks-8)] for the requested bundled workflow:
 
-- Map `slc playbook` to `/slc-compile` and `slc playbook.<phase>` to `/slc-<phase>`. Supply the modules and their dependencies [[compiler-playbooks-1](#compiler-playbooks-1)], the invocation directory and SLC’s own executable first on the script search path. Leave scheduling to the workflow.
+- Map `slc playbook` to `/slc-compile` and `slc playbook.<phase>` to `/slc-<phase>`. Leave scheduling to the workflow.
 - Translate operands and flags to labelled text [[compiler-playbooks-6](#compiler-playbooks-6)]. Preserve `-o`, named outputs [[pipeline-8](pipeline.md#pipeline-8)], single-object link syntax [[pipeline-18](pipeline.md#pipeline-18)] and pass naming [[pipeline-33](pipeline.md#pipeline-33)]. Default normalization to `<basename>.text.md` and require `--upstream` for prefix [[pipeline-45](pipeline.md#pipeline-45)]. Refuse raw input [[pipeline-6](pipeline.md#pipeline-6)] to `playbook.text2gears` before work and direct the caller to the full pipeline for normalization [[compiler-7](compiler.md#compiler-7)]. Reject full-only options on named calls [[pipeline-37](pipeline.md#pipeline-37)].
-- Relay progress [[cli-32](cli.md#cli-32)] and cancellation [[cli-5](cli.md#cli-5)]. Dispose and remove the private session on every exit without adopting or disturbing user sessions.
+- Relay progress [[cli-32](cli.md#cli-32)] and cancellation [[cli-5](cli.md#cli-5)].
 
 | CLI outcome | Action |
 | --- | --- |
@@ -159,11 +173,13 @@ When a Playbook host runs the installed Spex and packed npm entries, integration
 
 ### compiler-playbooks-13
 
-When the installed CLI and `runSlc` launch full and named workflows, the system suite shall verify these cases:
+When the installed CLI and library launch workflows with scripted agents, the system suite shall verify these cases:
 
 | Case | Assertion |
 | --- | --- |
 | Player configuration | Verify fragment precedence, two adapters, model and subagent settings, shared-player continuity, distinct review bindings, missing setup guidance and rejection of obsolete flags [[compiler-playbooks-4](#compiler-playbooks-4)]. |
+| IDE settings alone | Run `slc playbook` with the IDE file as the only `--with` layer. Verify success without creating the absent shared file and failure for a missing explicit layer [[compiler-playbooks-4](#compiler-playbooks-4)]. |
+| Caller-supplied modules | Verify rejection of extras that declare roles or reuse a bundled id before any agent call [[compiler-playbooks-8](#compiler-playbooks-8)]. For a roleless root calling `slc-compile` then a separate roleless phase, verify compiler phase progress, the root’s result from the extra phase, a refusal preserved across a closing Captain error, pending child questions, cancellation with a reason and private session cleanup [[compiler-playbooks-8](#compiler-playbooks-8)]. |
 | Raw input to `playbook.text2gears` | Verify refusal with normalization guidance before any worker call or output [[compiler-playbooks-5](#compiler-playbooks-5)]. |
 | Settlement | Verify paths and exit 0 on direct root success and after Captain answers a child from the original task and the root resumes in the same turn. Require exit 2 for a still-pending question and exit 1 on failure, including a resumed root refusal after child success. Preserve the authored refusal when the Captain’s closing reply fails authentication. Check named outputs, upstream rules, cancellation and private storage removal without changing a user session [[compiler-playbooks-5](#compiler-playbooks-5)]. |
 | Library | Compare results, progress, working directory and abort handling without process output or injected directory executors [[compiler-playbooks-15](#compiler-playbooks-15)]. |

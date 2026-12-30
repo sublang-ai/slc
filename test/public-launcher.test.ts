@@ -189,6 +189,136 @@ function success(args: string[], outputs: string[]) {
 }
 
 describe('installed compiler launcher (compiler-playbooks-13)', () => {
+  it('runs a full build with only an explicit IDE configuration', () => {
+    rmSync(path(settings));
+    const repo = 'spex/workspace/alex/alex-spex/config';
+    mkdirSync(path(repo), { recursive: true });
+    const ide = repo + '/playbook.config.yaml';
+    write(ide, config);
+    const args = ['playbook', 'flow.md', '--with'];
+    const missing = invoke([...args, 'missing.yaml']);
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain('missing.yaml');
+    expect(missing.calls).toEqual([]);
+    const run = invoke([...args, ide]);
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.calls.map((call) => call.phase)).toEqual([
+      'text2gears',
+      'prefix',
+      'gears2fsm',
+      'link',
+    ]);
+    expect(run.stdout.trim().split('\n')).toContain(path('flow.mjs'));
+    expect(existsSync(path('flow.mjs'))).toBe(true);
+    expect(existsSync(path(settings))).toBe(false);
+  }, 180_000);
+
+  it('rejects extra modules with roles or bundled ids before agent calls', () => {
+    const root = new URL('./fixtures/launcher-root.mjs', import.meta.url);
+    const module = path('roleful.mjs');
+    writeFileSync(
+      module,
+      `import wrapper from ${JSON.stringify(root.href)};
+       export default { ...wrapper, requiredRoleIds: ['coder'] };`,
+    );
+    write(settings, {
+      ...config,
+      playbooks: { wrapper: { roles: { coder: 'dev.coder' } } },
+    });
+    const run = invoke(
+      [module],
+      'agentless',
+      `
+        import assert from 'node:assert/strict';
+        import {runCompilerPlaybook} from '@sublang/slc';
+        for (const [id, reason] of [
+          ['wrapper', /Extra playbook wrapper must declare no roles/],
+          ['slc-link', /Cannot replace bundled playbook slc-link/],
+        ]) {
+          const result = await runCompilerPlaybook({
+            id, text: 'Source: flow.md', modules: {[id]: process.argv[1]},
+            cwd: process.env.HOME,
+          });
+          assert.equal(result.kind, 'failed');
+          assert.match(result.reason, reason);
+        }
+      `,
+    );
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.calls).toEqual([]);
+  });
+
+  it.each(['success', 'pending', 'closing-error', 'interrupt'])(
+    'settles a roleless wrapper around slc-compile on %s',
+    (mode) => {
+      rmSync(path(settings));
+      write('only.yaml', config);
+      const root = new URL('./fixtures/launcher-root.mjs', import.meta.url);
+      const phase = new URL('./fixtures/launcher-phase.mjs', import.meta.url);
+      const run = invoke(
+        [root.href, phase.href],
+        mode,
+        `
+        import {runCompilerPlaybook} from '@sublang/slc';
+        import {writeFileSync} from 'node:fs';
+        const controller = new AbortController();
+        process.on('SIGINT', () => controller.abort());
+        const events = [];
+        const result = await runCompilerPlaybook({
+          id: 'wrapper',
+          text: 'Source: flow.md\\nOptimize: no\\nTarget: flow.playbook/custom.ts',
+          modules: {wrapper: process.argv[1], 'package-files': process.argv[2]},
+          withPaths: ['only.yaml'],
+          cwd: process.env.HOME,
+          signal: controller.signal,
+          progress: event => events.push([event.kind, event.phase]),
+        });
+        writeFileSync(process.env.HOME+'/result.json', JSON.stringify({result, events}));
+      `,
+      );
+      expect(run.status, run.stderr).toBe(0);
+      expect(run.stdout + run.stderr).toBe('');
+      const { result, events } = JSON.parse(
+        readFileSync(path('result.json'), 'utf8'),
+      );
+      const linked = path('flow.playbook/custom.ts');
+      if (mode === 'success') {
+        expect(result).toMatchObject({
+          kind: 'terminal',
+          terminal: { kind: 'success', stateId: 'done' },
+          output: { status: 'packaged', linked },
+        });
+        const phases = ['text2gears', 'gears2fsm', 'link'];
+        expect(run.calls.map((call) => call.phase)).toEqual(phases);
+        expect(events).toEqual(
+          phases.flatMap((phase) => [
+            ['phase-start', phase],
+            ['phase-finish', phase],
+          ]),
+        );
+        expect(readFileSync(linked, 'utf8')).toBe(rolelessLinked);
+      } else {
+        expect(run.calls).toMatchObject([{ phase: 'text2gears' }]);
+        expect(existsSync(linked)).toBe(false);
+        if (mode === 'pending')
+          expect(result).toMatchObject({
+            kind: 'pending',
+            questions: [
+              { questionId: 'coder', question: 'Which Source should I use?' },
+            ],
+          });
+        else if (mode === 'closing-error')
+          expect(result).toMatchObject({
+            kind: 'terminal',
+            terminal: { kind: 'failure', stateId: 'refused' },
+            output: { status: 'refused', reason: 'Source is ambiguous' },
+          });
+        else expect(result).toEqual({ kind: 'failed', reason: 'canceled' });
+      }
+    },
+    180_000,
+  );
+
   it('rejects obsolete flags, bad operands and unusable roles before work', () => {
     const reject = (args: string[], reason: RegExp) => {
       const run = invoke(args);

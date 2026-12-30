@@ -26,6 +26,7 @@ export * from './reviewing-agent.js';
 export * from './runner.js';
 export {
   compilerModules,
+  runCompilerPlaybook,
   runSlc,
   type CompilerOptions,
 } from './compiler-playbooks.js';

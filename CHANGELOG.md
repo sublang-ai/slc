@@ -20,6 +20,9 @@ and this project adheres to
   The npm and Spex installations share the same checked runnable files.
   [Maintainer instructions](README.md#completing-the-spex-release) cover
   ordered publication and retries after the GitHub and npm release.
+- `runCompilerPlaybook` lets another package launch a roleless root with
+  SLC’s compiler phases and receive its terminal result, pending questions
+  or failure reason.
 - `slc check` can locate phase definitions, fingerprint inputs, check output
   paths and validate Source, normalized text and GEARS without agents.
 - `slc check fsm <fsm> [--runtime <path>]` checks a machine on its own
@@ -68,6 +71,8 @@ and this project adheres to
 
 - `slc check` detects missing XState dependencies in dynamically loaded
   helpers and ignores import examples in comments and strings.
+- `slc playbook --with` accepts a complete settings file, including
+  [Spex IDE settings](README.md#quick-start), when the shared file is absent.
 
 ## [0.26.0] - 2026-12-26
 
