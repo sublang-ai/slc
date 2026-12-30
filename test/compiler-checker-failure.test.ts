@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
 
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import fs, {
   access,
   appendFile,
@@ -22,6 +24,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { runSlc, type AgentClient, type PhaseExecutor } from '../src/index.js';
 import * as checker from '../src/isolated-check.js';
+import { reservedSlcPipelineDir } from '../src/resolver.js';
 
 import { pipelineOutput } from './pipeline-output-fixture.js';
 
@@ -77,6 +80,21 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await rm(root, { recursive: true, force: true });
+});
+
+it('reports a worker exit to the script without artifact findings (cli-58)', async () => {
+  const target = join(root, 'valid.ts');
+  await writeFile(target, 'export const n = 1;');
+  await expect(
+    promisify(execFile)(
+      process.execPath,
+      [join(root, 'dist', 'cli.js'), 'check', 'types', target],
+      { cwd: root },
+    ),
+  ).rejects.toMatchObject({
+    code: 2,
+    stdout: expect.stringMatching(/^(?!.*findings).*worker exited 23.*\n?$/),
+  });
 });
 
 it.each(['reviewed Coder', 'custom executor'] as const)(
@@ -249,32 +267,25 @@ it.each(checkerExceptions)(
 async function completionFixture() {
   const cwd = await mkdtemp(join(root, 'completion-'));
   const bundle = join(cwd, 'workflow.playbook');
-  const pipeline = join(cwd, 'pipeline');
-  const phaseDefinitions = ['text2gears.md', 'gears2fsm.md', 'link.md'];
-  await Promise.all([mkdir(bundle), mkdir(pipeline)]);
-  await Promise.all([
-    ...phaseDefinitions.map((file) =>
-      copyFile(
-        join(repository, 'pipelines', 'playbook', file),
-        join(pipeline, file),
-      ),
-    ),
-    ...['text.md', 'gears.md', 'fsm.ts', 'playbook.ts'].map((suffix) => {
+  await mkdir(bundle);
+  await Promise.all(
+    ['text.md', 'gears.md', 'fsm.ts', 'playbook.ts'].map((suffix) => {
       const file = `workflow.${suffix}`;
       return copyFile(
         join(repository, 'demo', 'reference', 'workflow.playbook', file),
         join(bundle, file),
       );
     }),
-  ]);
+  );
   const source = join(bundle, 'workflow.text.md');
   const target = join(cwd, 'workflow.mjs');
   return {
     args: ['playbook', source, '--complete'],
     cwd,
-    pipeline,
+    // Completion ignores the caller's resolver and protects the installed definitions.
+    pipeline: join(cwd, 'unused'),
     target,
-    denied: join(pipeline, 'text2gears.md'),
+    denied: join(reservedSlcPipelineDir(), 'text2gears.md'),
     changed: source,
     executor: vi.fn<PhaseExecutor['run']>(),
     outputs: [
@@ -284,6 +295,45 @@ async function completionFixture() {
     ],
   };
 }
+
+it('reports written files and preserves the previous manifest on publication failure', async () => {
+  const fixture = await completionFixture();
+  const manifest = join(
+    fixture.cwd,
+    'workflow.playbook',
+    'build-manifest.json',
+  );
+  await writeFile(manifest, 'prior manifest');
+  const rename = fs.rename;
+  const publish = vi
+    .spyOn(fs, 'rename')
+    .mockImplementation(async (from, to) => {
+      if (to === manifest) throw new Error('manifest publication failed');
+      return rename(from, to);
+    });
+  syncBuiltinESMExports();
+  try {
+    const result = await runSlc(fixture.args, {
+      cwd: fixture.cwd,
+      resolver: () => [],
+      executor: { run: fixture.executor },
+    });
+    expect(result.ok).toBe(false);
+    expect(result.outputs).toContain(fixture.target);
+    expect(result.outputs).not.toContain(manifest);
+    expect(result.diagnostics.join('\n')).toContain(
+      'manifest publication failed',
+    );
+    for (const path of result.outputs) {
+      await access(path);
+      expect(result.diagnostics).toContain(`completion already wrote ${path}`);
+    }
+    expect(await readFile(manifest, 'utf8')).toBe('prior manifest');
+  } finally {
+    publish.mockRestore();
+    syncBuiltinESMExports();
+  }
+});
 
 async function postLinkAuditFixture() {
   const { cwd, pipeline, object, engine, target, link } =

@@ -334,7 +334,7 @@ While a phase target is absent or a single-link regular file, when its executor 
 
 #### phase-execution-43
 
-Where an entry, verifier-support file or conformance test aliases a protected Source, link target, definition, helper, phase target, other deterministic output or installed verifier-support source, excluding the raw-source entry omission, when integration runs a full or full-link invocation, the suite shall verify refusal without overwriting the protected file [[phase-execution-42](#phase-execution-42)]:
+Where an entry, build manifest, verifier-support file or conformance test aliases a protected Source, link target, definition, helper, phase target, other deterministic output or installed verifier-support source, excluding the raw-source entry omission, when integration runs a full or full-link invocation, the suite shall verify refusal without overwriting the protected file [[phase-execution-42](#phase-execution-42)]:
 
 - For `slc playbook`, refuse before the aliased write.
 - For a directory pipeline, refuse before invoking any phase executor.

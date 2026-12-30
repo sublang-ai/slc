@@ -32,7 +32,7 @@ import {
   reservedSlcPipelineDir,
   withReservedPipelines,
 } from '../src/resolver.js';
-import { runSlc } from '../src/runner.js';
+import { runSlc, type SlcDeps } from '../src/runner.js';
 import {
   markControllerDefinitions,
   readCaptainFixtures,
@@ -44,16 +44,13 @@ const lockedDefinitions = reservedSlcPipelineDir();
 const lockedPeer = dirname(lockedDefinitions);
 const invoke = promisify(execFile);
 const definitionNames = ['gears2fsm.md', 'link.md'];
-const verified = { code: 0, report: { status: 'verified', findings: [] } };
+const verified = { status: 'verified', findings: [] };
 const rejectedSettlement = expect.stringMatching(
   /state deciding:.*result "runtime".*settlement rejected.*unproved/i,
 );
 const verifiedMarked = {
   ...verified,
-  report: {
-    ...verified.report,
-    information: expect.arrayContaining([rejectedSettlement]),
-  },
+  information: expect.arrayContaining([rejectedSettlement]),
 };
 
 // Run the real compiler with a deterministic executor, using the dependencies
@@ -166,87 +163,74 @@ it.each(['installed peer', 'explicit checkout'] as const)(
     );
     expect(advertised).toContain('--producer-definitions');
     expect(advertised).toContain(dirname(producerDefinition));
-    expect(standalone).toMatchObject(verifiedMarked.report);
+    expect(standalone).toMatchObject(verifiedMarked);
     expect(
       await realpath(join(artifact, 'node_modules', '@sublang', 'playbook')),
     ).toBe(await realpath(explicit ? lockedPeer : markedPeer));
 
     const receipt = controllerContractEvidencePath(target);
     expect(await readFile(target)).toEqual(captain.reconciled);
-    const outputs = await Promise.all(
-      run.outputs.map((path: string) => realpath(path)),
-    );
-    expect(outputs).toContain(await realpath(receipt));
     const expectedReceipt = {
       schema: 'sublang.slc.controller-contract.v1',
       fsmSha256: hashBytes(captain.reconciled),
       controllerCompletionContract: CONTROLLER_COMPLETION_V1,
     };
-    expect(JSON.parse(await readFile(receipt, 'utf8'))).toEqual(
-      expectedReceipt,
-    );
-
     async function check(...options: string[]) {
-      const args = [
-        join(compiler, 'dist', 'cli.js'),
-        'check',
-        'fsm',
-        source,
-        target,
-        ...options,
-      ];
-      try {
-        const result = await invoke(process.execPath, args, {
-          cwd,
-          env,
-          timeout: 30_000,
-        });
-        return { code: 0, report: JSON.parse(result.stdout) };
-      } catch (error) {
-        const failure = error as { code: number; stdout: string };
-        if (failure.code !== 1 || !failure.stdout.trim()) throw error;
-        return { code: failure.code, report: JSON.parse(failure.stdout) };
-      }
+      const { stdout } = await invoke(
+        process.execPath,
+        [
+          join(compiler, 'dist', 'cli.js'),
+          'check',
+          'fsm',
+          source,
+          target,
+          ...options,
+        ],
+        { cwd, env, timeout: 30_000 },
+      );
+      return JSON.parse(stdout);
     }
 
     if (explicit) {
+      const outputs = await Promise.all(
+        run.outputs.map((path: string) => realpath(path)),
+      );
+      expect(outputs).toContain(await realpath(receipt));
+      expect(JSON.parse(await readFile(receipt, 'utf8'))).toEqual(
+        expectedReceipt,
+      );
       await writeFile(
         receipt,
         serializeControllerContractEvidence(captain.reconciled, null),
       );
-      expect(await check('--definitions', definitions)).toMatchObject({
-        code: 1,
-        report: {
-          status: 'failed',
-          category: 'environment',
-          findings: [
-            expect.stringMatching(/declares unmarked, conflicting with/),
-          ],
-        },
-      });
+      expect(await check('--definitions', definitions)).toMatchObject(
+        verifiedMarked,
+      );
       const repeated = await produce();
       expect(repeated.run.ok, repeated.run.diagnostics.join('\n')).toBe(true);
-      expect(repeated.standalone).toMatchObject(verifiedMarked.report);
+      expect(repeated.standalone).toMatchObject(verifiedMarked);
       expect(repeated.run.outputs).toContain(await realpath(receipt));
       expect(await readFile(target)).toEqual(captain.reconciled);
       expect(JSON.parse(await readFile(receipt, 'utf8'))).toEqual(
         expectedReceipt,
       );
-      expect(await check('--definitions', definitions)).toMatchObject(
-        verifiedMarked,
-      );
-
-      // The unmarked link target is real and shares the selected peer version,
-      // but it supplies a different contract from the explicit build pair.
-      expect(await check(join(lockedPeer, 'src', 'runtime.ts'))).toMatchObject({
-        code: 1,
-        report: {
-          status: 'failed',
-          category: 'environment',
-          findings: [expect.stringMatching(/conflicting with.*both unmarked/s)],
-        },
-      });
+      const installed = await check(join(lockedPeer, 'src', 'runtime.ts'));
+      expect(installed).toMatchObject(verified);
+      expect(installed.information).not.toContainEqual(rejectedSettlement);
+      expect(await check()).toEqual(installed);
     } else {
+      await expect(readFile(receipt)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await check()).toMatchObject(verifiedMarked);
+      const stale = serializeControllerContractEvidence(
+        captain.reconciled,
+        null,
+      );
+      await mkdir(dirname(receipt), { recursive: true });
+      await writeFile(receipt, stale);
+      const repeated = await produce();
+      expect(repeated.run.ok, repeated.run.diagnostics.join('\n')).toBe(true);
+      expect(repeated.run.outputs).not.toContain(await realpath(receipt));
+      expect(await readFile(receipt, 'utf8')).toBe(stale);
       await rm(join(definitions, 'link.md'));
       const stopped = await produce();
       expect(stopped.run).toMatchObject({
@@ -258,31 +242,105 @@ it.each(['installed peer', 'explicit checkout'] as const)(
         ],
       });
       expect(stopped.producerDefinition).toBeUndefined();
-      expect(await check('--definitions', definitions)).toMatchObject({
-        code: 1,
-        report: {
-          status: 'failed',
-          category: 'environment',
-          findings: [
-            expect.stringMatching(/gears2fsm\.md.*link\.md.*unreadable/s),
+      await expect(check()).rejects.toMatchObject({
+        code: 2,
+        stdout: expect.stringMatching(/^.*link\.md.*\n?$/),
+      });
+      await expect(
+        invoke(
+          process.execPath,
+          [
+            join(compiler, 'dist', 'cli.js'),
+            'check',
+            'definition',
+            'gears2fsm',
           ],
-        },
+          { cwd, env },
+        ),
+      ).rejects.toMatchObject({
+        code: 2,
+        stdout: expect.stringMatching(/^.*link\.md.*\n?$/),
       });
     }
-    // A bare check still uses the captured default even if the peer's live
-    // definition pair has become unavailable.
-    await rm(receipt);
-    const unmarked = await check('--definitions', lockedDefinitions);
-    expect(unmarked).toMatchObject(verified);
-    expect(unmarked.report.information).toContainEqual(
-      expect.stringMatching(/state deciding:.*result "runtime".*unproved/i),
-    );
-    expect(unmarked.report.information).not.toContainEqual(rejectedSettlement);
-    if (explicit) expect(await check()).toEqual(unmarked);
-    else expect(await check()).toMatchObject(verifiedMarked);
   },
   120_000,
 );
+
+it('reports directory producer and pass receipts and refuses a conflicting receipt at link (verification-87)', async () => {
+  const cwd = await mkdtemp(join(root, 'directory-'));
+  const definitions = join(cwd, 'controller');
+  const source = join(cwd, 'captain.gears.md');
+  const artifact = join(cwd, 'captain.controller');
+  const raw = join(artifact, 'captain.fsm.raw.ts');
+  const target = join(artifact, 'captain.fsm.ts');
+  await mkdir(definitions);
+  for (const name of definitionNames)
+    await copyFile(join(checkout, name), join(definitions, name));
+  await writeFile(
+    join(definitions, 'tidy.md'),
+    `# Tidy
+
+## Formats
+
+| Role | Format | Extension |
+| --- | --- | --- |
+| source | fsm | .ts |
+| target | fsm | .ts |
+`,
+  );
+  await writeFile(source, captain.gears);
+  await symlink(
+    join(repository, 'node_modules'),
+    join(cwd, 'node_modules'),
+    'junction',
+  );
+  const calls: string[] = [];
+  const deps: SlcDeps = {
+    cwd,
+    resolver: createPipelineResolver([cwd]),
+    executor: {
+      async run(request) {
+        calls.push(request.kind);
+        if (request.kind !== 'compile') throw new Error('unexpected link');
+        if (request.source === raw) {
+          const input = await readFile(request.source, 'utf8');
+          await writeFile(request.target, `${input}\n// Tidied.\n`);
+        } else await writeFile(request.target, captain.reconciled);
+        return { status: 'ok' };
+      },
+    },
+  };
+  const built = await runSlc(['controller', source], deps);
+  expect(built.ok, built.diagnostics.join('\n')).toBe(true);
+  const passed = await readFile(target);
+  expect(passed).not.toEqual(captain.reconciled);
+  for (const fsm of [raw, target]) {
+    const receipt = controllerContractEvidencePath(fsm);
+    expect(built.outputs).toContain(receipt);
+    expect(JSON.parse(await readFile(receipt, 'utf8'))).toEqual({
+      schema: 'sublang.slc.controller-contract.v1',
+      fsmSha256: hashBytes(await readFile(fsm)),
+      controllerCompletionContract: CONTROLLER_COMPLETION_V1,
+    });
+  }
+  await writeFile(
+    controllerContractEvidencePath(target),
+    serializeControllerContractEvidence(passed, null),
+  );
+  const linked = await runSlc(
+    ['controller.link', target, join(lockedPeer, 'src', 'runtime.ts')],
+    deps,
+  );
+  expect(linked.diagnostics.join('\n')).toContain(
+    'declares unmarked, conflicting with',
+  );
+  expect(linked).toMatchObject({
+    ok: false,
+    outputs: [],
+    cause: { category: 'environment' },
+  });
+  expect(calls).toEqual(['compile', 'compile']);
+}, 30_000);
 
 it.each([
   {

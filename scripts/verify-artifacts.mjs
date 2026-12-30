@@ -35,7 +35,7 @@ export const reviewArtifact = async ({
   definition,
   /** Source to check the GEARS against; defaults to `<artifactDir>/<basename>.text.md` (DR-029). */
   source,
-  /** Explicit producer/linker definition directory to reconcile with recorded controller evidence (DR-069). */
+  /** Optional producer/linker definition directory in place of the checker’s locked pair (verification-88). */
   controllerDefinitionsDir,
   verification,
   pinning,
@@ -81,15 +81,18 @@ export const reviewArtifact = async ({
     section('controller completion contract');
     try {
       // The pin's runtime location does not identify the compiler definitions.
-      const { resolveArtifactControllerContract } =
-        await import('../dist/controller-contract-evidence.js');
-      controllerCompletionContract = await resolveArtifactControllerContract(
-        fsmPath,
-        fsmBytes,
-        controllerDefinitionsDir === undefined
-          ? undefined
-          : resolve(controllerDefinitionsDir),
-      );
+      if (controllerDefinitionsDir === undefined) {
+        const { DEFAULT_CONTROLLER_COMPLETION_CONTRACT } =
+          await import('../dist/controller-contract-value.js');
+        controllerCompletionContract = DEFAULT_CONTROLLER_COMPLETION_CONTRACT;
+      } else {
+        const { resolveDefinitionControllerContract } =
+          await import('../dist/controller-contract-evidence.js');
+        controllerCompletionContract =
+          await resolveDefinitionControllerContract(
+            resolve(controllerDefinitionsDir),
+          );
+      }
       log(
         `controller completion contract: ${controllerCompletionContract ?? 'unmarked'}`,
       );

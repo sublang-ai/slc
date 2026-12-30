@@ -9,7 +9,6 @@ import { createServer, createConnection } from 'node:net';
 import { join } from 'node:path';
 import { prepareArtifactEnvironment } from '@sublang/playbook/artifact-environment';
 import { isolatedCheck } from '../src/isolated-check.js';
-import { compilationAudit } from '../src/compilation-audit.js';
 // A pending promise alone lets the worker exit before the caller signals.
 // Keep an active handle until the isolated check terminates the worker.
 const pendingInitialization =
@@ -202,55 +201,6 @@ createRuntime() {${stage === 'construct' ? mutation + ';' : ''}return {async ini
     },
     30000,
   );
-  it('retains a complete checker report while an existing evidence queue drains', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'slc-audit-drain-'));
-    roots.push(root);
-    await prepareArtifactEnvironment({
-      artifactDir: root,
-      authority: 'compiler',
-    });
-    const entry = join(root, 'flow.mjs'),
-      fsm = join(root, 'flow.fsm.ts');
-    await writeFile(fsm, 'export const machine={};');
-    await writeFile(
-      entry,
-      `export default {id:'probe',requiredRoleIds:[],concurrentRoleSets:[],
-/** @param {unknown} value */ validateOptions(value){void value;return {};},createRuntime(){return {async init(){await new Promise(resolve=>setTimeout(resolve,250));},async dispose(){}};}};`,
-    );
-    const audit: { path: string; tail?: Promise<void> } = {
-      path: join(root, 'events.jsonl'),
-    };
-    const timer = setTimeout(() => {
-      audit.tail = new Promise((resolve) => setTimeout(resolve, 3000));
-    }, 100);
-    try {
-      expect(
-        await compilationAudit.run(audit, () =>
-          isolatedCheck('lifecycle', [entry, fsm, undefined]),
-        ),
-      ).toEqual([]);
-      const events = (await readFile(audit.path, 'utf8'))
-        .trim()
-        .split('\n')
-        .map((line) => JSON.parse(line));
-      expect(
-        events.find((e) => e.kind === 'checker-report').data.observations,
-      ).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            operation: 'initialize',
-            status: 'passed',
-          }),
-          expect.objectContaining({ operation: 'dispose', status: 'passed' }),
-        ]),
-      );
-      expect(
-        events.find((e) => e.kind === 'checker-finish').data.findings,
-      ).toEqual([]);
-    } finally {
-      clearTimeout(timer);
-    }
-  }, 30000);
   it('uses caller startup records in independent initializations and lets a caller deadline stop a pending check', async () => {
     const root = await mkdtemp(join(tmpdir(), 'slc-caller-options-'));
     roots.push(root);

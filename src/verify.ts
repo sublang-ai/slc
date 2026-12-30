@@ -4770,7 +4770,9 @@ export async function loadFsmModule(fsmPath: string): Promise<unknown> {
 export async function loadLinkedModuleForVerification(opts: {
   linkedPath: string;
   fsmPath: string;
+  load?: typeof loadFsmModule;
 }): Promise<unknown> {
+  if (opts.load) return opts.load(opts.linkedPath);
   const linkedSource = await readFile(opts.linkedPath, 'utf8');
   const fsmStem = basename(opts.fsmPath, '.ts');
   const runtimeSpecifier = `./${fsmStem}.js`;
@@ -5156,7 +5158,7 @@ interface LinkedPromptContract {
   /** False when no linked module sits beside the FSM. */
   present: boolean;
   /** Present when a linked module exists but could not be imported. */
-  loadError?: string;
+  loadError?: { cause: unknown };
   composers: ComposerInspection[];
 }
 
@@ -5175,6 +5177,7 @@ async function inspectLinkedPromptContract(opts: {
   config: MachineConfigLike;
   linkedPath: string;
   fsmPath: string;
+  load?: typeof loadFsmModule;
   evidence: {
     provenance?: unknown;
     runtimeDeclaration?: PlaybookRuntimeDeclaration;
@@ -5209,12 +5212,9 @@ async function inspectLinkedPromptContract(opts: {
     };
   };
   try {
-    linked = (await loadLinkedModuleForVerification({
-      linkedPath: opts.linkedPath,
-      fsmPath: opts.fsmPath,
-    })) as typeof linked;
+    linked = (await loadLinkedModuleForVerification(opts)) as typeof linked;
   } catch (error) {
-    return withoutModule({ loadError: messageOf(error) });
+    return withoutModule({ loadError: { cause: error } });
   }
 
   const resolution = resolveArtifactSchemaForVerification({
@@ -5277,24 +5277,31 @@ async function inspectLinkedPromptContract(opts: {
 export async function checkLinkedModuleContract(opts: {
   linkedPath: string;
   fsmPath: string;
+  load?: typeof loadFsmModule;
+  describeLoadFailure?: (error: unknown) => string;
 }): Promise<string[]> {
   if (!existsSync(opts.linkedPath) || !existsSync(opts.fsmPath)) return [];
   let config: MachineConfigLike;
   try {
-    config = findMachineConfig(await loadFsmModule(opts.fsmPath));
+    config = findMachineConfig(
+      await (opts.load ?? loadFsmModule)(opts.fsmPath),
+    );
   } catch {
     return [];
   }
 
   const contract = await inspectLinkedPromptContract({
     config,
-    linkedPath: opts.linkedPath,
-    fsmPath: opts.fsmPath,
+    ...opts,
     evidence: {},
   });
   const findings = [...contract.schemaFindings];
   if (contract.loadError !== undefined) {
-    findings.push(`linked module could not be imported: ${contract.loadError}`);
+    const { cause } = contract.loadError;
+    findings.push(
+      opts.describeLoadFailure?.(cause) ??
+        `linked module could not be imported: ${messageOf(cause)}`,
+    );
     return findings;
   }
   // A module exposing no matching composer degrades exactly as emission does
@@ -5356,7 +5363,7 @@ export async function emitPromptContractTest(opts: {
 
   if (contract.loadError !== undefined) {
     diagnostics.push(
-      `prompt contract: linked module could not be imported (${contract.loadError}); composition checks not emitted`,
+      `prompt contract: linked module could not be imported (${messageOf(contract.loadError.cause)}); composition checks not emitted`,
     );
   }
   const substitutions: {

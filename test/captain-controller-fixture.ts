@@ -97,18 +97,5 @@ export async function stageMarkedControllerCompiler(root: string) {
     'Installed peer definition fixture.',
   );
 
-  // A checker release captures its own reviewed pair's selection at build time.
-  const contractModule = join(compiler, 'dist', 'controller-contract-value.js');
-  const source = await readFile(contractModule, 'utf8');
-  const capturedDefault =
-    'export const DEFAULT_CONTROLLER_COMPLETION_CONTRACT = null;';
-  expect(source.split(capturedDefault)).toHaveLength(2);
-  await writeFile(
-    contractModule,
-    source.replace(
-      capturedDefault,
-      'export const DEFAULT_CONTROLLER_COMPLETION_CONTRACT = CONTROLLER_COMPLETION_V1;',
-    ),
-  );
   return { compiler, peer };
 }

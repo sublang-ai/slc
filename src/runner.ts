@@ -44,7 +44,10 @@ import {
   writeControllerContractReceipt,
 } from './controller-contract-evidence.js';
 import { auditPhaseCheck, verifyPhaseCheck } from './phase-check.js';
-import { managedCompilation } from './managed-compilation.js';
+import {
+  completionWriteFailure,
+  managedCompilation,
+} from './managed-compilation.js';
 import {
   checkExceptionCategory,
   checkFailureCategory,
@@ -103,6 +106,7 @@ import {
   RESERVED_PLAYBOOK_PIPELINE,
   RESERVED_SLC_PIPELINE,
   defaultPlaybookLinkTarget,
+  reservedSlcPipelineDir,
   isReservedPipeline,
 } from './resolver.js';
 import {
@@ -149,7 +153,6 @@ import {
 } from './verify-source.js';
 import { checkFsmTypeScript } from './verify-typescript.js';
 import { isolatedCheck } from './isolated-check.js';
-import { auditEvent } from './compilation-audit.js';
 import {
   checkPreparedEntry,
   ENTRY_OPTIONS_CONTRACT,
@@ -184,8 +187,6 @@ export interface SlcDeps {
   cwd?: string;
   signal?: AbortSignal;
   coverage?: CoverageBudget;
-  /** Non-secret effective CLI selections for managed invocation provenance. */
-  auditConfiguration?: unknown;
   /**
    * Receives phase start/finish/failure events with elapsed times as the run
    * progresses (DR-019, cli-32). Absent for hosts that want a quiet run.
@@ -285,15 +286,27 @@ async function runSlcCore(
   }
 }
 
+// The installed public compiler checks live definitions. Directory pipelines,
+// including slc over those same files, retain artifact-bound receipts.
+async function selectedPipeline(name: string, resolver: PipelineResolver) {
+  const dir = await resolvePipeline(name, resolver);
+  const pipeline = await loadPipeline(dir);
+  return {
+    ...pipeline,
+    liveController:
+      name === RESERVED_PLAYBOOK_PIPELINE && dir === reservedSlcPipelineDir(),
+  };
+}
+
+type SelectedPipeline = Awaited<ReturnType<typeof selectedPipeline>>;
+
 async function runFull(
   invocation: Extract<Invocation, { kind: 'full' }>,
   deps: SlcDeps,
   onFsmAdvisory: FsmAdvisory,
 ): Promise<SlcResult> {
   const cwd = runCwd(deps);
-  const pipeline = await loadPipeline(
-    await resolvePipeline(invocation.pipeline, deps.resolver),
-  );
+  const pipeline = await selectedPipeline(invocation.pipeline, deps.resolver);
   const entry = pipeline.phases[0];
   const source = resolve(cwd, invocation.source);
   const { basename, raw } = parseSource({
@@ -328,6 +341,7 @@ async function runFull(
     onFsmAdvisory,
     pipeline: invocation.pipeline,
     definitionsDir: pipeline.dir,
+    liveController: pipeline.liveController,
     plan,
     artDir,
     basename,
@@ -384,9 +398,7 @@ async function runSinglePhase(
   onFsmAdvisory: FsmAdvisory,
 ): Promise<SlcResult> {
   const cwd = runCwd(deps);
-  const pipeline = await loadPipeline(
-    await resolvePipeline(invocation.pipeline, deps.resolver),
-  );
+  const pipeline = await selectedPipeline(invocation.pipeline, deps.resolver);
   const phase = [...pipeline.phases, ...pipeline.passes].find(
     (candidate) => candidate.name === invocation.phase,
   );
@@ -486,9 +498,7 @@ async function runDirectLink(
   onFsmAdvisory: FsmAdvisory,
 ): Promise<SlcResult> {
   const cwd = runCwd(deps);
-  const pipeline = await loadPipeline(
-    await resolvePipeline(invocation.pipeline, deps.resolver),
-  );
+  const pipeline = await selectedPipeline(invocation.pipeline, deps.resolver);
   const link = await requireLink(pipeline, invocation.pipeline);
   const linked = linkedArtifactPath({
     kind: 'link',
@@ -526,9 +536,7 @@ async function runFullLink(
   onFsmAdvisory: FsmAdvisory,
 ): Promise<SlcResult> {
   const cwd = runCwd(deps);
-  const pipeline = await loadPipeline(
-    await resolvePipeline(invocation.pipeline, deps.resolver),
-  );
+  const pipeline = await selectedPipeline(invocation.pipeline, deps.resolver);
   const link = await requireLink(pipeline, invocation.pipeline);
   // The host hands the link only the object its definition declares: every
   // link check is selected by that declaration, so another exit artifact
@@ -651,6 +659,7 @@ async function runFullLink(
     onFsmAdvisory,
     pipeline: invocation.pipeline,
     definitionsDir: pipeline.dir,
+    liveController: pipeline.liveController,
     plan,
     artDir,
     basename,
@@ -660,7 +669,9 @@ async function runFullLink(
     incremental: incrementalRun(invocation, artDir, source),
     hostTargets: [
       ...verificationHostTargets(verification),
-      ...(entryPath === null ? [] : [{ path: entryPath }]),
+      ...(entryPath === null
+        ? []
+        : [{ path: entryPath }, { path: join(artDir, 'build-manifest.json') }]),
     ],
     complete: async (result, guardTarget) => {
       const verified = await emitVerification(
@@ -713,9 +724,7 @@ async function runCompletion(
   onFsmAdvisory: FsmAdvisory,
 ): Promise<SlcResult> {
   const cwd = runCwd(deps);
-  const pipeline = await loadPipeline(
-    await resolvePipeline(invocation.pipeline, deps.resolver),
-  );
+  const pipeline = await selectedPipeline(invocation.pipeline, deps.resolver);
   const link = await requireLink(pipeline, invocation.pipeline);
   const entry = pipeline.phases[0];
   const source = resolve(cwd, invocation.source);
@@ -755,6 +764,11 @@ async function runCompletion(
       ? defaultPlaybookLinkTarget()
       : resolve(cwd, invocation.linkTarget);
   const selected = [source, gears.path, fsm.path, linked, linkTarget];
+  const original =
+    invocation.original === undefined
+      ? undefined
+      : resolve(cwd, invocation.original);
+  if (original !== undefined) selected.push(original);
   for (const path of selected) {
     try {
       if (!(await stat(path)).isFile()) throw new Error('not a regular file');
@@ -765,20 +779,12 @@ async function runCompletion(
       );
     }
   }
-  const pinInputs = new Set([
-    join(pipeline.dir, PINS_FILE),
-    join(pipeline.dir, PIN_INPUTS_FILE),
-  ]);
-  const pinFile = (await loadPinFile(pipeline.dir)).file;
-  if (pinFile !== undefined) {
-    await evaluatePinFile(pipeline.dir, pinFile, {
-      observePath: (path) => pinInputs.add(resolve(path)),
-    });
-  }
+  const omitEntry =
+    original !== undefined && (await pathsAlias(entryPath, original));
   const definitions = chainDefinitions(pipeline);
   const declared = await declaredInputPaths(
     pipeline,
-    pinFile,
+    undefined,
     [...pipeline.phases, ...pipeline.passes]
       .map((phase) => ({
         path: phaseDefinition(pipeline, phase.name),
@@ -790,35 +796,34 @@ async function runCompletion(
     onFsmAdvisory,
     pipeline: invocation.pipeline,
     definitionsDir: pipeline.dir,
+    liveController: pipeline.liveController,
     plan,
     artDir,
     basename,
     linkTarget,
   };
-  const receiptPath = controllerContractEvidencePath(fsm.path);
   const targets = [
     ...verificationHostTargets(verification),
-    { path: entryPath },
+    ...(omitEntry ? [] : [{ path: entryPath }]),
   ];
   const protectedInputs = [
     ...new Set([
       ...selected,
       ...definitions,
       ...declared.paths,
-      ...pinInputs,
-      join(artDir, '.slc', 'latest'),
-      join(artDir, '.slc', 'builds'),
       ...targets.flatMap((target) => target.protectedInputs ?? []),
     ]),
   ];
-  // Reuse ordinary definition/pin validation and physical output guards. There
-  // are deliberately no steps and no incremental context to execute or publish.
+  // Reuse physical output guards without executing steps or resolving pins.
   return executeSteps([], pipeline, deps, {
-    hostTargets: targets.map((target) => ({
-      ...target,
-      required: target.path !== receiptPath,
-      protectedInputs,
-    })),
+    hostTargets: [
+      ...targets.map((target) => ({
+        ...target,
+        required: true,
+        protectedInputs,
+      })),
+      ...(omitEntry ? [] : [{ path: join(artDir, 'build-manifest.json') }]),
+    ],
     complete: async (_result, guardTarget) => {
       let unchanged: (() => Promise<string[]>) | undefined;
       const pending = new Map<string, string>();
@@ -855,7 +860,7 @@ async function runCompletion(
         if (findings.length === 0)
           findings = await isolatedCheck(
             'fsm',
-            [gears.path, fsm.path, linkTarget, pipeline.dir],
+            [gears.path, fsm.path, linkTarget, pipeline.dir, true],
             deps.signal,
             undefined,
             (finding) => onFsmAdvisory(fsm.path, finding),
@@ -863,7 +868,11 @@ async function runCompletion(
         if (findings.length === 0) {
           findings = await isolatedCheck(
             'linked',
-            [linked, fsm.path, await entryRequirements(gears.path)],
+            [
+              linked,
+              fsm.path,
+              omitEntry ? undefined : await entryRequirements(gears.path),
+            ],
             deps.signal,
           );
         }
@@ -893,27 +902,29 @@ async function runCompletion(
             prepare,
             (diagnostic) => advisories.add(diagnostic),
           );
-          await emitEntryModule({
-            cwd,
-            basename,
-            pipeline: invocation.pipeline,
-            gearsPath: gears.path,
-            textPath: source,
-            artifactDir: artDir,
-            write: prepare,
-          });
-          const missing = targets.filter(
-            (target) =>
-              target.path !== receiptPath && !pending.has(target.path),
-          );
+          if (!omitEntry) {
+            await emitEntryModule({
+              cwd,
+              basename,
+              pipeline: invocation.pipeline,
+              gearsPath: gears.path,
+              textPath: source,
+              artifactDir: artDir,
+              write: prepare,
+            });
+          }
+          const missing = targets.filter((target) => !pending.has(target.path));
+          const content = pending.get(entryPath);
           findings = [
-            ...(await checkPreparedEntry({
-              entryPath,
-              content: pending.get(entryPath) as string,
-              linkedPath: linked,
-              fsmPath: fsm.path,
-              signal: deps.signal,
-            })),
+            ...(content === undefined
+              ? []
+              : await checkPreparedEntry({
+                  entryPath,
+                  content,
+                  linkedPath: linked,
+                  fsmPath: fsm.path,
+                  signal: deps.signal,
+                })),
             ...prepared.diagnostics.filter(
               (diagnostic) => !advisories.has(diagnostic),
             ),
@@ -960,30 +971,26 @@ async function runCompletion(
       deps.signal?.throwIfAborted();
       const outputs: string[] = [];
       try {
-        for (const path of [...prepared.outputs, entryPath]) {
+        for (const [path, content] of pending) {
           deps.signal?.throwIfAborted();
           await guardTarget(path);
           await mkdir(dirname(path), { recursive: true });
-          const writer =
-            path === receiptPath ? writeControllerContractReceipt : writeFile;
-          await writer(path, pending.get(path) as string);
+          await writeFile(path, content);
           outputs.push(path);
         }
       } catch (error) {
-        return {
-          ok: false,
-          outputs,
-          diagnostics: [
-            `completion output write failed: ${messageOf(error)}`,
-            ...outputs.map((path) => `completion already wrote ${path}`),
-          ],
-        };
+        return completionWriteFailure(error, outputs);
       }
       return {
         ok: true,
         outputs,
         diagnostics: [
           ...prepared.diagnostics,
+          ...(omitEntry
+            ? [
+                `entry module ${entryPath} and build manifest not emitted because the entry aliases the original input ${original}`,
+              ]
+            : []),
           'checked retained current bundle; no phases executed or build history published',
         ],
       };
@@ -1037,12 +1044,14 @@ async function emitVerification(
   };
   const schemaResolution = await resolveVerificationSchema(ctx, evidence);
   const artifactSchema = schemaResolution.artifactSchema;
-  const fsmBytes = schemaResolution.controller
-    ? await readFile(fsm.path)
-    : undefined;
-  const controllerCompletionContract =
-    fsmBytes === undefined
-      ? undefined
+  const fsmBytes =
+    schemaResolution.controller && !ctx.liveController
+      ? await readFile(fsm.path)
+      : undefined;
+  const controllerCompletionContract = !schemaResolution.controller
+    ? undefined
+    : fsmBytes === undefined
+      ? await resolveDefinitionControllerContract(ctx.definitionsDir)
       : await resolveArtifactControllerContract(
           fsm.path,
           fsmBytes,
@@ -1216,6 +1225,7 @@ interface VerificationContext {
   onFsmAdvisory: FsmAdvisory;
   pipeline: string;
   definitionsDir: string;
+  liveController: boolean;
   plan: readonly {
     path: string;
     phase: { name: string; target: { format: string; ext: string } };
@@ -1243,11 +1253,15 @@ function verificationHostTargets(ctx: VerificationContext): HostTarget[] {
   if (fsm.path !== canonicalFsm) return [];
 
   return [
-    {
-      path: controllerContractEvidencePath(fsm.path),
-      allowVerifierOutput: true,
-      required: false,
-    },
+    ...(ctx.liveController
+      ? []
+      : [
+          {
+            path: controllerContractEvidencePath(fsm.path),
+            allowVerifierOutput: true,
+            required: false,
+          },
+        ]),
     ...verifierSupportFiles(ctx.artDir).map(({ source, target }) => ({
       path: target,
       protectedInputs: [source],
@@ -1401,7 +1415,7 @@ export function normalizeDefinitionPath(): string {
  * artifact regardless of optimization.
  */
 function buildCompileSteps(opts: {
-  pipeline: Pipeline;
+  pipeline: SelectedPipeline;
   plan: readonly { phase: Phase; path: string }[];
   source: string;
   artDir: string;
@@ -1516,7 +1530,7 @@ function buildCompileSteps(opts: {
 }
 
 function compileStep(
-  pipeline: Pipeline,
+  pipeline: SelectedPipeline,
   phase: Phase,
   source: string,
   target: string,
@@ -1572,7 +1586,13 @@ function compileStep(
           controllerEvidence = undefined;
           return isolatedCheck(
             'fsm',
-            [producerGears, target, linkTarget, pipeline.dir, fresh],
+            [
+              producerGears,
+              target,
+              linkTarget,
+              pipeline.dir,
+              fresh || pipeline.liveController,
+            ],
             signal,
             (evidence) => {
               controllerEvidence = evidence;
@@ -1618,7 +1638,7 @@ function compileStep(
             ]),
         }
       : {}),
-    ...(fsmConformance === undefined
+    ...(fsmConformance === undefined || pipeline.liveController
       ? {}
       : { controllerEvidence: () => controllerEvidence }),
     phase: phase.name,
@@ -1647,6 +1667,7 @@ function compileStep(
             source,
             linkTarget,
             definitionsDir: pipeline.dir,
+            liveController: pipeline.liveController,
             gears: fsmSourceGears,
             signal,
             onFsmAdvisory,
@@ -1676,6 +1697,7 @@ function fsmPreflight(opts: {
   source: string;
   linkTarget?: string;
   definitionsDir: string;
+  liveController: boolean;
   gears: string;
   signal?: AbortSignal;
   onFsmAdvisory: FsmAdvisory;
@@ -1683,7 +1705,13 @@ function fsmPreflight(opts: {
   return () =>
     isolatedCheck(
       'continuation',
-      [opts.source, opts.linkTarget, opts.definitionsDir, opts.gears],
+      [
+        opts.source,
+        opts.linkTarget,
+        opts.definitionsDir,
+        opts.gears,
+        opts.liveController,
+      ],
       opts.signal,
       undefined,
       (finding) => opts.onFsmAdvisory(opts.source, finding),
@@ -1764,16 +1792,7 @@ async function sourceFidelityFindings(
     return [];
   }
   try {
-    const findings = checkSourceGearsContract(sourceText, gearsText);
-    await auditEvent('source-gears-check', {
-      source,
-      target,
-      sourceDigest: hashBytes(Buffer.from(sourceText)),
-      targetDigest: hashBytes(Buffer.from(gearsText)),
-      method: 'deterministic authored fragments',
-      findings,
-    });
-    return findings;
+    return checkSourceGearsContract(sourceText, gearsText);
   } catch (error) {
     return [`Source fidelity could not be checked: ${messageOf(error)}`];
   }
@@ -1792,14 +1811,14 @@ async function controllerContractForFsm(
   if (definitionsDir === undefined && linkTarget !== undefined) {
     const owner = await owningPlaybookPackage(linkTarget);
     if (!owner)
-      throw new Error(
+      throw new CompilerEnvironmentError(
         `environment: cannot locate gears2fsm.md and link.md for ${linkTarget}. Supply --definitions with a compatible definition pair and checker.`,
       );
     definitionsDir = join(owner.root, 'slc');
   }
   if (fresh) {
     if (definitionsDir === undefined)
-      throw new Error(
+      throw new CompilerEnvironmentError(
         'environment: cannot locate gears2fsm.md and link.md for this producer. Supply a compatible definition pair and checker.',
       );
     return resolveDefinitionControllerContract(definitionsDir);
@@ -1809,15 +1828,17 @@ async function controllerContractForFsm(
 
 /** Reuses the emitted GEARS-to-FSM suite before accepting its input (DR-033). */
 export async function fsmConformanceFindings(
-  source: string,
+  source: string | undefined,
   target: string,
   linkTarget?: string,
   signal?: AbortSignal,
   contract: {
     definitionsDir?: string;
     fresh?: boolean;
+    load?: typeof loadFsmModule;
     record?: (evidence: string) => void;
     onAdvisory?: (finding: string) => void;
+    describeFailure?: (error: unknown) => string;
   } = {},
 ): Promise<readonly string[]> {
   signal?.throwIfAborted();
@@ -1831,8 +1852,8 @@ export async function fsmConformanceFindings(
   }
   try {
     const [gears, fsm, fsmBytes] = await Promise.all([
-      readFile(source, 'utf8'),
-      loadFsmModule(target),
+      source === undefined ? undefined : readFile(source, 'utf8'),
+      (contract.load ?? loadFsmModule)(target),
       readFile(target),
     ]);
     const config = findMachineConfig(fsm);
@@ -1851,15 +1872,17 @@ export async function fsmConformanceFindings(
       ...(schema.artifactSchema === undefined
         ? []
         : checkFsmContinuationInputs(config, schema.artifactSchema)),
-      ...(await checkGearsFsmArtifact(gears, fsm, {
-        sourceText: fsmBytes.toString('utf8'),
-        controllerCompletionContract,
-        onAdvisory: contract.onAdvisory,
-        ...(schema.artifactSchema === undefined
-          ? {}
-          : { artifactSchema: schema.artifactSchema }),
-        signal,
-      })),
+      ...(gears === undefined
+        ? checkFsmChildSuspension(config)
+        : await checkGearsFsmArtifact(gears, fsm, {
+            sourceText: fsmBytes.toString('utf8'),
+            controllerCompletionContract,
+            onAdvisory: contract.onAdvisory,
+            ...(schema.artifactSchema === undefined
+              ? {}
+              : { artifactSchema: schema.artifactSchema }),
+            signal,
+          })),
     ];
     if (!result.length && controllerCompletionContract !== undefined)
       contract.record?.(
@@ -1871,6 +1894,7 @@ export async function fsmConformanceFindings(
     return result;
   } catch (error) {
     signal?.throwIfAborted();
+    if (contract.describeFailure) return [contract.describeFailure(error)];
     if (messageOf(error).startsWith('environment:')) return [messageOf(error)];
     return [`FSM conformance could not be checked: ${messageOf(error)}`];
   }
@@ -1901,6 +1925,7 @@ export async function fsmContinuationFindings(
   definitionsDir?: string,
   gearsPath?: string,
   onAdvisory?: (finding: string) => void,
+  fresh = false,
 ): Promise<readonly string[]> {
   signal?.throwIfAborted();
   const fsm = await loadFsmModule(source);
@@ -1912,6 +1937,7 @@ export async function fsmContinuationFindings(
     fsmBytes,
     definitionsDir,
     linkTarget,
+    fresh,
   );
   const schema = await fsmSchema(config, linkTarget);
   signal?.throwIfAborted();
@@ -1955,7 +1981,7 @@ export async function fsmContinuationFindings(
  * selects; a historical `Players` source requires nothing (self-hosting-18,
  * self-hosting-23).
  */
-async function entryRequirements(
+export async function entryRequirements(
   gearsPath: string,
 ): Promise<EntryRequirements | undefined> {
   const { generation } = inspectGearsRoleContract(
@@ -1971,7 +1997,7 @@ async function entryRequirements(
  * set the checks cannot address — carries no gate.
  */
 function linkStep(opts: {
-  pipeline: Pipeline;
+  pipeline: SelectedPipeline;
   link: LinkPhase;
   definitionPath: string;
   objects: string[];
@@ -2057,6 +2083,7 @@ function linkStep(opts: {
             ...opts,
             source: fsmObjects[0],
             definitionsDir: opts.pipeline.dir,
+            liveController: opts.pipeline.liveController,
             gears: fsmSourceGears,
           }),
         }
@@ -2084,13 +2111,14 @@ async function executeSteps(
   opts: ExecuteStepsOptions = {},
 ): Promise<SlcResult> {
   const complete = opts.complete ?? (async (result: SlcResult) => result);
-  const pinInputs = new Set<string>([
-    join(pipeline.dir, PINS_FILE),
-    join(pipeline.dir, PIN_INPUTS_FILE),
-  ]);
+  const pinInputs = new Set<string>();
   let pinFile: PinFile | undefined;
   try {
-    pinFile = (await loadPinFile(pipeline.dir)).file;
+    if (steps.length > 0) {
+      pinInputs.add(join(pipeline.dir, PINS_FILE));
+      pinInputs.add(join(pipeline.dir, PIN_INPUTS_FILE));
+      pinFile = (await loadPinFile(pipeline.dir)).file;
+    }
     if (pinFile !== undefined) {
       const verdicts = await evaluatePinFile(pipeline.dir, pinFile, {
         observePath: (path) => pinInputs.add(resolve(path)),
@@ -3366,6 +3394,9 @@ export async function runSlc(
   try {
     resolveCoverageBudget(deps.coverage);
     invocation = parseInvocation(argv);
+    if (invocation.kind === 'complete') {
+      deps = { ...deps, resolver: () => [reservedSlcPipelineDir()] };
+    }
     if (
       isReservedPipeline(invocation.pipeline) &&
       (invocation.kind === 'full' ||

@@ -8,11 +8,26 @@ import {
 } from 'node:module';
 import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import type { RuntimePaths } from './verify-typescript.js';
 import type { EntryRequirements } from './entry-options.js';
-import { messageOf } from './errors.js';
+import { CompilerEnvironmentError, messageOf } from './errors.js';
+import { isBarePackageSpecifier } from './runtime-package.js';
 
 let controllerEvidence: string | undefined;
 const information: string[] = [];
+// Each worker checks one job. Record operational failures where their cause
+// is known. A conformance finding can start with any user-supplied state id.
+const faults: string[] = [];
+function fault(reason: string) {
+  faults.push(reason);
+  return reason;
+}
+
+function failure(context: string, error: unknown) {
+  if (error instanceof CompilerEnvironmentError) return fault(messageOf(error));
+  return `artifact: ${context}: ${messageOf(error)}`;
+}
+
 const onAdvisory = (finding: string) => information.push(finding);
 const observations: Record<string, unknown>[] = [];
 const observe = (operation: string, status: string, detail?: unknown) =>
@@ -24,7 +39,15 @@ const observe = (operation: string, status: string, detail?: unknown) =>
     detail,
   });
 
-async function check(job: string, args: unknown[]): Promise<readonly string[]> {
+async function check(
+  job: string,
+  args: unknown[],
+  selectedRuntime?: RuntimePaths,
+): Promise<readonly string[]> {
+  const runtime = selectedRuntime && {
+    ...selectedRuntime,
+    onEnvironment: fault,
+  };
   const target =
     args[['fsm', 'linked', 'entry', 'lifecycle'].includes(job) ? 1 : 0];
   if (typeof target === 'string' && job !== 'types') {
@@ -34,34 +57,52 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
       ).href;
       registerHooks({
         resolve(specifier, context, nextResolve) {
-          return specifier === 'xstate'
-            ? { url: selected, shortCircuit: true }
-            : nextResolve(specifier, context);
+          if (specifier === 'xstate')
+            return { url: selected, shortCircuit: true };
+          try {
+            return nextResolve(specifier, context);
+          } catch (error) {
+            if (!isBarePackageSpecifier(specifier)) throw error;
+            throw new CompilerEnvironmentError(
+              `environment: cannot resolve package ${specifier}: ${messageOf(error)}`,
+              { cause: error },
+            );
+          }
         },
       });
     } catch (error) {
       return [
-        `environment: cannot bind the artifact's selected XState for checking: ${messageOf(error)}`,
+        fault(
+          `environment: cannot bind the artifact's selected XState for checking: ${messageOf(error)}`,
+        ),
       ];
     }
   }
   const { checkFsmTypeScript } = await import('./verify-typescript.js');
-  const { checkLinkedModuleContract, loadFsmModule } =
+  const typesFor = (file: string, roots: string[] = []) =>
+    checkFsmTypeScript(file, undefined, roots, runtime);
+  const { checkLinkedModuleContract, loadFsmModule, findMachineConfig } =
     await import('./verify.js');
-  const { checkEntryFactory, checkEntryOptions } =
+  const { checkEntryFactory, checkEntryOptions, validationIoFailed } =
     await import('./entry-options.js');
   const { fsmConformanceFindings, fsmContinuationFindings } =
     await import('./runner.js');
 
+  // A public check already has a fresh process. Let Node strip types
+  // before wrapping CommonJS, and share one module graph for this check.
+  const load = runtime
+    ? (path: string) => import(pathToFileURL(path).href)
+    : undefined;
+
   if (job === 'fsm') {
     const [source, target, linkTarget, definitionsDir, fresh] = args as [
-      string,
+      string | undefined,
       string,
       string | undefined,
       string | undefined,
       boolean | undefined,
     ];
-    const types = await checkFsmTypeScript(target);
+    const types = await typesFor(target);
     return types.length
       ? types
       : fsmConformanceFindings(
@@ -72,7 +113,12 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
           {
             definitionsDir,
             fresh,
+            load,
             onAdvisory,
+            describeFailure: runtime
+              ? (error) =>
+                  failure('FSM conformance could not be checked', error)
+              : undefined,
             record(evidence) {
               controllerEvidence = evidence;
             },
@@ -80,11 +126,12 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
         );
   }
   if (job === 'continuation') {
-    const [source, target, definitionsDir, gears] = args as [
+    const [source, target, definitionsDir, gears, fresh] = args as [
       string,
       string | undefined,
       string | undefined,
       string | undefined,
+      boolean | undefined,
     ];
     return fsmContinuationFindings(
       source,
@@ -93,6 +140,7 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
       definitionsDir,
       gears,
       onAdvisory,
+      fresh,
     );
   }
   const entryFindings = async (
@@ -101,9 +149,9 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
     entry: EntryRequirements,
   ) => [
     ...(entry.currentFactory
-      ? await checkEntryFactory({ linkedPath, fsmPath })
+      ? await checkEntryFactory({ linkedPath, fsmPath, load })
       : []),
-    ...(await checkEntryOptions({ linkedPath, fsmPath })),
+    ...(await checkEntryOptions({ linkedPath, fsmPath, runtime, load })),
   ];
   if (job === 'entry')
     return entryFindings(...(args as [string, string, EntryRequirements]));
@@ -113,24 +161,65 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
       string,
       EntryRequirements | undefined,
     ];
-    const { linkObjectEdges } = await import('./emitted-imports.js');
+    const { linkObjectEdges, unresolvableRelativeImports } =
+      await import('./emitted-imports.js');
     const edges = await linkObjectEdges(linkedPath, fsmPath);
+    const types = await typesFor(linkedPath, [fsmPath]);
     if (edges.javascript.length)
       return [
+        ...types,
         `artifact: linked runtime imports an unchecked JavaScript FSM sibling (${edges.javascript.join(', ')}); import the actual checked TypeScript FSM ${fsmPath}`,
       ];
+    if (load) {
+      if (!edges.typescript.length)
+        return [
+          ...types,
+          `artifact: linked module needs a value import of the checked TypeScript FSM ${fsmPath}`,
+        ];
+      const missing = await unresolvableRelativeImports(linkedPath);
+      if (missing.length)
+        return [
+          ...types,
+          `artifact: unresolved relative imports in ${linkedPath}: ${missing.join(', ')}`,
+        ];
+      if (types.length) return types;
+      // The directory gate can defer an unavailable FSM to a later phase.
+      // An explicit file check has no later opportunity to verify fidelity.
+      try {
+        findMachineConfig(await load(fsmPath));
+      } catch (error) {
+        return [failure(`cannot inspect the selected FSM ${fsmPath}`, error)];
+      }
+    }
     return [
-      ...(await checkFsmTypeScript(linkedPath, undefined, [fsmPath])),
-      ...(await checkLinkedModuleContract({ linkedPath, fsmPath })),
+      ...types,
+      ...(await checkLinkedModuleContract({
+        linkedPath,
+        fsmPath,
+        load,
+        describeLoadFailure: runtime
+          ? (error) => failure('linked module could not be imported', error)
+          : undefined,
+      })),
       ...(entry ? await entryFindings(linkedPath, fsmPath, entry) : []),
     ];
   }
-  if (job === 'types') return checkFsmTypeScript(args[0] as string);
+  if (job === 'types') return typesFor(args[0] as string);
   if (job === 'lifecycle') {
+    const [entryPath, fsmPath, supplied] = args as [string, string, unknown];
+    const types = await typesFor(entryPath);
+    if (types.length) return types;
     try {
       const denyNetwork = () => {
-        throw new Error(
-          'initialization attempted forbidden external-service mutation',
+        throw Object.assign(
+          new Error(
+            'initialization attempted forbidden external-service mutation',
+          ),
+          {
+            code: 'ERR_ACCESS_DENIED',
+            permission: 'Network',
+            resource: entryPath,
+          },
         );
       };
       for (const [module, names] of [
@@ -148,9 +237,6 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
       }
       globalThis.fetch = denyNetwork;
       syncBuiltinESMExports();
-      const [entryPath, fsmPath, supplied] = args as [string, string, unknown];
-      const types = await checkFsmTypeScript(entryPath);
-      if (types.length) return types;
       const entry = (await import(pathToFileURL(entryPath).href)).default;
       if (
         !entry ||
@@ -169,8 +255,15 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
         options = entry.validateOptions(supplied);
         observe('validateOptions', 'passed', options);
       } catch (error) {
+        if (
+          error instanceof CompilerEnvironmentError ||
+          validationIoFailed(error)
+        )
+          throw error;
         return [
-          `unverified: safe initialization needs a source-permitted startup option fixture: ${messageOf(error)}`,
+          fault(
+            `unverified: safe initialization needs a source-permitted startup option fixture: ${messageOf(error)}`,
+          ),
         ];
       }
       const effects: string[] = [];
@@ -226,17 +319,11 @@ async function check(job: string, args: unknown[]): Promise<readonly string[]> {
           `artifact: initialization performed business work: ${effects.join(', ')}`,
         ];
       // Ensure native import of the actual FSM is possible, not a staged substitute.
-      await loadFsmModule(fsmPath);
+      await (load ?? loadFsmModule)(fsmPath);
       return [];
     } catch (error) {
       observe('lifecycle', 'failed', messageOf(error));
-      const code =
-        error && typeof error === 'object' && 'code' in error
-          ? String(error.code)
-          : '';
-      return [
-        `${/MODULE_NOT_FOUND|ENOENT/.test(code) ? 'environment' : 'artifact'}: entry lifecycle failed: ${messageOf(error)}`,
-      ];
+      return [failure('entry lifecycle failed', error)];
     }
   }
   throw new Error(`unknown isolated check ${job}`);
@@ -252,7 +339,12 @@ if (sendReport) {
   });
   process.once(
     'message',
-    (message: { job: string; args: unknown[]; token: string }) => {
+    (message: {
+      job: string;
+      args: unknown[];
+      token: string;
+      runtime?: RuntimePaths;
+    }) => {
       const { job, args, token } = message;
       delete (message as Partial<typeof message>).token;
       const complete = (findings: readonly string[]) =>
@@ -262,6 +354,7 @@ if (sendReport) {
           token,
           status: 'completed',
           findings,
+          faults,
           information,
           observations,
           controllerEvidence,
@@ -270,16 +363,36 @@ if (sendReport) {
         try {
           if (!process.permission || process.permission.has('net')) {
             complete([
-              'environment: checker requires native denied-network permissions',
+              fault(
+                'environment: checker requires native denied-network permissions',
+              ),
             ]);
             return;
           }
-          complete(await check(job, args));
+          if (message.runtime && job !== 'types') {
+            // The parent keeps listening after a successful import. A fatal
+            // error can still arrive from work that the file did not await.
+            const fail = (error: unknown) =>
+              complete([failure('checked file failed', error)]);
+            process.on('uncaughtException', fail);
+            process.on('unhandledRejection', fail);
+            process.exit = (code = process.exitCode ?? 0): never => {
+              const error = new Error(`called process.exit(${code})`);
+              // Report before throwing so a validator cannot swallow the exit.
+              fail(error);
+              throw error;
+            };
+            syncBuiltinESMExports();
+          }
+          complete(await check(job, args, message.runtime));
         } catch (error) {
+          const detail = messageOf(error);
           complete([
-            messageOf(error).startsWith('environment:')
-              ? messageOf(error)
-              : `checker-failed: ${messageOf(error)}`,
+            fault(
+              detail.startsWith('environment:')
+                ? detail
+                : `checker-failed: ${detail}`,
+            ),
           ]);
         }
       })();

@@ -29,7 +29,7 @@ const large = {
 };
 
 describe('legacy coverage configuration at public boundaries', () => {
-  it('applies file policy and environment overrides to the installed check command before artifact access', async () => {
+  it('ignores legacy file and environment coverage settings during standalone checks', async () => {
     const root = await mkdtemp(join(tmpdir(), 'slc-budget-check-cli-'));
     const repository = fileURLToPath(new URL('..', import.meta.url));
     try {
@@ -40,6 +40,7 @@ describe('legacy coverage configuration at public boundaries', () => {
       );
       const gears = join(root, 'review.gears.md');
       const fsm = join(root, 'review.fsm.ts');
+      await writeFile(join(root, 'package.json'), '{"type":"module"}');
       await writeFile(gears, relayGears('information'));
       await writeFile(fsm, relayFsm('information'));
       const env = {
@@ -51,27 +52,13 @@ describe('legacy coverage configuration at public boundaries', () => {
         SLC_COVERAGE_MAX_ATTEMPTS: '',
         SLC_COVERAGE_MAX_DURATION_MS: '',
       };
-      const invoke = async (
-        overrides: NodeJS.ProcessEnv = {},
-        paths = [gears, fsm],
-      ) => {
-        try {
-          const result = await promisify(execFile)(
-            process.execPath,
-            [join(repository, 'dist/cli.js'), 'check', 'fsm', ...paths],
-            { cwd: root, env: { ...env, ...overrides } },
-          );
-          return { status: 0, ...result };
-        } catch (error) {
-          return error as unknown as {
-            status?: number;
-            stdout: string;
-            stderr: string;
-          };
-        }
-      };
+      const invoke = async (overrides: NodeJS.ProcessEnv = {}) =>
+        promisify(execFile)(
+          process.execPath,
+          [join(repository, 'dist/cli.js'), 'check', 'fsm', gears, fsm],
+          { cwd: root, env: { ...env, ...overrides } },
+        );
       const defaults = await invoke();
-      expect(defaults.status, defaults.stderr).toBe(0);
       const expected = JSON.parse(defaults.stdout);
       expect(expected).toMatchObject({ status: 'verified', findings: [] });
       expect(expected.information.join(' ')).toContain('RELAY-1');
@@ -79,22 +66,8 @@ describe('legacy coverage configuration at public boundaries', () => {
         join(root, 'slc.config.yaml'),
         'coverageMaxInvocations: 12\ncoverageMaxAttempts: 1024\ncoverageMaxDurationMs: 900000\n',
       );
-      const configured = await invoke();
-      expect(configured.status, configured.stderr).toBe(0);
-      expect(JSON.parse(configured.stdout)).toEqual(expected);
-      const limited = await invoke({
-        SLC_COVERAGE_MAX_INVOCATIONS: '1',
-        SLC_COVERAGE_MAX_ATTEMPTS: '1',
-        SLC_COVERAGE_MAX_DURATION_MS: '1',
-      });
-      expect(limited.status, limited.stderr).toBe(0);
-      expect(JSON.parse(limited.stdout)).toEqual(expected);
-      const invalid = await invoke({ SLC_COVERAGE_MAX_ATTEMPTS: '0' }, [
-        'absent.gears.md',
-        'absent.fsm.ts',
-      ]);
-      expect(invalid.stderr).toMatch(/coverage.*[Aa]ttempts/);
-      expect(invalid.stderr).not.toMatch(/ENOENT|absent/);
+      const stale = await invoke({ SLC_COVERAGE_MAX_ATTEMPTS: '0' });
+      expect(JSON.parse(stale.stdout)).toEqual(expected);
       await expect(
         readFile(join(root, 'config/slc/config.yaml')),
       ).rejects.toThrow();

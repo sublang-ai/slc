@@ -37,7 +37,6 @@
 import {
   Cligent,
   getNativeSkillSupport,
-  locateAgentExecutable,
   describeRuntimeReadiness,
   getAgentRuntimeReadiness,
 } from '@sublang/cligent';
@@ -52,11 +51,6 @@ import { isTransportRefusal } from './check-report.js';
 import { CompilerEnvironmentError, messageOf } from './errors.js';
 import type { AgentClient, AgentRunResult } from './interpreter.js';
 import { formatElapsed } from './progress.js';
-import {
-  auditEvent,
-  compilationAudit,
-  auditAgentRevision,
-} from './compilation-audit.js';
 import { ultracodeOptionsFor } from './ultracode.js';
 
 /**
@@ -157,15 +151,6 @@ export async function checkAgentRuntime(
   const failures = readiness.filter(
     ({ state }) => state === 'missing' || state === 'unsupported',
   );
-  if (compilationAudit.getStore()) {
-    await auditEvent('agent-preflight', {
-      agent,
-      available: failures.length === 0,
-      native:
-        runtime === 'opencode' ? undefined : locateAgentExecutable(runtime),
-      readiness,
-    });
-  }
   if (failures.length) {
     throw new CompilerEnvironmentError(
       `environment: selected ${agent} adapter is unavailable: ${failures.map(describeRuntimeReadiness).join('\n')}`,
@@ -229,14 +214,6 @@ export function createCligentAgent(opts: {
       signal,
     }): Promise<AgentRunResult> {
       await preflight();
-      await auditEvent('agent-call', {
-        agent: opts.adapter.agent,
-        cwd,
-        model,
-        prompt,
-        resume,
-        allowedTools,
-      });
       const watchdog = createWatchdog(signal, stallMs, timers);
       const texts: string[] = [];
       let resultText = '';
@@ -262,7 +239,6 @@ export function createCligentAgent(opts: {
           // iteration (DR-019).
           watchdog.touch();
           const event: AgentEvent = raw;
-          await auditEvent('agent-event', event);
           if (event.type === 'text') {
             texts.push(event.payload.content);
           } else if (event.type === 'error') {
@@ -288,7 +264,6 @@ export function createCligentAgent(opts: {
         }
       } finally {
         watchdog.dispose();
-        await auditAgentRevision(opts.adapter.agent);
       }
 
       // A real success that lands inside Cligent's post-abort drain wins over

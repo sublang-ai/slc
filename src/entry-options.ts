@@ -7,8 +7,9 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { messageOf } from './errors.js';
+import { CompilerEnvironmentError, errorCode, messageOf } from './errors.js';
 import {
+  type CheckRuntime,
   checkFsmTypeScript,
   checkPreparedTypeScript,
 } from './verify-typescript.js';
@@ -33,12 +34,13 @@ export const ENTRY_OPTIONS_CONTRACT = [
   '- validation must not construct or initialize the runtime.',
 ].join('\n');
 
-async function loadLinked(opts: {
-  linkedPath: string;
-  fsmPath: string;
-}): Promise<Record<string, unknown>> {
+type LinkedArtifact = Parameters<typeof loadLinkedModuleForVerification>[0];
+
+async function loadLinked(
+  opts: LinkedArtifact,
+): Promise<Record<string, unknown>> {
   return (
-    existsSync(opts.fsmPath)
+    opts.load || existsSync(opts.fsmPath)
       ? await loadLinkedModuleForVerification(opts)
       : await loadFsmModule(opts.linkedPath)
   ) as Record<string, unknown>;
@@ -50,10 +52,9 @@ async function loadLinked(opts: {
  * factory without `compat`, which that decision may read as historical, is
  * refused here.
  */
-export async function checkEntryFactory(opts: {
-  linkedPath: string;
-  fsmPath: string;
-}): Promise<string[]> {
+export async function checkEntryFactory(
+  opts: LinkedArtifact,
+): Promise<string[]> {
   if (!existsSync(opts.linkedPath)) return []; // The generic target check owns absence.
   let linked: { default?: unknown };
   try {
@@ -95,10 +96,7 @@ export async function checkPreparedEntry(opts: {
 }
 
 /** Capability detection, not a version, date, arity or option-schema inference. */
-async function linkedOptionsValidator(opts: {
-  linkedPath: string;
-  fsmPath: string;
-}): Promise<unknown> {
+async function linkedOptionsValidator(opts: LinkedArtifact): Promise<unknown> {
   const module = await loadLinked(opts);
   if (!Object.hasOwn(module, 'validateOptions')) return undefined;
   if (typeof module.validateOptions !== 'function') {
@@ -142,12 +140,18 @@ function plainJson(value: unknown, active = new Set<object>()): boolean {
   return valid;
 }
 
+/** A failed system call or denied side effect is not an option rejection. */
+export function validationIoFailed(error: unknown): boolean {
+  return (
+    (error instanceof Error && 'syscall' in error) ||
+    errorCode(error) === 'ERR_ACCESS_DENIED'
+  );
+}
+
 /** No runtime instance is constructed and no valid required option is invented. */
-export async function checkEntryOptions(opts: {
-  linkedPath: string;
-  fsmPath: string;
-  signal?: AbortSignal;
-}): Promise<string[]> {
+export async function checkEntryOptions(
+  opts: LinkedArtifact & { runtime?: CheckRuntime; signal?: AbortSignal },
+): Promise<string[]> {
   if (!existsSync(opts.linkedPath)) return []; // The generic target check owns absence.
   opts.signal?.throwIfAborted();
   let candidate: unknown;
@@ -166,7 +170,10 @@ export async function checkEntryOptions(opts: {
     let returned: unknown;
     try {
       returned = validate(value);
-    } catch {
+    } catch (error) {
+      if (error instanceof CompilerEnvironmentError) throw error;
+      if (validationIoFailed(error))
+        findings.add(`entry options contract: ${messageOf(error)}`);
       continue;
     } // A real required option may be absent from either empty probe.
     if (
@@ -192,15 +199,17 @@ export async function checkEntryOptions(opts: {
   }
   const dir = await mkdtemp(join(tmpdir(), 'slc-entry-options-'));
   try {
-    const witness = join(dir, 'entry-options.ts');
+    const witness = join(dir, 'entry-options.mts');
     await writeFile(
       witness,
       `import factory, { validateOptions } from ${JSON.stringify(resolve(opts.linkedPath))};\ntype Input = NonNullable<Parameters<typeof factory>[0]>;\nexport const validate: (value: unknown) => Input = validateOptions;\n`,
     );
-    const typed = await checkFsmTypeScript(witness, opts.signal, [
-      opts.linkedPath,
-      opts.fsmPath,
-    ]);
+    const typed = await checkFsmTypeScript(
+      witness,
+      opts.signal,
+      [opts.linkedPath, opts.fsmPath],
+      opts.runtime,
+    );
     for (const finding of typed)
       findings.add(`entry options contract: ${finding}`);
   } finally {
