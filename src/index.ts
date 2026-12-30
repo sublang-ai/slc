@@ -24,6 +24,11 @@ export * from './progress.js';
 export * from './resolver.js';
 export * from './reviewing-agent.js';
 export * from './runner.js';
+export {
+  compilerModules,
+  runSlc,
+  type CompilerOptions,
+} from './compiler-playbooks.js';
 
 export {
   resolveCoverageBudget,

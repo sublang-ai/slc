@@ -18,6 +18,14 @@ and this project adheres to
 
 ### Changed
 
+- **Breaking** — `slc playbook`, its named phases and the corresponding
+  `runSlc` calls now use a fresh private Playbook session. Configure Captain,
+  `dev.coder` and `dev.reviewer` in `playbook.config.yaml`. Replace `--config`
+  with `--with` fragments and drop `--rebuild`. Public runs ignore SLC
+  settings and write directly to targets. See the
+  [migration guide](README.md#migrating-public-compilation).
+  Directory pipelines retain SLC settings and incremental builds.
+  `--complete` remains agentless.
 - Require Playbook `^23.0.1` for repeated steps and interrupted requests.
 
 ### Fixed

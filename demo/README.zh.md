@@ -37,7 +37,7 @@ npx playbook --list
 后续命令都在临时副本中执行，初始提交保存原始示例与工作流制品，不使用现有工作目录的修改。
 
 列表应包含`/workflow`和`/workflow.zh`。
-随附的[配置模板](playbook.config.yaml)启用两个参考入口，将各自声明的角色绑定到两个稳定的player，并为这些player与Captain明确指定Claude Opus 5.5及`high`力度。
+随附的[配置模板](playbook.config.yaml)启用两个参考入口，将各自声明的角色绑定到两个稳定的player，并为这些player、编译用的player与Captain明确指定Claude Opus 5.5及`high`力度。
 入口的相对路径基于`.spex/config/playbook.config.yaml`解析。
 明确指定`SPEX_HOME`将本演示的配置与会话保存在`.spex/`中。
 
@@ -57,22 +57,22 @@ git log --oneline
 
 ## 编译自己的版本
 
+先检查`npx slc --help`中是否有`--with`。
+如果演示仍安装SLC 0.26.0，请在仓库根目录运行`npm ci`和`npm run build`，再回到临时副本，用`node "$demo_source/../dist/cli.js" playbook workflow.zh.txt`替代下面的命令。
+
 ```sh
 npx slc playbook workflow.zh.txt
 ```
 
-编译使用`~/.config/slc/config.yaml`中的Coder设置；当前目录的`slc.config.yaml`优先。
-比较结果时明确指定模型和力度，例如：
-
-```yaml
-agent: codex
-model: gpt-6.1-sol
-effort: xhigh
-```
+编译通过`SPEX_HOME`读取同一个`.spex/config/playbook.config.yaml`。
+必须配置Captain和两个编译用的player（`dev.coder`和`dev.reviewer`）。
+默认关闭评审。可用[`--with`配置片段](../README.md#reviewing-a-phase)为特定阶段开启评审或更换模型。
+`demo.*`用于运行编译后的工作流。
+每次编译都会新建私有会话并直接写入目标文件。重新编译前请备份手动修改。
 
 编译器规范化自然语言，生成GEARS规约与XState状态机，再链接运行时模块。
 其间的默认pass把每个提示词中会变的值移到指令之后，使重复调用能共享缓存前缀。
-stdout列出制品路径，stderr报告各阶段的进度与心跳。
+stdout列出制品路径，stderr报告各阶段的进度与耗时。
 耗时取决于规程和模型，[性能报告](../docs/compilation-performance.md)保留实测设置和结论的适用范围。
 若源规程存在必须澄清的行为，编译以`2`退出，并列出源文件与问题；修改源文件，再运行同一命令。
 

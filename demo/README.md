@@ -45,7 +45,7 @@ checkout stays separate.
 The list must include `/workflow` and `/workflow.zh`. The supplied
 [config template](playbook.config.yaml) enables both reference entries,
 binds their exact declared roles to two stable players, and selects
-Claude Opus 5.5 at `high` for those players and Captain. Its paths resolve
+Claude Opus 5.5 at `high` for those players, the compiler players and Captain. Its paths resolve
 relative to `.spex/config/playbook.config.yaml`. The explicit `SPEX_HOME`
 keeps this demo's configuration and sessions in `.spex/`.
 
@@ -70,25 +70,28 @@ Playbook engine, and the Claude and Codex SDKs.
 
 ## Compile your own copy
 
+Check `npx slc --help` for `--with`. If the demo still installs SLC 0.26.0,
+use a checkout built with `npm ci` and `npm run build` at its root, and run
+`node "$demo_source/../dist/cli.js" playbook workflow.txt` in the scratch copy
+instead of the older compiler.
+
 ```sh
 npx slc playbook workflow.txt
 ```
 
-Compilation uses the Coder configured in `~/.config/slc/config.yaml`, or
-`slc.config.yaml` in the current directory. Pin it explicitly when
-comparing results, for example:
-
-```yaml
-agent: codex
-model: gpt-6.1-sol
-effort: xhigh
-```
+Compilation reads the same `.spex/config/playbook.config.yaml` through
+`SPEX_HOME`. Captain and both compiler players (`dev.coder` and
+`dev.reviewer`) are required. Review starts off. Use
+[`--with` fragments](../README.md#reviewing-a-phase) for phase-specific
+review or model changes. The `demo.*` players run the resulting workflow.
+Each compile starts a fresh private session and writes files in place.
+Save edits before rerunning.
 
 The compiler normalizes the prose, generates GEARS requirements and an
 XState machine, and links a runtime module. In between, a default pass moves
 each prompt's changing values after its instructions, so repeated calls can
 share a cached prefix. Its stdout lists artifacts; stderr reports phase progress
-and heartbeats. Compilation time depends on the procedure and model;
+and elapsed time. Compilation time depends on the procedure and model;
 the [performance report](../docs/compilation-performance.md) records measured
 settings and their limits. If unresolved source behavior needs clarification,
 exit `2` names the source and questions: edit the source and repeat the command.

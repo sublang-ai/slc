@@ -41,7 +41,7 @@
     "node": ">=25.5.0"
   },
   "scripts": {
-    "build": "rm -rf dist && node node_modules/@typescript/native/bin/tsc --project tsconfig.json && cp src/normalize.md src/slc.config.template.yaml dist/",
+    "build": "rm -rf dist && node node_modules/@typescript/native/bin/tsc --project tsconfig.json && cp src/normalize.md src/slc.config.template.yaml dist/ && node scripts/build-compiler-playbooks.mjs",
     "test": "vitest run",
     "test:fast": "vitest run --exclude test/captain-controller-gate.test.ts --exclude test/compiler-checker-failure.test.ts --exclude test/completion.test.ts --exclude test/controller-contract-producer.test.ts --exclude test/fsm-conformance-gate.test.ts --exclude test/selfhost.test.ts",
     "test:package": "node scripts/test-package.mjs",

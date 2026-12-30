@@ -109,6 +109,7 @@ When releasing the compiler, SLC shall deliver the same six ordinary runnable en
 
 - Keep each Source at `packages/<id>/playbooks/<id>/<id>.md` beside its generated modules and companions. Each format 3 `meta.yaml` names `playbooks/<id>` as `main` and includes description, license and exact npm version. Pin the five phases [[compiler-playbooks-3](#compiler-playbooks-3)] as exact dependencies of `slc-compile` and publish them first [[release-36](release.md#release-36)].
 - Lock the first clean build to `@sublang/slc@0.26.0` and `@sublang/playbook@23.0.1` with invoking-step reentry [[1]] and classified-interrupt text [[2]]. Use the installed definitions. Build later sets with the preceding compatible SLC release.
+- Stage both distributions from `dist/packages/<id>`. Retain the reviewed TypeScript, emit its JavaScript companions and point the staged entry at the JavaScript so Node can load it under `node_modules`.
 - Require Playbook `^23.0.1`, the matching `slc` on `PATH` and a POSIX `sh` on the host. Load each `<id>.registry.mjs` beside its Source without a checkout, compiler build history or registry hooks.
 
 #### compiler-playbooks-4

@@ -60,51 +60,52 @@ function verifyFreshGlobalCompilation(installArgs) {
   const cwd = join(scratch, 'fresh workflow');
   const source = join(cwd, 'workflow.text.md');
   const artifactDir = join(cwd, 'workflow.playbook');
-  const fixtures = {
-    text2gears: [
-      'workflow.gears.raw.md',
-      join(fixture, 'workflow.gears.raw.md'),
-    ],
-    prefix: ['workflow.gears.md', join(fixture, 'workflow.gears.md')],
-    gears2fsm: ['workflow.fsm.ts', join(fixture, 'workflow.fsm.ts')],
-    link: ['workflow.playbook.ts', join(fixture, 'workflow.playbook.ts')],
-  };
+  // Only directory pipelines use SLC's adapter selection and build history.
+  const pipeline = join(scratch, 'drafts');
+  const definition = join(pipeline, 'text2draft.md');
+  const target = join(cwd, 'workflow.drafts', 'workflow.draft.md');
+  mkdirSync(pipeline);
+  writeFileSync(
+    definition,
+    `## Formats
+
+| Role | Format | Extension |
+| --- | --- | --- |
+| source | text | .md |
+| target | draft | .md |
+`,
+  );
   const adapterHook = join(scratch, 'fixture-adapter.mjs');
   const calls = join(scratch, 'fixture-agent-calls.jsonl');
   mkdirSync(cwd);
   cpSync(join(fixture, 'workflow.text.md'), source);
 
   // Keep the installed built-in adapters and their actual readiness probes;
-  // replace only run(), so no provider can be called. Verifier workers still
-  // load the actual artifacts and installed engine.
+  // replace only run(), so no provider can be called.
   writeFileSync(
     adapterHook,
     `import { appendFile, copyFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 const config = pathToFileURL(${JSON.stringify(join(dist, 'config.js'))}).href;
 const { CodexAdapter } = await import(import.meta.resolve('@sublang/cligent/adapters/codex', config));
 const { ClaudeCodeAdapter } = await import(import.meta.resolve('@sublang/cligent/adapters/claude-code', config));
-const fixtures = ${JSON.stringify(fixtures)};
 for (const Adapter of [CodexAdapter, ClaudeCodeAdapter]) {
   Adapter.prototype.run = async function* (prompt) {
     await appendFile(${JSON.stringify(calls)}, JSON.stringify({ agent: this.agent }) + '\\n');
     const definition = /^- definition file: (.+)$/m.exec(prompt)?.[1];
     const target = /^- artifact to write: (.+)$/m.exec(prompt)?.[1];
-    const phase = definition && basename(JSON.parse(definition), '.md');
-    const fixture = Object.hasOwn(fixtures, phase) && fixtures[phase];
-    if (!fixture || target !== join(${JSON.stringify(artifactDir)}, fixture[0])) {
-      throw new Error('Unexpected fixture phase or target: ' + phase + ' ' + target);
+    if (!definition || JSON.parse(definition) !== ${JSON.stringify(definition)} || target !== ${JSON.stringify(target)}) {
+      throw new Error('Unexpected fixture definition or target: ' + definition + ' ' + target);
     }
-    await copyFile(fixture[1], target);
+    await copyFile(${JSON.stringify(join(fixture, 'workflow.gears.raw.md'))}, target);
     yield {
       type: 'done',
       agent: this.agent,
       timestamp: Date.now(),
-      sessionId: phase,
+      sessionId: 'text2draft',
       payload: {
         status: 'success',
-        result: 'Wrote the fixture for ' + phase,
+        result: 'Wrote the fixture draft',
         usage: { inputTokens: 0, outputTokens: 0, toolUses: 0 },
         durationMs: 0,
       },
@@ -121,7 +122,7 @@ for (const Adapter of [CodexAdapter, ClaudeCodeAdapter]) {
         '--import',
         pathToFileURL(adapterHook).href,
         join(dist, 'cli.js'),
-        'playbook',
+        'drafts',
         join(directory, 'workflow.text.md'),
       ],
       {
@@ -132,6 +133,7 @@ for (const Adapter of [CodexAdapter, ClaudeCodeAdapter]) {
           HOME: join(scratch, 'global-home'),
           XDG_CONFIG_HOME: join(scratch, 'global-config'),
           XDG_STATE_HOME: join(scratch, 'global-state'),
+          SLC_PIPELINE_PATH: scratch,
           SLC_AGENT: 'codex',
           ...env,
         },
@@ -178,18 +180,44 @@ for (const Adapter of [CodexAdapter, ClaudeCodeAdapter]) {
   const result = withRuntimeVersion(codex, untested, () => compile(cwd));
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(result.stdout.trim(), target);
+  assert.deepEqual(
+    readFileSync(target),
+    readFileSync(join(fixture, 'workflow.gears.raw.md')),
+  );
+
+  // Exercise the global compiler's workflow environment and real entry
+  // lifecycle separately, from just the retained compilation inputs.
+  mkdirSync(artifactDir);
+  for (const name of [
+    'workflow.gears.md',
+    'workflow.fsm.ts',
+    'workflow.playbook.ts',
+  ])
+    copyFileSync(join(fixture, name), join(artifactDir, name));
+  const completed = spawnSync(
+    process.execPath,
+    [join(dist, 'cli.js'), 'playbook', source, '--complete'],
+    {
+      cwd,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, HOME: join(scratch, 'global-home') },
+    },
+  );
+  assert.ifError(completed.error);
+  assert.equal(completed.status, 0, completed.stdout + completed.stderr);
   const entry = join(cwd, 'workflow.mjs');
   const manifestPath = join(artifactDir, 'build-manifest.json');
   for (const output of [entry, manifestPath])
-    assert.ok(result.stdout.trim().split('\n').includes(output), output);
+    assert.ok(completed.stdout.trim().split('\n').includes(output), output);
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.schema, 'sublang.slc.build.v1');
   assert.equal(manifest.entry.format, 'esm-javascript');
   passedLifecycle(manifest);
   assert.equal(existsSync(join(artifactDir, '.slc', 'attempts')), false);
-  assert.match(result.stderr, /state .*unproved/i);
+  assert.match(completed.stderr, /state .*unproved/i);
   assert.match(
-    result.stderr,
+    completed.stderr,
     /FSM coverage information for .*workflow\.fsm\.ts/,
   );
   // A deliberately newer usable runtime and an absent unselected built-in
@@ -234,9 +262,7 @@ for (const Adapter of [CodexAdapter, ClaudeCodeAdapter]) {
       readFileSync(join(fresh, 'workflow.text.md'), 'utf8'),
       readFileSync(source, 'utf8'),
     );
-    assert.ok(
-      !existsSync(join(fresh, 'workflow.playbook', 'workflow.gears.raw.md')),
-    );
+    assert.ok(!existsSync(join(fresh, 'workflow.drafts', 'workflow.draft.md')));
   }
   refusedBeforePhase('missing-reviewer', claude, {
     SLC_REVIEWER_AGENT: 'claude-code',
@@ -264,6 +290,7 @@ for (const Adapter of [CodexAdapter, ClaudeCodeAdapter]) {
   assert.ifError(reuse.error);
   assert.equal(reuse.status, 0, reuse.stderr);
   assert.equal(reuse.stdout, 'up to date\n');
+  assert.equal(readFileSync(calls, 'utf8'), priorCalls);
 }
 
 try {
@@ -445,6 +472,7 @@ try {
       join(repoRoot, 'node_modules/vitest/vitest.mjs'),
       'run',
       'test/check-cli.test.ts',
+      'test/public-launcher.test.ts',
     ],
     {
       cwd: repoRoot,

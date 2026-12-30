@@ -590,7 +590,7 @@ const exactScripts = new Map([
   ['lint', 'eslint .'],
   [
     'build',
-    'rm -rf dist && node node_modules/@typescript/native/bin/tsc --project tsconfig.json && cp src/normalize.md src/slc.config.template.yaml dist/',
+    'rm -rf dist && node node_modules/@typescript/native/bin/tsc --project tsconfig.json && cp src/normalize.md src/slc.config.template.yaml dist/ && node scripts/build-compiler-playbooks.mjs',
   ],
   ['test', 'vitest run'],
   ['verify:ci', 'node scripts/verify-ci-workflow.mjs'],

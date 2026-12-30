@@ -23,6 +23,7 @@ import {
   measureAdapterFactory,
   pipelineInputDiscovery,
   pipelineInputIdentity,
+  preparePublicRun,
 } from './benchmark-compile.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = dirname(HERE);
@@ -182,7 +183,7 @@ export async function recordPhase(options, injected = {}) {
     throw Error('source byte count does not match selected corpus member');
   const parent = resolve(options.output ?? join(tmpdir(), 'slc-phase-probes'));
   mkdirSync(parent, { recursive: true });
-  const evidence = mkdtempSync(join(parent, 'phase-')),
+  const evidence = realpathSync(mkdtempSync(join(parent, 'phase-'))),
     work = join(evidence, 'work');
   mkdirSync(work);
   const source = join(work, `workflow${extension}`);
@@ -199,6 +200,7 @@ export async function recordPhase(options, injected = {}) {
     scope: 'phase',
     caseId: options.caseId ?? null,
     reviewerDisabled: true,
+    requestedModel: options.model,
     fixtureInjection:
       injected.runtime !== undefined || injected.adapterFactory !== undefined,
     fastModeRequested: options.fastMode === true,
@@ -228,7 +230,6 @@ export async function recordPhase(options, injected = {}) {
       ],
     },
     phases: [],
-    calls: [],
     executions: [],
     artifacts: [],
     logs: paths,
@@ -272,11 +273,38 @@ export async function recordPhase(options, injected = {}) {
     ...summary.primaryDependencyCode.flatMap((p) => p.files),
     ...(summary.lock ? [summary.lock] : []),
   ];
-  let runtime;
+  let runtime, isPublic;
   try {
     runtime =
       injected.runtime ??
       (await import(pathToFileURL(join(root, 'dist/index.js')).href));
+    isPublic =
+      options.phase.startsWith('playbook.') &&
+      runtime.compilerModules !== undefined;
+    if (isPublic) {
+      const id = await preparePublicRun({
+        runtime,
+        root,
+        work,
+        options: {
+          ...options,
+          review: false,
+          fastMode: options.fastMode === true,
+        },
+        summary,
+      });
+      const { roles, files } = summary.playbooks[id];
+      const coder = roles.coder;
+      summary.selection = {
+        ...coder,
+        agent: coder.adapter === 'claude' ? 'claude-code' : coder.adapter,
+      };
+      protectedFiles.push(
+        ...files,
+        ...summary.definitions,
+        summary.measurementConfig,
+      );
+    }
   } catch (error) {
     log(`${error.stack ?? error}\n`);
     summary.status = 'failure';
@@ -289,7 +317,7 @@ export async function recordPhase(options, injected = {}) {
     summary.history = { apiAvailable: false, published: null };
     summary.comparison = {
       eligible: false,
-      reasons: ['runtime-load-failed'],
+      reasons: [runtime ? 'playbook-setup-failed' : 'runtime-load-failed'],
       scope: 'phase-only',
     };
     summary.phaseAcceptance = { ok: false, fullArtifactValidation: false };
@@ -300,7 +328,7 @@ export async function recordPhase(options, injected = {}) {
     checkpoint();
     return { summary, summaryPath: paths.summary, evidence };
   }
-  const discovery = await pipelineInputDiscovery(root);
+  const discovery = isPublic ? undefined : await pipelineInputDiscovery(root);
   const abort = new AbortController();
   const started = performance.now();
   let phase;
@@ -319,6 +347,14 @@ export async function recordPhase(options, injected = {}) {
   const progress = (event) => {
     reporter.sink(event);
     if (event.kind === 'phase-start') {
+      if (isPublic) {
+        const id = 'slc-' + event.phase;
+        summary.executions.push({
+          kind: 'playbook',
+          id,
+          roles: summary.playbooks[id].roles,
+        });
+      }
       phase = {
         name: event.phase,
         target: event.target,
@@ -335,63 +371,43 @@ export async function recordPhase(options, injected = {}) {
     if (event.kind !== 'status') record(event);
     checkpoint();
   };
-  const adapterFactory = measureAdapterFactory(
-    injected.adapterFactory ?? runtime.defaultAdapterFactory,
-    {
-      calls: summary.calls,
-      currentPhase: () => phase?.name ?? null,
-      record,
-      checkpoint,
-      freshPhaseSessions: false,
-    },
-  );
-  const select = (selection) => {
-    const value = { ...selection };
-    delete value.reviewer;
-    summary.selection = sanitizeSelection(value);
-    return value;
-  };
-  const observed = (executor, selection) => ({
-    async run(request, signal) {
-      const entry = {
-        ...selection,
-        definition: identity(request.definitionPath),
-        requestKind: request.kind,
-        source: request.source ?? null,
-        startedAt: new Date().toISOString(),
-      };
-      summary.executions.push(entry);
-      checkpoint();
-      try {
-        return await executor.run(request, signal);
-      } finally {
-        entry.finishedAt = new Date().toISOString();
+  async function directoryDeps() {
+    summary.calls = [];
+    const adapterFactory = measureAdapterFactory(
+      injected.adapterFactory ?? runtime.defaultAdapterFactory,
+      {
+        calls: summary.calls,
+        currentPhase: () => phase?.name ?? null,
+        record,
+        checkpoint,
+        freshPhaseSessions: false,
+      },
+    );
+    const select = (selection) => {
+      const value = { ...selection };
+      delete value.reviewer;
+      summary.selection = sanitizeSelection(value);
+      return value;
+    };
+    const observed = (executor, selection) => ({
+      async run(request, signal) {
+        const entry = {
+          ...selection,
+          definition: identity(request.definitionPath),
+          requestKind: request.kind,
+          source: request.source ?? null,
+          startedAt: new Date().toISOString(),
+        };
+        summary.executions.push(entry);
         checkpoint();
-      }
-    },
-  });
-  let result;
-  const history = await (injected.history ??
-    import(pathToFileURL(join(root, 'dist/build-history.js')).href).catch(
-      () => undefined,
-    ));
-  const artifactDir = join(work, `workflow.${options.phase.split('.')[0]}`);
-  async function historyState() {
-    try {
-      return {
-        apiAvailable: typeof history?.loadBuildHistory === 'function',
-        published:
-          typeof history?.loadBuildHistory === 'function'
-            ? (await history.loadBuildHistory(artifactDir)) !== null
-            : null,
-      };
-    } catch {
-      return { apiAvailable: true, published: null, readFailed: true };
-    }
-  }
-  summary.historyBefore = await historyState();
-  checkpoint();
-  try {
+        try {
+          return await executor.run(request, signal);
+        } finally {
+          entry.finishedAt = new Date().toISOString();
+          checkpoint();
+        }
+      },
+    });
     const env = { ...(injected.env ?? process.env) };
     for (const key of Object.keys(env))
       if (
@@ -474,6 +490,35 @@ export async function recordPhase(options, injected = {}) {
       checkpoint();
       return found;
     };
+    return deps;
+  }
+  let result;
+  const history = await (injected.history ??
+    import(pathToFileURL(join(root, 'dist/build-history.js')).href).catch(
+      () => undefined,
+    ));
+  const artifactDir = join(work, `workflow.${options.phase.split('.')[0]}`);
+  async function historyState() {
+    try {
+      return {
+        apiAvailable: typeof history?.loadBuildHistory === 'function',
+        published:
+          typeof history?.loadBuildHistory === 'function'
+            ? (await history.loadBuildHistory(artifactDir)) !== null
+            : null,
+      };
+    } catch {
+      return { apiAvailable: true, published: null, readFailed: true };
+    }
+  }
+  summary.historyBefore = await historyState();
+  checkpoint();
+  try {
+    let deps;
+    if (isPublic) {
+      deps = { cwd: work, signal: abort.signal, progress };
+      checkpoint();
+    } else deps = await directoryDeps();
     summary.api = { invoked: true, returned: false };
     result = await runtime.runSlc(summary.invocation, deps);
     summary.api = {
@@ -527,11 +572,12 @@ export async function recordPhase(options, injected = {}) {
     summary.preservation = {
       sourceUnchanged: unchanged([summary.source, originalIdentity]),
       cohortUnchanged: unchanged(protectedFiles),
-      pipelineClosureComplete:
-        Object.values(summary.pipelineInputs ?? {}).length > 0 &&
-        Object.values(summary.pipelineInputs ?? {}).every(
-          (c) => c.status === 'complete',
-        ),
+      pipelineClosureComplete: isPublic
+        ? summary.executions.length === 1
+        : Object.values(summary.pipelineInputs ?? {}).length > 0 &&
+          Object.values(summary.pipelineInputs ?? {}).every(
+            (c) => c.status === 'complete',
+          ),
     };
     summary.history = await historyState();
     if (milliseconds(started) >= timeoutSeconds * 1000) {
@@ -690,7 +736,7 @@ if (
     const options = parsePhaseArguments(process.argv.slice(2));
     if (options.help) {
       process.stderr.write(
-        `Usage: node scripts/phase-probe.mjs --phase <pipeline.text2gears|pipeline.gears2fsm> --source <path> --config <path> --model <model> [options]\n  --compiler-root <path>   measured installation; default: this repository\n  --manifest <path> --case <id>  select only public source fields instead of --source/--phase\n  --source-sha256 <hash> --source-bytes <n>  optional manual-source identity checks\n  --agent <id> --effort <value> --fast-mode\n  --pipeline-path <path>   repeatable explicit pipeline search roots\n  --output <directory> --timeout-seconds <n>  execution deadline, default: 300\nIndependent review and fast mode are disabled by default; inherited agent/effort/fast/reviewer/pipeline settings are cleared.\nEvery ordinary invocation makes real model calls. Phase acceptance does not establish full workflow correctness.\nSummary and raw diagnostic/clarification evidence stay in the fresh output directory; stdout is empty.\n`,
+        `Usage: node scripts/phase-probe.mjs --phase <pipeline.text2gears|pipeline.gears2fsm> --source <path> --config <path> --model <model> [options]\n  --compiler-root <path>   measured installation; default: this repository\n  --manifest <path> --case <id>  select only public source fields instead of --source/--phase\n  --source-sha256 <hash> --source-bytes <n>  optional manual-source identity checks\n  --agent <id> --effort <value> --fast-mode\n  --pipeline-path <path>   directory pipelines only, repeatable search roots\n  --output <directory> --timeout-seconds <n>  execution deadline, default: 300\nFor playbook phases --config supplies a Playbook fragment. Review and fast mode default to off.\nEvery ordinary invocation makes real model calls. Phase acceptance does not establish full workflow correctness.\nSummary and raw diagnostic/clarification evidence stay in the fresh output directory; stdout is empty.\n`,
       );
     } else {
       const result = await recordPhase(options);
