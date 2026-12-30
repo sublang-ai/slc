@@ -40,6 +40,7 @@ When a workflow reaches a terminal, it shall return the corresponding typed reco
 | Pipeline success | `{status: 'compiled', source, gears, fsm, linked, entry?, manifest?}` naming the effective Source and checked outputs [[compiler-playbooks-2](#compiler-playbooks-2)], including entry and manifest only where emitted. |
 | Refusal | `{status: 'refused', phase, reason}` on an authored failure terminal [[3]]. Name the failed step and concrete reason. Relay a child refusal unchanged. |
 
+- On a script failure, preserve the diagnostic. If it is blank, identify the failed step. Relay a child refusal unchanged.
 - Stop on a failed call or unexpected result, including a target other than the one requested. A host error or abort remains a failed call without a fabricated result.
 - Leave files where written on every outcome. A file’s presence alone conveys no success.
 
@@ -125,14 +126,15 @@ When preparing a public invocation, the launcher shall use Playbook configuratio
 When launching a public compilation other than agentless `--complete` [[completion-2](completion.md#completion-2)], SLC shall submit one explicit command turn to the requested bundled workflow in a fresh private Playbook session with the selected configuration [[compiler-playbooks-4](#compiler-playbooks-4)]:
 
 - Map `slc playbook` to `/slc-compile` and `slc playbook.<phase>` to `/slc-<phase>`. Supply the modules and their dependencies [[compiler-playbooks-1](#compiler-playbooks-1)], the invocation directory and SLC’s own executable first on the script search path. Leave scheduling to the workflow.
-- Translate operands and flags to labelled text [[compiler-playbooks-6](#compiler-playbooks-6)]. Preserve `-o`, named outputs [[pipeline-8](pipeline.md#pipeline-8)], single-object link syntax [[pipeline-18](pipeline.md#pipeline-18)] and pass naming [[pipeline-33](pipeline.md#pipeline-33)]. Default normalization to `<basename>.text.md` and require `--upstream` for prefix [[pipeline-45](pipeline.md#pipeline-45)]. Reject full-only options on named calls [[pipeline-37](pipeline.md#pipeline-37)].
+- Translate operands and flags to labelled text [[compiler-playbooks-6](#compiler-playbooks-6)]. Preserve `-o`, named outputs [[pipeline-8](pipeline.md#pipeline-8)], single-object link syntax [[pipeline-18](pipeline.md#pipeline-18)] and pass naming [[pipeline-33](pipeline.md#pipeline-33)]. Default normalization to `<basename>.text.md` and require `--upstream` for prefix [[pipeline-45](pipeline.md#pipeline-45)]. Refuse raw input [[pipeline-6](pipeline.md#pipeline-6)] to `playbook.text2gears` before work and direct the caller to the full pipeline for normalization [[compiler-7](compiler.md#compiler-7)]. Reject full-only options on named calls [[pipeline-37](pipeline.md#pipeline-37)].
 - Relay progress [[cli-32](cli.md#cli-32)] and cancellation [[cli-5](cli.md#cli-5)]. Dispose and remove the private session on every exit without adopting or disturbing user sessions.
 
 | CLI outcome | Action |
 | --- | --- |
 | The requested root reaches its success terminal in the turn, including on resume after a child returns [[5]], with no pending question | Print the outputs selected by the request and canonical names [[compiler-playbooks-2](#compiler-playbooks-2)] [[pipeline-8](pipeline.md#pipeline-8)], excluding omitted outputs [[self-hosting-15](self-hosting.md#self-hosting-15)], and exit 0 [[cli-3](cli.md#cli-3)]. |
 | Pending Boss question on the active frame | Report clarification [[clarification-11](clarification.md#clarification-11)] to stderr and exit 2 [[clarification-8](clarification.md#clarification-8)]. |
-| Other outcomes including refusal, abort or unconfirmed root completion | Report the reason on stderr and exit 1 [[cli-4](cli.md#cli-4)]. |
+| Authored root refusal [[compiler-playbooks-7](#compiler-playbooks-7)] | Report the original phase, reason and known target [[compiler-4](compiler.md#compiler-4)] on stderr and exit 1. A later Captain reply failure cannot change the refusal or establish its cause [[compiler-11](compiler.md#compiler-11)]. |
+| Other outcomes including abort or unconfirmed root completion | Report the reason on stderr and exit 1 [[cli-4](cli.md#cli-4)]. |
 
 #### compiler-playbooks-15
 
@@ -162,7 +164,8 @@ When the installed CLI and `runSlc` launch full and named workflows, the system 
 | Case | Assertion |
 | --- | --- |
 | Player configuration | Verify fragment precedence, two adapters, model and subagent settings, shared-player continuity, distinct review bindings, missing setup guidance and rejection of obsolete flags [[compiler-playbooks-4](#compiler-playbooks-4)]. |
-| Settlement | Verify paths and exit 0 on direct root success and after Captain answers a child from the original task and the root resumes in the same turn. Require exit 2 for a still-pending question and exit 1 on failure, including a resumed root refusal after child success. Check named outputs, upstream rules, cancellation and private storage removal without changing a user session [[compiler-playbooks-5](#compiler-playbooks-5)]. |
+| Raw input to `playbook.text2gears` | Verify refusal with normalization guidance before any worker call or output [[compiler-playbooks-5](#compiler-playbooks-5)]. |
+| Settlement | Verify paths and exit 0 on direct root success and after Captain answers a child from the original task and the root resumes in the same turn. Require exit 2 for a still-pending question and exit 1 on failure, including a resumed root refusal after child success. Preserve the authored refusal when the Captain’s closing reply fails authentication. Check named outputs, upstream rules, cancellation and private storage removal without changing a user session [[compiler-playbooks-5](#compiler-playbooks-5)]. |
 | Library | Compare results, progress, working directory and abort handling without process output or injected directory executors [[compiler-playbooks-15](#compiler-playbooks-15)]. |
 
 ### compiler-playbooks-14
@@ -175,6 +178,7 @@ When real script steps run directly and through the pipeline, integration tests 
 | Check finding then review finding | Only mechanically clean work reaches review. The same Coder corrects twice, then succeeds or refuses remaining findings. A checker fault or a Reviewer changing the target stops the run with the specific reason [[compiler-playbooks-9](#compiler-playbooks-9)] [[compiler-playbooks-10](#compiler-playbooks-10)]. |
 | Findings exceed 16,384 bytes | The same Coder receives the bounded findings for correction [[compiler-playbooks-10](#compiler-playbooks-10)]. |
 | Nested refusal, wrong returned path, failed completion or abort | Stop subsequent steps, preserve files in place and propagate refusal reasons including the completion diagnostic [[compiler-playbooks-2](#compiler-playbooks-2)] without inventing success on abort [[compiler-playbooks-7](#compiler-playbooks-7)]. |
+| A phase script fails with empty stdout | Verify that the refusal identifies the script and the pipeline relays the same phase and reason [[compiler-playbooks-7](#compiler-playbooks-7)]. |
 
 ## References
 

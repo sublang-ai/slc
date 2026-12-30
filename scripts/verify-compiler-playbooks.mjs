@@ -20,13 +20,23 @@ import { join, resolve } from 'node:path';
 import { compareTrees, ids } from './compiler-packages.mjs';
 
 const repo = resolve(import.meta.dirname, '..');
-const bootstrap = join(repo, 'node_modules/@sublang/slc-bootstrap');
-const installed = (name) =>
-  JSON.parse(readFileSync(join(name, 'package.json'), 'utf8'));
-const host = join(repo, 'node_modules/@sublang/playbook');
-assert.equal(installed(bootstrap).name, '@sublang/slc');
-assert.equal(installed(bootstrap).version, '0.26.0');
-assert.equal(installed(host).version, '23.0.1');
+const readJson = (path) => JSON.parse(readFileSync(join(repo, path), 'utf8'));
+const { packages } = readJson('package-lock.json');
+const { devDependencies } = readJson('package.json');
+function locked(name, published = name) {
+  const path = 'node_modules/' + name;
+  const installed = readJson(path + '/package.json');
+  const { version } = packages[path];
+  assert.equal(installed.name, published);
+  assert.equal(installed.version, version, name);
+  assert.equal(
+    devDependencies[name],
+    name === published ? version : `npm:${published}@${version}`,
+  );
+  return join(repo, path);
+}
+const bootstrap = locked('@sublang/slc-bootstrap', '@sublang/slc');
+locked('@sublang/playbook');
 const engine = '@sublang/playbook/runtime';
 assert.equal(
   createRequire(join(bootstrap, 'package.json')).resolve(engine),

@@ -49,7 +49,9 @@ const { ClaudeCodeAdapter } = await import(
 const products = JSON.parse(
   readFileSync(process.env.TEST_SLC_PRODUCTS, 'utf8'),
 );
-const refusal = 'unexpected status 401 Unauthorized';
+const transportError = 'unexpected status 401 Unauthorized';
+const refusal =
+  mode === 'closing-error' ? 'Source is ambiguous' : transportError;
 const question = 'Which Source should I use?';
 let guard;
 let asked = false;
@@ -66,7 +68,10 @@ function captain(prompt) {
       ? 'Coder asks: ' + question
       : 'The player reported its result.';
   return JSON.stringify(
-    guard === 'refused' ? { guard, reason: refusal } : { guard },
+    // In the text2gears scenario the runtime owns the verbatim reason.
+    guard === 'refused' && mode !== 'closing-error'
+      ? { guard, reason: refusal }
+      : { guard },
   );
 }
 
@@ -102,7 +107,7 @@ async function player(agent, role, prompt, options) {
     clearTimeout(timer);
     signal.throwIfAborted();
   }
-  if (mode === 'refusal' || mode === 'provider') {
+  if (['refusal', 'provider', 'closing-error'].includes(mode)) {
     guard = 'refused';
     return refusal;
   }
@@ -126,13 +131,16 @@ for (const Adapter of [CodexAdapter, ClaudeCodeAdapter]) {
       ? await player(this.agent, role, prompt, options)
       : captain(prompt);
     const sessionId = (role ?? 'captain') + '-session';
-    const failed = !!role && mode === 'provider';
+    const failed =
+      (!!role && mode === 'provider') ||
+      (mode === 'closing-error' &&
+        prompt.includes('session-Captain control channel'));
     const event = { agent: this.agent, timestamp: Date.now(), sessionId };
     if (failed)
       yield {
         type: 'error',
         ...event,
-        payload: { message: refusal, recoverable: false },
+        payload: { message: transportError, recoverable: false },
       };
     yield {
       type: 'done',

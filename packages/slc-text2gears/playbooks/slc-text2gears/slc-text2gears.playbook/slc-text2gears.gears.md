@@ -32,6 +32,8 @@ When a script fails outside the correction case of [[slc-text2gears-24](#slc-tex
 - [[slc-text2gears-16](#slc-text2gears-16)] supplies `snapshot`.
 - [[slc-text2gears-18](#slc-text2gears-18)] supplies `reviewCheck`.
 
+If the diagnostic is blank, give the failed step and its exit status instead.
+
 ### slc-text2gears-4
 
 When Coder [[slc-text2gears-13](#slc-text2gears-13)] or Reviewer [[slc-text2gears-17](#slc-text2gears-17)] returns `refused`, `slc-text2gears` shall return `{status: 'refused', phase: 'slc-text2gears', reason}` with the worker's `reason` as the concrete cause.
@@ -267,6 +269,7 @@ While processing a request [[slc-text2gears-1](#slc-text2gears-1)], when a failu
 - Either missing or empty path after [[slc-text2gears-20](#slc-text2gears-20)] and [[slc-text2gears-21](#slc-text2gears-21)] yields the path error [[slc-text2gears-2](#slc-text2gears-2)].
 - Failure of [[slc-text2gears-9](#slc-text2gears-9)], [[slc-text2gears-10](#slc-text2gears-10)], [[slc-text2gears-11](#slc-text2gears-11)] or [[slc-text2gears-12](#slc-text2gears-12)] yields the corresponding kept diagnostic [[slc-text2gears-3](#slc-text2gears-3)].
 - A failed [[slc-text2gears-14](#slc-text2gears-14)] without a nonempty JSON findings array followed by successful [[slc-text2gears-15](#slc-text2gears-15)] yields the report [[slc-text2gears-3](#slc-text2gears-3)].
+- A failed script with no diagnostic yields the failed step and its exit status.
 - Failure of [[slc-text2gears-15](#slc-text2gears-15)] after either product outcome, of [[slc-text2gears-16](#slc-text2gears-16)] before review or of [[slc-text2gears-18](#slc-text2gears-18)] after review yields that comparison or snapshot diagnostic [[slc-text2gears-3](#slc-text2gears-3)].
 - A refusal by Coder [[slc-text2gears-13](#slc-text2gears-13)] or Reviewer [[slc-text2gears-17](#slc-text2gears-17)] yields the worker's reason [[slc-text2gears-4](#slc-text2gears-4)].
 - An invalid verdict [[slc-text2gears-31](#slc-text2gears-31)], including changes without findings from [[slc-text2gears-17](#slc-text2gears-17)], yields the verdict error [[slc-text2gears-5](#slc-text2gears-5)].

@@ -124,6 +124,10 @@ function payload(event: unknown): Record<string, unknown> | undefined {
   return value as Record<string, unknown>
 }
 
+function diagnostic(step: string, result: ScriptOutput) {
+  return result.stdout.trim() ? result.stdout : step + ' exited with status ' + result.exitStatus
+}
+
 function script(event: unknown): ScriptOutput | undefined {
   const v = payload(event)
   if (!v || Object.keys(v).length !== 3 || typeof v.stdout !== 'string' ||
@@ -326,7 +330,7 @@ export const slcNormalizeMachine = setup({
             guard: ({ event }) => script(event)?.guard === 'failed',
             target: '#refused',
             actions: [
-              assign(({ event }) => ({ directory: script(event)!.stdout, reason: script(event)!.stdout })),
+              assign(({ event }) => ({ directory: script(event)!.stdout, reason: diagnostic('Read the session directory', script(event)!) })),
             ],
           },
           malformed,
@@ -364,7 +368,7 @@ export const slcNormalizeMachine = setup({
             guard: ({ event }) => script(event)?.guard === 'failed',
             target: '#refused',
             actions: [
-              assign(({ event }) => ({ definition: script(event)!.stdout, reason: script(event)!.stdout })),
+              assign(({ event }) => ({ definition: script(event)!.stdout, reason: diagnostic('Locate the normalize definition', script(event)!) })),
             ],
           },
           malformed,
@@ -402,7 +406,7 @@ export const slcNormalizeMachine = setup({
             guard: ({ event }) => script(event)?.guard === 'failed',
             target: '#refused',
             actions: [
-              assign(({ event }) => ({ entry: script(event)!.stdout, reason: script(event)!.stdout })),
+              assign(({ event }) => ({ entry: script(event)!.stdout, reason: diagnostic('Locate the entry definition', script(event)!) })),
             ],
           },
           malformed,
@@ -440,7 +444,7 @@ export const slcNormalizeMachine = setup({
             guard: ({ event }) => script(event)?.guard === 'failed',
             target: '#refused',
             actions: [
-              assign(({ event }) => ({ fingerprint: script(event)!.stdout, reason: script(event)!.stdout })),
+              assign(({ event }) => ({ fingerprint: script(event)!.stdout, reason: diagnostic('Protect the inputs', script(event)!) })),
             ],
           },
           malformed,
@@ -479,7 +483,7 @@ export const slcNormalizeMachine = setup({
             guard: ({ event }) => script(event)?.guard === 'failed',
             target: '#refused',
             actions: [
-              assign(({ event }) => ({ diagnostic: script(event)!.stdout, reason: script(event)!.stdout })),
+              assign(({ event }) => ({ diagnostic: script(event)!.stdout, reason: diagnostic('Check the input', script(event)!) })),
             ],
           },
           malformed,
@@ -569,7 +573,7 @@ export const slcNormalizeMachine = setup({
             guard: ({ event }) => script(event)?.guard === 'failed',
             target: '#confirmInputs',
             actions: [
-              assign(({ event }) => ({ report: script(event)!.stdout, productOK: false })),
+              assign(({ event }) => ({ report: diagnostic('Check the product', script(event)!), productOK: false })),
             ],
           },
           malformed,
@@ -640,7 +644,7 @@ export const slcNormalizeMachine = setup({
             guard: ({ event }) => script(event)?.guard === 'failed',
             target: '#refused',
             actions: [
-              assign(({ event }) => ({ comparison: script(event)!.stdout, reason: script(event)!.stdout })),
+              assign(({ event }) => ({ comparison: script(event)!.stdout, reason: diagnostic('Confirm the inputs', script(event)!) })),
             ],
           },
           malformed,
@@ -679,7 +683,7 @@ export const slcNormalizeMachine = setup({
             guard: ({ event }) => script(event)?.guard === 'failed',
             target: '#refused',
             actions: [
-              assign(({ event }) => ({ snapshot: script(event)!.stdout, reason: script(event)!.stdout })),
+              assign(({ event }) => ({ snapshot: script(event)!.stdout, reason: diagnostic('Snapshot the files for review', script(event)!) })),
             ],
           },
           malformed,
@@ -823,7 +827,7 @@ export const slcNormalizeMachine = setup({
             guard: ({ event }) => script(event)?.guard === 'failed',
             target: '#refused',
             actions: [
-              assign(({ event }) => ({ reviewCheck: script(event)!.stdout, reason: script(event)!.stdout })),
+              assign(({ event }) => ({ reviewCheck: script(event)!.stdout, reason: diagnostic('Confirm the reviewed files', script(event)!) })),
             ],
           },
           malformed,

@@ -95,6 +95,10 @@ function closed(value: unknown, ...fields: string[]): value is Record<string, un
     return descriptor?.enumerable && 'value' in descriptor
   })
 }
+function diagnostic(step: string, result: ScriptOutput) {
+  return result.stdout.trim() ? result.stdout : step + ' exited with status ' + result.exitStatus
+}
+
 function script(value: unknown, guard: ScriptOutput['guard']): value is ScriptOutput {
   return closed(value, 'guard', 'exitStatus', 'stdout') && value.guard === guard &&
     typeof value.stdout === 'string' && typeof value.exitStatus === 'number' &&
@@ -266,7 +270,7 @@ export const slcLinkMachine = setup({
           {
             guard: ({ event }) => script(event.output, 'failed'),
             target: 'refused',
-            actions: [assign(({ event }) => ({ directory: event.output.stdout, reason: event.output.stdout }))],
+            actions: [assign(({ event }) => ({ directory: event.output.stdout, reason: diagnostic('Read the session directory', event.output) }))],
           },
           malformed,
         ],
@@ -299,7 +303,7 @@ export const slcLinkMachine = setup({
           {
             guard: ({ event }) => script(event.output, 'failed'),
             target: 'refused',
-            actions: [assign(({ event }) => ({ definition: event.output.stdout, reason: event.output.stdout }))],
+            actions: [assign(({ event }) => ({ definition: event.output.stdout, reason: diagnostic('Locate the link definition', event.output) }))],
           },
           malformed,
         ],
@@ -332,7 +336,7 @@ export const slcLinkMachine = setup({
           {
             guard: ({ event }) => script(event.output, 'failed'),
             target: 'refused',
-            actions: [assign(({ event }) => ({ defaultRuntime: event.output.stdout, reason: event.output.stdout }))],
+            actions: [assign(({ event }) => ({ defaultRuntime: event.output.stdout, reason: diagnostic('Locate the default runtime', event.output) }))],
           },
           malformed,
         ],
@@ -365,7 +369,7 @@ export const slcLinkMachine = setup({
           {
             guard: ({ event }) => script(event.output, 'failed'),
             target: 'refused',
-            actions: [assign(({ event }) => ({ fingerprint: event.output.stdout, reason: event.output.stdout }))],
+            actions: [assign(({ event }) => ({ fingerprint: event.output.stdout, reason: diagnostic('Protect the inputs', event.output) }))],
           },
           malformed,
         ],
@@ -398,7 +402,7 @@ export const slcLinkMachine = setup({
           {
             guard: ({ event }) => script(event.output, 'failed'),
             target: 'refused',
-            actions: [assign(({ event }) => ({ diagnostic: event.output.stdout, reason: event.output.stdout }))],
+            actions: [assign(({ event }) => ({ diagnostic: event.output.stdout, reason: diagnostic('Check the input', event.output) }))],
           },
           malformed,
         ],
@@ -475,7 +479,7 @@ export const slcLinkMachine = setup({
           {
             guard: ({ event }) => script(event.output, 'failed'),
             target: 'compare',
-            actions: [assign(({ event }) => ({ report: event.output.stdout, productClean: false }))],
+            actions: [assign(({ event }) => ({ report: diagnostic('Check the product', event.output), productClean: false }))],
           },
           malformed,
         ],
@@ -523,7 +527,7 @@ export const slcLinkMachine = setup({
           {
             guard: ({ event }) => script(event.output, 'failed'),
             target: 'refused',
-            actions: [assign(({ event }) => ({ comparison: event.output.stdout, reason: event.output.stdout }))],
+            actions: [assign(({ event }) => ({ comparison: event.output.stdout, reason: diagnostic('Confirm the inputs', event.output) }))],
           },
           malformed,
         ],
@@ -556,7 +560,7 @@ export const slcLinkMachine = setup({
           {
             guard: ({ event }) => script(event.output, 'failed'),
             target: 'refused',
-            actions: [assign(({ event }) => ({ snapshot: event.output.stdout, reason: event.output.stdout }))],
+            actions: [assign(({ event }) => ({ snapshot: event.output.stdout, reason: diagnostic('Snapshot the files for review', event.output) }))],
           },
           malformed,
         ],
@@ -662,7 +666,7 @@ export const slcLinkMachine = setup({
           {
             guard: ({ event }) => script(event.output, 'failed'),
             target: 'refused',
-            actions: [assign(({ event }) => ({ reviewCheck: event.output.stdout, reason: event.output.stdout }))],
+            actions: [assign(({ event }) => ({ reviewCheck: event.output.stdout, reason: diagnostic('Confirm the reviewed files', event.output) }))],
           },
           malformed,
         ],

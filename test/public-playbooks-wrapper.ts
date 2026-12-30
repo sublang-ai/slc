@@ -21,7 +21,7 @@ const { assign, fromPromise, setup }: typeof import('xstate') = load('xstate');
 type Output = Record<string, string>;
 const machine = setup({
   types: {
-    context: {} as { result: Output },
+    context: {} as { result: Output; files: string[] },
     events: {} as { type: 'START'; request: string },
   },
   actors: {
@@ -35,7 +35,7 @@ const machine = setup({
 }).createMachine({
   id: 'wrapper',
   initial: 'ready',
-  context: { result: {} },
+  context: { result: {}, files: [] },
   output: ({ context }) => context.result,
   states: {
     ready: {
@@ -57,7 +57,13 @@ const machine = setup({
         onDone: [
           {
             guard: ({ event }) => event.output.status === 'compiled',
-            actions: assign({ result: ({ event }) => event.output }),
+            actions: assign({
+              result: ({ event }) => event.output,
+              files: ({ event }) =>
+                Object.entries(event.output)
+                  .filter(([key]) => key !== 'status')
+                  .map(([, value]) => value),
+            }),
             target: 'pack',
           },
           { target: 'refused' },
@@ -81,23 +87,24 @@ const machine = setup({
         input: ({ context }) => ({
           stateId: 'pack',
           sourceItem: 'WRAPPER-1',
-          command: `files='<files>'
-node -e 'const fs = require("node:fs"), path = require("node:path");
+          command: `file='<file>'
+node -e 'const fs = require("node:fs"), path = require("node:path"), file = process.argv[1];
 fs.mkdirSync("package",{recursive:true});
-for(const file of JSON.parse(process.argv[1])) fs.copyFileSync(file,path.join("package",path.basename(file)))' "$files"`,
-          values: {
-            files: JSON.stringify(
-              Object.entries(context.result)
-                .filter(([key]) => key !== 'status')
-                .map(([, value]) => value),
-            ),
-          },
+fs.copyFileSync(file,path.join("package",path.basename(file)))' "$file"`,
+          values: { file: context.files[0] },
           result: {
             ok: 'The command exited with status zero.',
             failed: 'The command exited with a nonzero status.',
           },
         }),
         onDone: [
+          {
+            guard: ({ context, event }) =>
+              event.output.exitStatus === 0 && context.files.length > 1,
+            target: 'pack',
+            reenter: true,
+            actions: assign({ files: ({ context }) => context.files.slice(1) }),
+          },
           {
             guard: ({ event }) => event.output.exitStatus === 0,
             target: 'done',

@@ -94,7 +94,10 @@ function success(result: PlaybookRunResult, fields: Record<string, string>) {
   });
 }
 
-function refused(result: PlaybookRunResult, reason: RegExp) {
+function refused(
+  result: PlaybookRunResult,
+  reason: RegExp,
+): asserts result is Extract<PlaybookRunResult, { outcome: 'terminal' }> {
   expect(result).toMatchObject({
     outcome: 'terminal',
     terminal: { kind: 'failure' },
@@ -185,7 +188,37 @@ describe('public compiler calls (compiler-playbooks-12)', () => {
     }
   });
 
-  it('packages two fresh raw builds and resumes a nested Boss question', async () => {
+  it('reenters the invoking Coder step with the exact classified BOSS_INTERRUPT text', async () => {
+    const target = path('output.md');
+    const question = 'Which exit code?';
+    let calls = 0;
+    const host = new CompilerHost(cwd, async () => {
+      if (++calls === 1) return { guard: 'needsBossReply', verbatim: question };
+      return produce(target, gears);
+    });
+    host.answer = '  Reconsider “exit”.\nUse the Source exactly.  ';
+    host.interruptTarget = 'coder';
+    success(
+      await host.run('slc-text2gears', 'Source: flow.md\nTarget: output.md'),
+      { target },
+    );
+    expect(host.questions).toEqual([question]);
+    expect(host.transitions).toContainEqual(
+      expect.objectContaining({
+        from: 'awaitBossReply',
+        to: 'coder',
+        event: {
+          type: 'BOSS_INTERRUPT',
+          targetId: 'coder',
+          bossIntent: host.answer,
+        },
+      }),
+    );
+    expect(host.work.map((work) => work.role)).toEqual(['coder', 'coder']);
+    expect(host.work[1].prompt).toBe(host.work[0].prompt);
+  });
+
+  it('reenters the packaging script for each file across two fresh raw builds and resumes a nested Boss question', async () => {
     const build = pipeline();
     let ask = true;
     const host = new CompilerHost(cwd, async (work) => {
@@ -206,7 +239,11 @@ describe('public compiler calls (compiler-playbooks-12)', () => {
     };
     for (const request of ['Source: flow.txt', quote('Source: flow.txt')]) {
       const start = host.calls.length;
+      const before = host.transitions.length;
       success(await host.wrap(request), bundle);
+      expect(host.transitions.slice(before)).toContainEqual(
+        expect.objectContaining({ from: 'pack', to: 'pack' }),
+      );
       expect(host.calls.slice(start).map((call) => call.id)).toEqual([
         'slc-compile',
         ...phases,
@@ -288,6 +325,33 @@ describe('real phase checks (compiler-playbooks-14)', () => {
   const request = 'Source: flow.md\nTarget: output.md';
   const output = () => path('output.md');
   const lost = gears.replace('exit 0', 'exit 1');
+
+  it('reports a silent script failure and relays the child refusal unchanged', async () => {
+    // Let the pipeline prepare its inputs, then fail the phase's lookup as
+    // a shell would for a missing slc, with no diagnostic on stdout.
+    await writeFile(
+      path('slc'),
+      `#!/bin/sh
+if [ "$2" = definition ] && [ "$3" != runtime ]; then exit 127; fi
+exec node "$TEST_SLC_CLI" "$@"
+`,
+    );
+    const host = new CompilerHost(cwd, pipeline());
+    for (const id of ['slc-normalize', 'slc-text2gears', 'slc-link']) {
+      const result = await host.run(id, request);
+      refused(result, /127/);
+      expect(result.output).toMatchObject({
+        phase: id,
+        reason: expect.stringMatching(/definition/i),
+      });
+      if (id === 'slc-text2gears') {
+        const nested = await host.wrap('Source: flow.md');
+        refused(nested, /127/);
+        expect(nested.output).toEqual(result.output);
+      }
+    }
+    expect(host.work).toHaveLength(0);
+  });
 
   it('rejects invalid inputs and aliased targets before work', async () => {
     const host = new CompilerHost(cwd, pipeline());

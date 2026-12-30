@@ -78,9 +78,11 @@ export class CompilerHost {
   readonly calls: { id: string; text: string }[] = [];
   readonly work: Work[] = [];
   readonly questions: string[] = [];
+  readonly transitions: unknown[] = [];
   readonly controller = new AbortController();
   review = false;
   answer?: string;
+  interruptTarget?: string;
   wrongTarget?: string;
   private sequence = 0;
 
@@ -123,7 +125,9 @@ export class CompilerHost {
       let verdict: Verdict | undefined;
       const ports: PlaybookPorts = {
         async emitStatus() {},
-        async emitTelemetry() {},
+        emitTelemetry: async ({ topic, payload }) => {
+          if (topic === 'playbook.fsm.state') this.transitions.push(payload);
+        },
         async callCaptain() {
           return { status: 'ok', finalText: 'Acknowledged.' };
         },
@@ -137,8 +141,13 @@ export class CompilerHost {
             resumeToken: role + '-session',
           };
         },
-        async callJudge(prompt) {
+        callJudge: async (prompt) => {
           if (prompt.includes('Classify the following Boss message')) {
+            if (this.interruptTarget)
+              return JSON.stringify({
+                type: 'BOSS_INTERRUPT',
+                targetId: this.interruptTarget,
+              });
             return JSON.stringify({
               type: prompt.includes('Pending Boss question:')
                 ? 'BOSS_REPLY'
@@ -191,7 +200,10 @@ export class CompilerHost {
     };
     try {
       let result = await start(id, text);
-      if (result.outcome === 'suspended' && this.answer) {
+      if (
+        (result.outcome === 'suspended' || result.outcome === 'quiescent') &&
+        this.answer
+      ) {
         const leaf = frames.at(-1)!.runtime;
         const question = leaf.exportSnapshot?.()?.pendingBossQuestions[0];
         if (!question) throw new Error('Suspended without a question');

@@ -173,12 +173,23 @@ test.each(['0.26.0', '0.27.0-rc.2'])(
 
 test.each([
   ['failed workflow', (i) => (i.run.conclusion = 'failure')],
+  ['wrong workflow', (i) => (i.run.path = '.github/workflows/ci.yml')],
+  ['wrong event', (i) => (i.run.event = 'push')],
+  ['wrong release tag', (i) => (i.release.tag_name = 'v0.0.1')],
   ['wrong commit', (i) => (i.run.head_sha = 'b'.repeat(40))],
   ['wrong tag', (i) => (i.tagCommit = 'b'.repeat(40))],
   ['draft release', (i) => (i.release.draft = true)],
   [
     'missing npm phase',
     (i) => rmSync(join(i.npmPackages, phase), { recursive: true }),
+  ],
+  [
+    'changed npm execute bit',
+    (i) =>
+      chmodSync(
+        join(i.npmPackages, phase, 'playbooks', phase, phase + '.md'),
+        0o755,
+      ),
   ],
   [
     'changed npm bytes',

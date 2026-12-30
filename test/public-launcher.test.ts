@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { ProgressEvent, SlcResult } from '../src/index.js';
 import {
   rolelessSource,
   rolelessGears,
@@ -129,10 +130,11 @@ function library(args: string[], mode = '') {
   );
   expect(run.status, run.stderr).toBe(0);
   expect(run.stdout + run.stderr).toBe('');
-  return {
-    ...JSON.parse(readFileSync(path('result.json'), 'utf8')),
-    calls: run.calls,
-  };
+  const output: {
+    result: SlcResult;
+    events: Extract<ProgressEvent, { phase: string }>[];
+  } = JSON.parse(readFileSync(path('result.json'), 'utf8'));
+  return { ...output, calls: run.calls };
 }
 
 // Leave a real, adoptable, parked session for the same cwd in the user's store.
@@ -418,6 +420,34 @@ describe('installed compiler launcher (compiler-playbooks-13)', () => {
       expect(existsSync(path('flow.playbook/build-manifest.json'))).toBe(false);
     },
   );
+
+  it('refuses raw input to named text2gears before work', () => {
+    writeFileSync(path('flow.txt'), source);
+    const args = ['playbook.text2gears', 'flow.txt'];
+    const run = invoke(args);
+    expect(run.status, run.stderr).toBe(1);
+    expect(run.stdout).toBe('');
+    expect(run.stderr).toMatch(/flow\.txt.*raw.*full pipeline.*normalize/i);
+    expect(run.calls).toEqual([]);
+    const { result, events, calls } = library(args);
+    expect(result).toMatchObject({ ok: false, outputs: [] });
+    expect(events).toEqual([]);
+    expect(calls).toEqual([]);
+    expect(existsSync(path('flow.playbook'))).toBe(false);
+  });
+
+  it('keeps the authored refusal when the closing Captain reply fails', () => {
+    const run = invoke(named, 'closing-error');
+    expect(run.status, run.stderr).toBe(1);
+    expect(run.stdout).toBe('');
+    const reason = 'slc-text2gears: Source is ambiguous';
+    expect(run.stderr).toContain(reason);
+    const { result } = library(named, 'closing-error');
+    expect(result).toMatchObject({ ok: false, outputs: [] });
+    expect(result.diagnostics.join('\n')).toContain(reason);
+    expect(result.diagnostics.join('\n')).toContain(artifact('gears.md'));
+    expect(result.cause).toBeUndefined();
+  });
 
   it.each(['refusal', 'provider'])(
     'reports raw normalization %s without treating prose as transport evidence',

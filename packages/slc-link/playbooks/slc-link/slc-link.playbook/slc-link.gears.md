@@ -24,7 +24,7 @@ When a required path in [[slc-link-1](#slc-link-1)] is missing or empty, `slc-li
 When the run refuses, `slc-link` shall return `{status: 'refused', phase: 'slc-link', reason}` with the concrete cause as `reason`:
 
 - Missing or empty required path [[slc-link-2](#slc-link-2)].
-- Script failure with its kept diagnostic [[slc-link-27](#slc-link-27)] or failed product check without usable findings [[slc-link-28](#slc-link-28)].
+- Script failure with its kept diagnostic [[slc-link-27](#slc-link-27)] or failed product check without usable findings [[slc-link-28](#slc-link-28)]. Without a diagnostic, give the failed step and its exit status.
 - A `refused` outcome with the worker's `reason` [[slc-link-10](#slc-link-10)] [[slc-link-14](#slc-link-14)].
 - Invalid verdict [[slc-link-14](#slc-link-14)] [[slc-link-15](#slc-link-15)].
 - Unresolved findings after round three [[slc-link-32](#slc-link-32)].
@@ -306,4 +306,5 @@ When a script fails, the run shall return a refusal [[slc-link-3](#slc-link-3)] 
 
 - Directory [[slc-link-5](#slc-link-5)], definition [[slc-link-6](#slc-link-6)], default runtime [[slc-link-7](#slc-link-7)], input protection [[slc-link-8](#slc-link-8)] or input validation [[slc-link-9](#slc-link-9)] fails.
 - Input comparison [[slc-link-12](#slc-link-12)] fails after either outcome of [[slc-link-11](#slc-link-11)].
+- A failed script with no diagnostic yields the failed step and its exit status.
 - Snapshot [[slc-link-13](#slc-link-13)] fails or the comparison [[slc-link-15](#slc-link-15)] after Reviewer [[slc-link-14](#slc-link-14)] fails.

@@ -22,6 +22,7 @@ When a required path [[slc-normalize-1](#slc-normalize-1)] is missing or empty a
 ### slc-normalize-3
 
 When a script fails in [[slc-normalize-9](#slc-normalize-9)] (`directory`), [[slc-normalize-10](#slc-normalize-10)] (`definition`), [[slc-normalize-11](#slc-normalize-11)] (`entry`), [[slc-normalize-12](#slc-normalize-12)] (`fingerprint`), [[slc-normalize-13](#slc-normalize-13)] (`diagnostic`), [[slc-normalize-15](#slc-normalize-15)] (`report` without a nonempty JSON findings array), [[slc-normalize-16](#slc-normalize-16)] (`comparison`), [[slc-normalize-17](#slc-normalize-17)] (`snapshot`) or [[slc-normalize-19](#slc-normalize-19)] (`reviewCheck`), `slc-normalize` shall return `{status: 'refused', phase: 'slc-normalize', reason}` with that script’s kept diagnostic as `reason` after any required input confirmation [[slc-normalize-16](#slc-normalize-16)].
+If the diagnostic is blank, give the failed step and its exit status instead.
 
 ### slc-normalize-4
 
@@ -263,6 +264,7 @@ When a script fails, the run shall show the following refusal cases with the cor
 
 - Failure at directory capture [[slc-normalize-9](#slc-normalize-9)], rules lookup [[slc-normalize-10](#slc-normalize-10)], entry lookup [[slc-normalize-11](#slc-normalize-11)], input protection [[slc-normalize-12](#slc-normalize-12)] or input check [[slc-normalize-13](#slc-normalize-13)].
 - Product failure [[slc-normalize-15](#slc-normalize-15)] without a nonempty JSON findings array followed by successful confirmation [[slc-normalize-16](#slc-normalize-16)].
+- A failed script with no diagnostic yields the failed step and its exit status.
 - Failed confirmation [[slc-normalize-16](#slc-normalize-16)] after either product outcome [[slc-normalize-15](#slc-normalize-15)], failed snapshot [[slc-normalize-17](#slc-normalize-17)] or failed comparison [[slc-normalize-19](#slc-normalize-19)] after the Reviewer prompt [[slc-normalize-18](#slc-normalize-18)].
 
 ### slc-normalize-36

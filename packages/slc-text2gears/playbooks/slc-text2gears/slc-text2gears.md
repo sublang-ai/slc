@@ -84,5 +84,6 @@ After review confirm nothing changed and keep `<review-check>` (`$`):
 Accept `clean`. On `changes` send Reviewer's nonempty findings for correction.
 The same Coder gets at most two corrections in total, repeating all product checks and any review each time.
 Resume a questioning worker with Boss's answer.
+If a failed script gives no diagnostic, name the failed step and its exit status instead.
 Refuse other script failures with their kept diagnostic, worker `refused` outcomes with their reason, invalid verdicts and unresolved findings after round three.
 Return `{status: 'refused', phase: 'slc-text2gears', reason}` with the concrete cause or, on acceptance, `{status: 'compiled', target}` with the absolute path.

@@ -106,6 +106,10 @@ function closed(value: unknown, ...keys: string[]): value is Record<string, unkn
 function output(event: unknown): unknown {
   return event && typeof event === 'object' && 'output' in event ? event.output : undefined
 }
+function diagnostic(step: string, result: ScriptOutput) {
+  return result.stdout.trim() ? result.stdout : step + ' exited with status ' + result.exitStatus
+}
+
 function script(event: unknown): ScriptOutput | undefined {
   const o = output(event)
   if (!closed(o, 'guard', 'exitStatus', 'stdout') || typeof o.stdout !== 'string' ||
@@ -302,7 +306,7 @@ export const machine = setup({
           {
             guard: ({ event }) => script(event)?.guard === 'failed',
             target: '#refused',
-            actions: assign(({ event }) => ({ directory: script(event)!.stdout, reason: script(event)!.stdout }))
+            actions: assign(({ event }) => ({ directory: script(event)!.stdout, reason: diagnostic('Read the session directory', script(event)!) }))
           },
           errorRoute
         ]
@@ -332,7 +336,7 @@ export const machine = setup({
           {
             guard: ({ event }) => script(event)?.guard === 'failed',
             target: '#refused',
-            actions: assign(({ event }) => ({ definition: script(event)!.stdout, reason: script(event)!.stdout }))
+            actions: assign(({ event }) => ({ definition: script(event)!.stdout, reason: diagnostic('Locate the text2gears definition', script(event)!) }))
           },
           errorRoute
         ]
@@ -362,7 +366,7 @@ export const machine = setup({
           {
             guard: ({ event }) => script(event)?.guard === 'failed',
             target: '#refused',
-            actions: assign(({ event }) => ({ fingerprint: script(event)!.stdout, reason: script(event)!.stdout }))
+            actions: assign(({ event }) => ({ fingerprint: script(event)!.stdout, reason: diagnostic('Protect the inputs', script(event)!) }))
           },
           errorRoute
         ]
@@ -392,7 +396,7 @@ export const machine = setup({
           {
             guard: ({ event }) => script(event)?.guard === 'failed',
             target: '#refused',
-            actions: assign(({ event }) => ({ diagnostic: script(event)!.stdout, reason: script(event)!.stdout }))
+            actions: assign(({ event }) => ({ diagnostic: script(event)!.stdout, reason: diagnostic('Check the input', script(event)!) }))
           },
           errorRoute
         ]
@@ -473,7 +477,7 @@ export const machine = setup({
           {
             guard: ({ event }) => script(event)?.guard === 'failed',
             target: '#compare',
-            actions: assign(({ event }) => ({ report: script(event)!.stdout, passed: false }))
+            actions: assign(({ event }) => ({ report: diagnostic('Check the product', script(event)!), passed: false }))
           },
           errorRoute
         ]
@@ -518,7 +522,7 @@ export const machine = setup({
           {
             guard: ({ event }) => script(event)?.guard === 'failed',
             target: '#refused',
-            actions: assign(({ event }) => ({ comparison: script(event)!.stdout, reason: script(event)!.stdout }))
+            actions: assign(({ event }) => ({ comparison: script(event)!.stdout, reason: diagnostic('Confirm the inputs', script(event)!) }))
           },
           errorRoute
         ]
@@ -548,7 +552,7 @@ export const machine = setup({
           {
             guard: ({ event }) => script(event)?.guard === 'failed',
             target: '#refused',
-            actions: assign(({ event }) => ({ snapshot: script(event)!.stdout, reason: script(event)!.stdout }))
+            actions: assign(({ event }) => ({ snapshot: script(event)!.stdout, reason: diagnostic('Snapshot the files for review', script(event)!) }))
           },
           errorRoute
         ]
@@ -653,7 +657,7 @@ export const machine = setup({
           {
             guard: ({ event }) => script(event)?.guard === 'failed',
             target: '#refused',
-            actions: assign(({ event }) => ({ reviewCheck: script(event)!.stdout, reason: script(event)!.stdout }))
+            actions: assign(({ event }) => ({ reviewCheck: script(event)!.stdout, reason: diagnostic('Confirm the reviewed files', script(event)!) }))
           },
           errorRoute
         ]

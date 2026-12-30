@@ -6,9 +6,11 @@
 ## Status
 
 The design revision is recorded in `cb172dc` with review corrections in `d222aef` and `d0abd5e`.
-All four implementation tasks are complete. The CLI and library launch the six public workflows.
+All four implementation tasks are complete.
+The CLI and library launch the six public workflows.
 The packed npm and temporary Spex installations passed the same host checks.
-Independent review and the full CI checks are pending. Public release is a separate maintainer step.
+Review corrections await independent verification and full CI checks.
+Public release is a separate maintainer step.
 
 ## Intent
 
@@ -37,7 +39,8 @@ Each task is one commit including its integration or system tests.
 ### Design revision
 
 - Run `spex lint` with global Spex 3.0.0.
-- Set `base=$(git merge-base origin/main HEAD)`. Run `git diff --check "$base" HEAD` and confirm `git diff --name-only "$base" HEAD` lists only files under `specs/`.
+- For the design alone, run `git diff --check cb172dc^ e4400c0` and confirm `git diff --name-only cb172dc^ e4400c0` lists only files under `specs/`.
+- For the current change, set `base=$(git merge-base origin/main HEAD)` and run `git diff --check "$base" HEAD` and `git diff --name-only "$base" HEAD`.
 - In a clean checkout of the same revision, run `npm ci` and `npm run prepush -- "$base"` to check the outgoing commits, specs and types.
 - Require a clean independent review of `git diff "$base" HEAD`, including the decision and its corrections. Check that a phase author can use the file arguments, results and ordinary script steps without a second execution lifecycle.
 
@@ -53,6 +56,7 @@ Use `test/public-launcher.test.ts` for player settings, private storage, pending
 Run `npx vitest run test/benchmark-public.test.mjs test/benchmark-compile.test.mjs test/phase-probe.test.ts` to compare public phase timing and directory call accounting.
 
 For task 4, start from a clean `npm ci` and `npm run build`.
+Run `npm run verify:pins` and `npm run verify:artifacts` after changing the dependency lock.
 Run `npm run verify:compiler-playbooks` to repeat completion with both the locked compiler and the candidate, run the generated tests and compare the staged files with a fresh build.
 Run `npx vitest run test/compiler-packages.test.mjs` for refusal cases and stable and candidate publication against a temporary Spex registry.
 Run `npm run test:package` to compare the packed installation with all six anonymous downloads and run the same scripted host tests on both installations.
@@ -64,7 +68,8 @@ Confirm that a wrapper runs its extra step only on success, a host can answer a 
 
 On 2026-12-29, two fresh directories received identical copies of `rolelessSource('')` from [the probe fixture](../../test/fixtures/roleless-script-artifact.ts) as `probe.md`.
 With Playbook 23.0.1, each ran `node <checkout>/dist/cli.js playbook probe.md --no-optimize` using stored sign-ins with API keys unset.
-Only the Playbook settings changed. In each private `SPEX_HOME/config/playbook.config.yaml`, Captain, `dev.coder` and `dev.reviewer` used the same settings, with automatic permissions and review off.
+Only the Playbook settings changed.
+In each private `SPEX_HOME/config/playbook.config.yaml`, Captain, `dev.coder` and `dev.reviewer` used the same settings, with automatic permissions and review off.
 
 | Adapter | Model | Effort | Subagent model | Subagent effort |
 | --- | --- | --- | --- | --- |
@@ -72,6 +77,8 @@ Only the Playbook settings changed. In each private `SPEX_HOME/config/playbook.c
 | Claude Code (`claude`) | `claude-opus-5-5` | medium | inherit | medium |
 
 Both runs exited 0 through text2gears, gears2fsm, link and completion.
-Both returned GEARS, FSM, linked module, entry and manifest paths. Both `probe.mjs` entries imported with id `probe`.
+Both returned GEARS, FSM, linked module, entry and manifest paths.
+Both `probe.mjs` entries imported with id `probe`.
 Both manifests recorded passing phase contracts, strict TypeScript and entry initialization and disposal.
 The same two live checks passed again with the task 4 dependencies on 2026-12-29.
+Both passed after the review corrections on 2026-12-29, with identical input bytes, the same compiler build and the settings above.

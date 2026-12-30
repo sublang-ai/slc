@@ -248,6 +248,7 @@ When the publication integration suite follows the maintainer procedure against 
 | Case | Required outcome |
 | --- | --- |
 | Failed npm or GitHub stage | No Spex publication. |
+| Wrong release workflow or event, mismatched run, tag or checkout commit, missing published release for the tag, or different npm paths, bytes or executable bits | Stop before contacting Spex. |
 | Successful workflow | The five phases verify before pipeline publication and a clean anonymous install retrieves the exact six checked releases. |
 | Interruption after a phase upload or failed final install | The release stays incomplete with prior uploads intact and a retry verifies and reuses them without republishing. |
 | Existing version with different contents | Publication stops without rollback or overwrite and requires a new version. |

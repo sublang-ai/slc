@@ -184,13 +184,17 @@ async function command(argv: readonly string[], cwd: string) {
     if (upstream && phase !== 'prefix')
       throw new Error('--upstream is only valid for playbook.prefix');
     const entry = phase === 'normalize' || phase === 'text2gears';
-    const { basename } = parseSource({
+    const { basename, raw } = parseSource({
       path: source,
       sourceFormat: entry ? 'text' : phase === 'link' ? 'fsm' : 'gears',
       ext: phase === 'link' ? '.ts' : '.md',
       entry,
       staged: phase === 'prefix',
     });
+    if (phase === 'text2gears' && raw)
+      throw new Error(
+        `source "${input}" is a raw input; run the full pipeline to normalize it`,
+      );
     const target = join(
       artifactDir(cwd, basename, 'playbook'),
       basename + '.' + phases[phase as keyof typeof phases],
@@ -264,11 +268,13 @@ function observe(rootId: string, progress: CompilerOptions['progress']) {
       errors.delete(key);
     }
   }
-  function failed(reason: string) {
+  function withTarget(message: string) {
     const step = stopped ?? active;
-    const message = transport ?? reason;
+    return step ? `${message} (${step.phase} target: ${step.target})` : message;
+  }
+  function failed(reason: string) {
     return failure(
-      step ? `${message} (${step.phase} target: ${step.target})` : message,
+      withTarget(transport ?? reason),
       transport ? 'environment' : undefined,
     );
   }
@@ -320,6 +326,7 @@ function observe(rootId: string, progress: CompilerOptions['progress']) {
   return {
     loadModule,
     onRecord,
+    withTarget,
     failed,
     finish,
     outputs,
@@ -419,8 +426,11 @@ async function launch(
       const output = root.output;
       if (!output || typeof output !== 'object' || !('status' in output))
         return observer.failed(`${request.id} returned no result`);
+      // A failed closing Captain reply cannot supersede an authored refusal.
       if (output.status === 'refused')
-        return observer.failed(`${output.phase}: ${output.reason}`);
+        return failure(
+          observer.withTarget(`${output.phase}: ${output.reason}`),
+        );
       if (
         root.terminal?.kind !== 'success' ||
         output.status !== 'compiled' ||
