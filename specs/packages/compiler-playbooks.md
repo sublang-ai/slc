@@ -40,7 +40,7 @@ When a workflow reaches a terminal, it shall return the corresponding typed reco
 | Pipeline success | `{status: 'compiled', source, gears, fsm, linked, entry?, manifest?}` naming the effective Source and checked outputs [[compiler-playbooks-2](#compiler-playbooks-2)], including entry and manifest only where emitted. |
 | Refusal | `{status: 'refused', phase, reason}` on an authored failure terminal [[3]]. Name the failed step and concrete reason. Relay a child refusal unchanged. |
 
-- On a script failure, preserve the diagnostic. If it is blank, identify the failed step. Relay a child refusal unchanged.
+- On a script failure, preserve the diagnostic. If it is blank, identify the failed step.
 - Stop on a failed call or unexpected result, including a target other than the one requested. A host error or abort remains a failed call without a fabricated result.
 - Leave files where written on every outcome. A file’s presence alone conveys no success.
 
