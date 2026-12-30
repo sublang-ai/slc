@@ -85,7 +85,7 @@ const runWorkflow = !args.has('--compile-only');
  */
 const MINIMAL_WORKFLOW = `One agent carries out the input task.
 
-Before work begins, make sure the current directory is the root of its own Git repository, with the files it starts from committed (\`$\`):
+Before work begins, if the current directory has no Git repository of its own, create one and commit the starting files. Leave an existing repository as it is (\`$\`):
 
 > [ -e .git ] || { git init && git add --all && git commit -m 'Record the starting files'; }
 
