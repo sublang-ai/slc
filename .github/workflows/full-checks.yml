@@ -16,7 +16,7 @@ permissions:
 jobs:
   full-checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     outputs:
       sha256: ${{ steps.package.outputs.sha256 }}
 

@@ -418,6 +418,17 @@ describe('agentless file checks (cli-58)', () => {
     await refusal(/TS2307.*absent-package/, 'link', linked, fsm);
   });
 
+  it('ignores import examples in comments and strings when checking a link', async () => {
+    const { linked, fsm } = await bundle();
+    const example = `// import { flowMachine } from './flow.fsm.js';
+/* import './missing.ts'; */
+export const example = "import('./missing.js')";
+`;
+    await writeFile(linked, example + rolelessLinked);
+    await report(0, 'link', linked, fsm);
+    expect(await readFile(linked, 'utf8')).toBe(example + rolelessLinked);
+  });
+
   it('checks entry requirements only for eligible current links and never rewrites an incorrect edge', async () => {
     const { dir, linked, fsm, gears, source } = await bundle();
     const args = ['link', linked, fsm];
@@ -728,6 +739,22 @@ subscribe('child_process', ({ process: child }) => {
         "const specifier: string = 'absent-package';\nvoid import(specifier);",
       );
       await refusal(/absent-package/, ...args);
+    });
+
+    it('requires a dynamically loaded helper to resolve its own XState import', async () => {
+      const args = await loadFixture(
+        "const helper: string = '../helper.mjs';\nawait import(helper);",
+      );
+      await writeFile(join(cwd, 'helper.mjs'), "import 'xstate';");
+      await refusal(/xstate/i, ...args);
+      const local = join(cwd, 'node_modules', 'xstate');
+      await cp(join(modules, 'xstate'), local, { recursive: true });
+      await refusal(/xstate/i, ...args);
+      await writeFile(join(cwd, 'helper.mjs'), "import 'xstate/actions';");
+      await refusal(/xstate\/actions/i, ...args);
+      await rm(local, { recursive: true });
+      await symlink(join(modules, 'xstate'), local, 'junction');
+      await report(0, ...args);
     });
 
     it('refuses a dependency with declarations but no JavaScript', async () => {

@@ -17,13 +17,12 @@
  *   npm run test:acceptance -- --compile-only  # stop after compiling
  *   npm run test:acceptance -- --run-only      # skip the compile and run the
  *                                              # committed reference instead
- *   npm run test:acceptance -- --skip-update    # skip the incremental edit
  *   npm run test:acceptance -- --keep          # also retain a *passing* run's
  *                                              # scratch tree; a failing run
  *                                              # always retains it
  *
- * The compile stage uses the maintainer's own slc agent configuration
- * (`~/.config/slc/config.yaml`, or `SLC_AGENT`/`SLC_MODEL`/`SLC_EFFORT`); the
+ * The compile stage alternates Codex and Claude Code as Coder across
+ * phases, with the other adapter reviewing, then repeats unchanged. The
  * run stage writes a scratch Playbook configuration that enables the compiled
  * entry and binds every role and the Captain explicitly — `claude` unless
  * `ACCEPTANCE_PLAYER` / `ACCEPTANCE_CAPTAIN` name
@@ -35,9 +34,7 @@
  */
 
 import { execFileSync, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import {
-  appendFileSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -48,7 +45,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { stringify } from 'yaml';
@@ -59,18 +56,13 @@ const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
 const args = new Set(process.argv.slice(2));
 
-const KNOWN_FLAGS = new Set([
-  '--keep',
-  '--compile-only',
-  '--run-only',
-  '--skip-update',
-]);
+const KNOWN_FLAGS = new Set(['--keep', '--compile-only', '--run-only']);
 
 /** Refuses an invocation that would silently test nothing. */
 function usage(message) {
   console.error(`test:acceptance: ${message}`);
   console.error(
-    'usage: npm run test:acceptance -- [--compile-only | --run-only] [--skip-update] [--keep]',
+    'usage: npm run test:acceptance -- [--compile-only | --run-only] [--keep]',
   );
   process.exit(1);
 }
@@ -84,7 +76,6 @@ if (args.has('--compile-only') && args.has('--run-only')) {
 
 const keep = args.has('--keep');
 const runCompile = !args.has('--run-only');
-const runUpdate = runCompile && !args.has('--skip-update');
 const runWorkflow = !args.has('--compile-only');
 
 /**
@@ -117,8 +108,14 @@ function fail(label, detail) {
   throw new Error(`${label}${detail === undefined ? '' : ` — ${detail}`}`);
 }
 
-function hashBytes(bytes) {
-  return `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+const phases = ['normalize', 'text2gears', 'prefix', 'gears2fsm', 'link'];
+
+function isolatedHomes(scratch) {
+  return {
+    SPEX_HOME: join(scratch, 'spex-home'),
+    XDG_STATE_HOME: join(scratch, 'state-home'),
+    XDG_CONFIG_HOME: join(scratch, 'config-home'),
+  };
 }
 
 /** The agent bound to any role the maintainer does not override. */
@@ -180,9 +177,12 @@ function captainSpec() {
  * ask for an agent the run will not use or miss one it will.
  */
 function requiredAgentClis() {
-  const adapters = new Set(
-    [playerSpec(), captainSpec()].map((spec) => specAdapter(spec)),
-  );
+  const adapters = new Set([specAdapter(captainSpec())]);
+  if (runCompile) {
+    adapters.add('claude');
+    adapters.add('codex');
+  }
+  if (runWorkflow) adapters.add(specAdapter(playerSpec()));
   return [...adapters].map((adapter) => {
     const cli = ADAPTER_CLI[adapter];
     if (cli === undefined) {
@@ -205,34 +205,25 @@ function requirePrerequisites() {
   }
   ok('git');
 
-  if (runCompile) {
-    const configured =
-      process.env.SLC_AGENT ??
-      (existsSync(
-        join(
-          process.env.XDG_CONFIG_HOME ??
-            join(process.env.HOME ?? '', '.config'),
-          'slc',
-          'config.yaml',
-        ),
-      )
-        ? 'config file'
-        : undefined);
-    if (configured === undefined) {
-      fail(
-        'the compile stage needs an slc agent',
-        'set SLC_AGENT or create ~/.config/slc/config.yaml',
-      );
+  try {
+    execFileSync('sh', ['-c', ':'], { stdio: 'pipe' });
+  } catch {
+    fail('install a POSIX sh on PATH for Playbook script steps');
+  }
+  if (runWorkflow) {
+    try {
+      execFileSync('sh', ['-c', 'command -v cc'], { stdio: 'pipe' });
+    } catch {
+      fail('install a C compiler (cc) to check the committed sample');
     }
-    ok('slc agent configured', configured);
   }
 
-  for (const cli of runWorkflow ? requiredAgentClis() : []) {
+  for (const cli of requiredAgentClis()) {
     try {
       execFileSync('sh', ['-c', `command -v ${cli}`], { stdio: 'pipe' });
       ok(`${cli} CLI on PATH`);
     } catch {
-      fail(`the run stage needs the ${cli} CLI installed and signed in`);
+      fail(`the selected stages need the ${cli} CLI installed and signed in`);
     }
   }
 }
@@ -318,13 +309,24 @@ function installedBin(consumer, pkg, binName) {
 }
 
 /** Runs the installed compiler while preserving live progress and captured output. */
-function runInstalledSlc(consumer, compileArgs) {
+function runInstalledSlc(consumer, hostHomes, observer, compileArgs) {
   const slc = installedBin(consumer, '@sublang/slc', 'slc');
   return new Promise((resolveRun, rejectRun) => {
-    const child = spawn(process.execPath, [slc, ...compileArgs], {
-      cwd: consumer,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const child = spawn(
+      process.execPath,
+      [
+        '--experimental-import-meta-resolve',
+        '--import',
+        pathToFileURL(observer).href,
+        slc,
+        ...compileArgs,
+      ],
+      {
+        env: { ...process.env, ...hostHomes },
+        cwd: consumer,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
     const stdout = [];
     const stderr = [];
     child.stdout.on('data', (chunk) => {
@@ -341,7 +343,13 @@ function runInstalledSlc(consumer, compileArgs) {
         stdout: Buffer.concat(stdout).toString('utf8'),
         stderr: Buffer.concat(stderr).toString('utf8'),
       };
-      if (code === 0) {
+      if (code === 2 && /^SLC_CLARIFICATION: /m.test(result.stderr)) {
+        rejectRun(
+          new Error(
+            'minimal workflow needs clarification; inspect the reported questions and revise the original fixture',
+          ),
+        );
+      } else if (code === 0) {
         resolveRun(result);
       } else {
         rejectRun(
@@ -352,45 +360,6 @@ function runInstalledSlc(consumer, compileArgs) {
       }
     });
   });
-}
-
-/** Reads the active manifest and verifies every recorded output round-trip. */
-function activeBuild(bundle) {
-  const history = join(bundle, '.slc');
-  const latestText = readFileSync(join(history, 'latest'), 'utf8');
-  if (!/^[1-9]\d*\n?$/.test(latestText)) {
-    fail('active build marker is malformed', JSON.stringify(latestText));
-  }
-  const build = Number(latestText.trim());
-  const buildDir = join(history, 'builds', String(build));
-  const manifest = JSON.parse(
-    readFileSync(join(buildDir, 'manifest.json'), 'utf8'),
-  );
-  if (!Array.isArray(manifest.steps) || manifest.steps.length === 0) {
-    fail('active build manifest has no phase records');
-  }
-  const targets = manifest.steps.map((record, index) => {
-    if (
-      typeof record.target !== 'string' ||
-      typeof record.output !== 'string'
-    ) {
-      fail('active build manifest has a malformed phase record', String(index));
-    }
-    const target = resolve(bundle, record.target);
-    const live = readFileSync(target);
-    const copy = readFileSync(join(buildDir, 'outputs', String(index)));
-    if (!live.equals(copy)) {
-      fail('recorded phase target differs from its snapshot', record.target);
-    }
-    if (hashBytes(live) !== record.output) {
-      fail(
-        'recorded phase target differs from its manifest hash',
-        record.target,
-      );
-    }
-    return { record, target, live };
-  });
-  return { latestText, build, targets };
 }
 
 function assertEntryLoads(entry, label) {
@@ -411,29 +380,98 @@ function assertEntryLoads(entry, label) {
   ok(`${label} entry loads`);
 }
 
-function compileStage(consumer) {
-  step('compile a minimal workflow with a real agent');
-  const slc = installedBin(consumer, '@sublang/slc', 'slc');
+async function compileStage(consumer, scratch) {
+  const hostHomes = isolatedHomes(scratch);
+  const config = join(hostHomes.SPEX_HOME, 'config', 'playbook.config.yaml');
+  mkdirSync(dirname(config), { recursive: true });
+  const fragment = join(scratch, 'review.yaml');
+  const players = {};
+  const playbooks = {};
+  for (const [index, phase] of phases.entries()) {
+    const coder = `${phase}.coder`;
+    const reviewer = `${phase}.reviewer`;
+    players[coder] = agentBlock(index % 2 ? 'claude' : 'codex');
+    players[reviewer] = agentBlock(index % 2 ? 'codex' : 'claude');
+    playbooks[`slc-${phase}`] = { roles: { coder, reviewer }, review: true };
+  }
+  writeFileSync(
+    config,
+    stringify({ captain: agentBlock(captainSpec()), players }),
+  );
+  writeFileSync(fragment, stringify({ playbooks }));
+
+  // Observe completed calls in this process only. Forward the original
+  // arguments and result and retain no prompts, credentials or responses.
+  const observer = join(consumer, 'observe-players.mjs');
+  writeFileSync(
+    observer,
+    `
+    const host = import.meta.resolve('@sublang/playbook/session-host');
+    const { TmuxPlayRuntime } = await import(import.meta.resolve('@sublang/cligent/tmux-play', host));
+    const runtime = TmuxPlayRuntime.prototype;
+    const initialize = runtime.initialize;
+    runtime.initialize = function (...args) {
+      this.addObserver({
+        onRecord(record) {
+          if (record.type === 'player_event' && record.event.type === 'done'
+              && record.event.payload.status === 'success') {
+            console.error('acceptance-player', record.playerId, record.event.agent);
+          }
+        },
+      });
+      return initialize.apply(this, args);
+    };
+  `,
+  );
   const source = join(consumer, 'minimal.txt');
   writeFileSync(source, MINIMAL_WORKFLOW);
+  const command = ['playbook', 'minimal.txt', '--with', fragment];
+  for (const label of ['initial compilation', 'unchanged repeat']) {
+    step(label);
+    const started = Date.now();
+    const result = await runInstalledSlc(
+      consumer,
+      hostHomes,
+      observer,
+      command,
+    );
+    if (readFileSync(source, 'utf8') !== MINIMAL_WORKFLOW)
+      fail('fixture changed');
+    if (
+      /^up to date$/m.test(result.stdout) ||
+      /^◇ (updating|reusing) /m.test(result.stderr)
+    )
+      fail('unexpected incremental outcome');
+    const lines = new Set(result.stderr.split(/\r?\n/));
+    for (const [id, { adapter }] of Object.entries(players)) {
+      const agent = adapter === 'claude' ? 'claude-code' : adapter;
+      if (!lines.has(`acceptance-player ${id} ${agent}`))
+        fail('missing completed player call', `${id} (${adapter})`);
+    }
+    ok(
+      'all five phases performed and reviewed',
+      `${Math.round((Date.now() - started) / 1000)}s`,
+    );
+    assertCompileOutputs(consumer, label);
+  }
+  return {
+    label: 'freshly compiled',
+    basename: 'minimal',
+    entry: join(consumer, 'minimal.mjs'),
+    bundle: join(consumer, 'minimal.playbook'),
+  };
+}
 
-  const started = Date.now();
-  execFileSync(process.execPath, [slc, 'playbook', 'minimal.txt'], {
-    cwd: consumer,
-    stdio: 'inherit',
-  });
-  ok(
-    'slc playbook exited zero',
-    `${Math.round((Date.now() - started) / 1000)}s`,
-  );
-
+function assertCompileOutputs(consumer, label) {
   const bundle = join(consumer, 'minimal.playbook');
   const entry = join(consumer, 'minimal.mjs');
   if (!existsSync(bundle)) fail('compile produced no minimal.playbook/ bundle');
   if (!existsSync(entry)) fail('compile emitted no minimal.mjs entry');
+  if (existsSync(join(bundle, '.slc'))) fail('unexpected compilation history');
   const emitted = readdirSync(bundle);
   for (const required of [
     'minimal.text.md',
+    'minimal.gears.raw.md',
     'minimal.gears.md',
     'minimal.fsm.ts',
     'minimal.playbook.ts',
@@ -442,79 +480,7 @@ function compileStage(consumer) {
   }
   ok('bundle and entry emitted', `${emitted.length} files`);
 
-  assertEntryLoads(entry, 'freshly compiled');
-
-  return {
-    label: 'freshly compiled',
-    basename: 'minimal',
-    entry,
-    bundle,
-  };
-}
-
-/** Proves the installed compiler's unchanged path performs no model calls. */
-async function upToDateStage(consumer, compiled) {
-  step('repeat unchanged with no agent calls');
-  const before = activeBuild(compiled.bundle);
-  const result = await runInstalledSlc(consumer, ['playbook', 'minimal.txt']);
-  if (result.stdout !== 'up to date\n') {
-    fail('unchanged repeat did not report exactly `up to date`', result.stdout);
-  }
-  const after = activeBuild(compiled.bundle);
-  if (after.latestText !== before.latestText) {
-    fail('unchanged repeat advanced build history');
-  }
-  if (after.targets.length !== before.targets.length) {
-    fail('unchanged repeat changed the recorded phase count');
-  }
-  for (let index = 0; index < before.targets.length; index++) {
-    if (
-      before.targets[index].record.target !==
-        after.targets[index].record.target ||
-      !before.targets[index].live.equals(after.targets[index].live)
-    ) {
-      fail(
-        'unchanged repeat changed a recorded phase target',
-        before.targets[index].record.target,
-      );
-    }
-  }
-  ok('unchanged repeat reused every recorded phase', `build ${before.build}`);
-}
-
-/** Proves a hand-refined intermediate becomes the baseline for downstream Update. */
-async function updateStage(consumer, compiled) {
-  step('update after a manual intermediate refinement');
-  const before = activeBuild(compiled.bundle);
-  const gears = join(compiled.bundle, 'minimal.gears.md');
-  const comment = '<!-- acceptance: preserve this manual refinement -->';
-  appendFileSync(gears, `\n${comment}\n`);
-  const refined = readFileSync(gears);
-
-  const result = await runInstalledSlc(consumer, ['playbook', 'minimal.txt']);
-  if (!/^◇ updating /m.test(result.stderr)) {
-    fail('incremental repeat reported no Update phase');
-  }
-  if (!/^◇ reusing /m.test(result.stderr)) {
-    fail('incremental repeat reported no Reuse phase');
-  }
-  if (!readFileSync(gears, 'utf8').includes(comment)) {
-    fail('incremental repeat destroyed the manual refinement');
-  }
-
-  const after = activeBuild(compiled.bundle);
-  if (after.build <= before.build) {
-    fail('incremental repeat did not advance build history');
-  }
-  const gearsRecord = after.targets.find((target) => target.target === gears);
-  if (gearsRecord === undefined || !gearsRecord.live.equals(refined)) {
-    fail('new build did not accept the refined GEARS bytes');
-  }
-  assertEntryLoads(compiled.entry, 'incrementally updated');
-  ok(
-    'incremental repeat updated downstream and retained reuse',
-    `build ${after.build}`,
-  );
+  assertEntryLoads(entry, label);
 }
 
 /** The committed reference set, used when `--run-only` skips the compile. */
@@ -597,11 +563,7 @@ function runStage(consumer, scratch, source) {
   // still moves a configuration into the Spex root. (The overrides reach
   // spawned agent CLIs too; the supported adapters keep their auth under
   // HOME-based paths, so sign-in state is unaffected.)
-  const hostHomes = {
-    SPEX_HOME: join(scratch, 'spex-home'),
-    XDG_STATE_HOME: join(scratch, 'state-home'),
-    XDG_CONFIG_HOME: join(scratch, 'config-home'),
-  };
+  const hostHomes = isolatedHomes(scratch);
   // Enable and bind the entry in that scratch configuration rather than
   // letting any role stay unset. Each role binds its own stable player,
   // keeping role conversations isolated like the old per-role bindings.
@@ -728,14 +690,13 @@ try {
   const consumer = installCandidate(scratch);
   // Default to running exactly what this compiler just produced; the
   // committed reference is the fallback only when the compile was skipped.
-  const compiled = runCompile ? compileStage(consumer) : referenceSource();
-  if (runCompile) await upToDateStage(consumer, compiled);
-  if (runUpdate) await updateStage(consumer, compiled);
+  const compiled = runCompile
+    ? await compileStage(consumer, scratch)
+    : referenceSource();
   if (runWorkflow) runStage(consumer, scratch, compiled);
   console.log(
     `\nacceptance passed (${[
-      runCompile ? 'compile + reuse' : null,
-      runUpdate ? 'update' : null,
+      runCompile ? 'compile + fresh repeat' : null,
       runWorkflow ? 'run' : null,
     ]
       .filter(Boolean)

@@ -35,14 +35,23 @@ import {
   MAX_STALL_TIMEOUT_SECONDS,
   type FileConfig,
 } from './config-file.js';
-import { createProgressReporter, type ProgressSink } from './progress.js';
+import {
+  createProgressReporter,
+  formatProgressEvent,
+  type ProgressSink,
+} from './progress.js';
 import { parseInvocation } from './invocation.js';
 import {
   createPipelineResolver,
   pipelineSearchRoots,
   withReservedPipelines,
 } from './resolver.js';
-import { runSlc, type SlcDeps } from './runner.js';
+import type { SlcDeps } from './runner.js';
+import {
+  isPublicInvocation,
+  runWithEnvironment,
+  type CompilerOptions,
+} from './compiler-playbooks.js';
 
 const manifest = createRequire(import.meta.url)('../package.json') as {
   version?: unknown;
@@ -155,25 +164,6 @@ export async function buildSlcDeps(
     signal,
     progress,
     coverage,
-  };
-}
-
-/** Resolver-only dependencies: no agent selection, construction, or seeding. */
-async function buildCompletionDeps({
-  cwd,
-  signal,
-  progress,
-}: Parameters<DepsBuilder>[0]): Promise<SlcDeps> {
-  return {
-    resolver: withReservedPipelines(() => []),
-    executor: {
-      run: async () => {
-        throw new Error('completion cannot execute a compiler phase');
-      },
-    },
-    cwd,
-    signal,
-    progress,
   };
 }
 
@@ -305,6 +295,8 @@ export function usageText(): string {
     '  slc <pipeline>[.<phase>] <source> [-o <target>] [--upstream <path>]',
     '  slc <pipeline> <source> [--normalize] [--no-optimize] [--link <target>] [--link-option name=value]...',
     '  slc <pipeline>.link <object>... <target> [-o <linked>] [--link-option name=value]...',
+    '  slc playbook[.<phase>] <source> [--with <path>]... [-o <target>]',
+    '  slc playbook.link <fsm> <runtime> [--with <path>]... [-o <linked>]',
     '  slc playbook <entry-form-source> --complete [--link <retained-target>] [--original <path>]',
     '',
     'Agentless checks:',
@@ -331,7 +323,8 @@ export function usageText(): string {
     "  --normalize               rewrite raw input to the entry phase's source form first",
     "  -O, --optimize            run the pipeline's pass phases (the default)",
     '  --no-optimize             run the chain without pass phases',
-    '  --rebuild                 recompile every phase, ignoring recorded build history',
+    '  --with <path>             overlay Playbook settings in order for this run',
+    '  --rebuild                 ignore directory pipeline build history',
     '  --complete                check a retained canonical playbook bundle and emit',
     '                            verification files and its entry; no agents or history',
     '  --original <path>         protect the original input during completion',
@@ -340,6 +333,10 @@ export function usageText(): string {
     '  -h, --help                print this help and exit',
     '',
     'Configuration:',
+    '  Public playbooks always run afresh. Configure captain and players',
+    '  dev.coder and dev.reviewer in ${SPEX_HOME:-$HOME/.spex}/config/playbook.config.yaml.',
+    '  Use --with instead of --config and omit --rebuild.',
+    '  Directory pipelines (including slc slc) only:',
     '  Config file (YAML), discovered in order, then overridden per key by the',
     '  environment variable below:',
     '    ./slc.config.yaml',
@@ -433,29 +430,37 @@ export async function run(
   // heartbeat (DR-019, cli-32, cli-33, cli-35).
   const reporter = createProgressReporter(stderr);
 
-  let deps: SlcDeps;
+  let deps: SlcDeps | CompilerOptions;
   let rest: readonly string[];
   try {
-    // `--config <path>` is a bin-level flag: strip it before runSlc, whose
-    // grammar (parseInvocation) rejects unknown options (cli-20).
-    const extracted = extractConfigFlag(argv);
-    rest = extracted.rest;
-    // Only the explicit no-agent mode needs grammar validation before config
-    // work. Ordinary invocations retain first-run seeding even when incomplete.
-    const completing =
-      requestsCompletion(rest) && parseInvocation(rest).kind === 'complete';
-    if (completing && extracted.configPath !== undefined)
-      throw new Error('--complete requires an invocation without --config');
-    const build =
-      options.buildDeps ?? (completing ? buildCompletionDeps : buildSlcDeps);
-    deps = await build({
-      env,
-      cwd,
-      signal,
-      configPath: extracted.configPath,
-      note: stderr,
-      progress: reporter.sink,
-    });
+    if (isPublicInvocation(argv)) {
+      if (requestsCompletion(argv) && argv.includes('--config'))
+        throw new Error('--complete requires an invocation without --config');
+      if (options.buildDeps)
+        throw new Error(
+          'cannot inject directory executors into public playbooks',
+        );
+      deps = {
+        cwd,
+        signal,
+        progress: (event) => stderr(formatProgressEvent(event) + '\n'),
+      };
+      rest = argv;
+    } else {
+      const extracted = extractConfigFlag(argv);
+      rest = extracted.rest;
+      // Reject invalid completion forms before directory config can be seeded.
+      if (requestsCompletion(rest)) parseInvocation(rest);
+      const build = options.buildDeps ?? buildSlcDeps;
+      deps = await build({
+        env,
+        cwd,
+        signal,
+        configPath: extracted.configPath,
+        note: stderr,
+        progress: reporter.sink,
+      });
+    }
   } catch (error) {
     // Configuration refusals — a bad `--config`, an invalid config file
     // (cli-21), or an unset/unsupported agent (cli-12) — fail the run.
@@ -466,7 +471,7 @@ export async function run(
 
   let result;
   try {
-    result = await runSlc(rest, deps);
+    result = await runWithEnvironment(rest, deps, env);
   } finally {
     reporter.dispose();
   }

@@ -245,7 +245,10 @@ describe('conveniences (cli-13, cli-14)', () => {
       ]) {
         expect(help).toMatch(new RegExp(`\\b${name}\\b`));
       }
-      // Reworded cli-2: help names --config and the config file, not just env.
+      expect(help).toContain('playbook.config.yaml');
+      expect(help).toContain('dev.coder and dev.reviewer');
+      expect(help).toContain('--with <path>');
+      expect(help).toContain('slc playbook.link <fsm> <runtime>');
       expect(help).toContain('--config');
       expect(help).toContain('slc.config.yaml');
       expect(help).not.toMatch(/coverageMax|SLC_COVERAGE_/);
@@ -265,7 +268,7 @@ describe('conveniences (cli-13, cli-14)', () => {
         '--no-optimize             run the chain without pass phases',
       );
       expect(help).toContain(
-        '--rebuild                 recompile every phase, ignoring recorded build history',
+        '--rebuild                 ignore directory pipeline build history',
       );
     }
   });

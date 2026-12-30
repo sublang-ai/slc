@@ -11,6 +11,31 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- Six composable compiler playbooks under `packages/`. Call `slc-compile`
+  or a single phase and use the returned paths in a subsequent step.
+  The npm and Spex installations share the same checked runnable files.
+  [Maintainer instructions](README.md#completing-the-spex-release) cover
+  ordered publication and retries after the GitHub and npm release.
+
+### Changed
+
+- **Breaking** — `slc playbook`, its named phases and the corresponding
+  `runSlc` calls now use a fresh private Playbook session. Configure Captain,
+  `dev.coder` and `dev.reviewer` in `playbook.config.yaml`. Replace `--config`
+  with `--with` fragments and drop `--rebuild`. Public runs ignore SLC
+  settings and write directly to targets. See the
+  [migration guide](README.md#migrating-public-compilation).
+  Directory pipelines retain SLC settings and incremental builds.
+  `--complete` remains agentless.
+- Require Playbook `^23.0.1` for repeated steps and interrupted requests.
+
+### Fixed
+
+- `slc check` detects missing XState dependencies in dynamically loaded
+  helpers and ignores import examples in comments and strings.
+
 ## [0.26.0] - 2026-12-26
 
 SLC now needs Playbook 23. Playbooks compiled by earlier versions do not run

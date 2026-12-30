@@ -3,6 +3,14 @@
 
 # Dependency adoption
 
+## Playbook 23.0.1 adoption — 2026-12-29
+
+The public compiler workflows need Playbook `^23.0.1` for invoking-step
+reentry and classified interrupts. Only `gears2fsm.md` changed among the
+shared definitions. Its compiled execution contract stayed the same.
+The three directory bundles passed artifact review and both retained demos
+passed completion with this release. The directory pins now name 23.0.1.
+
 ## Playbook 23.0.0 adoption — 2026-12-26
 
 SLC 0.26.0 uses the published Playbook 23.0.0 definitions and requires the

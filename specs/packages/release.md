@@ -61,7 +61,7 @@ When a release is dispatched, the release workflow shall complete these stages i
 
 When the npm and GitHub workflow succeeds [[release-7](#release-7)], the designated SLC maintainer shall complete the stable or candidate release by publishing the six reviewed compiler packages [[compiler-playbooks-1](compiler-playbooks.md#compiler-playbooks-1)] from that tagged commit to `https://spex.sublang.ai` ([DR-078](../decisions/078-public-compiler-playbooks.md)):
 
-1. Select each `sublang/<id>` through a format 2 `spex.yaml` path request for `packages/<id>` [[4]]. Use the exact npm version including any `-rc.N` [[release-1](#release-1)] throughout.
+1. Run `node scripts/publish-compiler-playbooks.mjs <release-run-id>` after a locked install and build at the tag. Require a successful dispatched release run at that commit, a published GitHub release for the tag and the same six package trees as the published npm tarball. Select each `sublang/<id>` through a temporary format 2 `spex.yaml` path request for `packages/<id>` [[4]] in the staged distribution. Use the exact npm version including any `-rc.N` [[release-1](#release-1)] throughout.
 2. Publish and verify the five phases before `sublang/slc-compile`. For each package, publish only an absent version, reusing an existing version only after the same verification. Require an anonymous download matching the checked release tree [[continuous-integration-16](continuous-integration.md#continuous-integration-16)] in every path, file byte and executable bit.
 3. Require a clean anonymous install of the exact pipeline version resolving all five exact phases before declaring completion. On any failure stop with the release incomplete, preserve all publications and resume from the same tag after a transient failure. A content mismatch requires a new SLC version.
 
@@ -248,6 +248,7 @@ When the publication integration suite follows the maintainer procedure against 
 | Case | Required outcome |
 | --- | --- |
 | Failed npm or GitHub stage | No Spex publication. |
+| Wrong release workflow or event, mismatched run, tag or checkout commit, missing published release for the tag, or different npm paths, bytes or executable bits | Stop before contacting Spex. |
 | Successful workflow | The five phases verify before pipeline publication and a clean anonymous install retrieves the exact six checked releases. |
 | Interruption after a phase upload or failed final install | The release stays incomplete with prior uploads intact and a retry verifies and reuses them without republishing. |
 | Existing version with different contents | Publication stops without rollback or overwrite and requires a new version. |

@@ -15,11 +15,14 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { verifyInstalledSdks } from './verify-installed-sdks.mjs';
+import { publishCompilerPackages } from './publish-compiler-playbooks.mjs';
+import { rehearsalRegistry } from './rehearsal-registry.mjs';
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const manifest = JSON.parse(
@@ -60,51 +63,140 @@ function verifyFreshGlobalCompilation(installArgs) {
   const cwd = join(scratch, 'fresh workflow');
   const source = join(cwd, 'workflow.text.md');
   const artifactDir = join(cwd, 'workflow.playbook');
-  const fixtures = {
-    text2gears: [
-      'workflow.gears.raw.md',
-      join(fixture, 'workflow.gears.raw.md'),
-    ],
-    prefix: ['workflow.gears.md', join(fixture, 'workflow.gears.md')],
-    gears2fsm: ['workflow.fsm.ts', join(fixture, 'workflow.fsm.ts')],
-    link: ['workflow.playbook.ts', join(fixture, 'workflow.playbook.ts')],
-  };
+  // Only directory pipelines use SLC's adapter selection and build history.
+  const pipeline = join(scratch, 'drafts');
+  const definition = join(pipeline, 'text2draft.md');
+  const target = join(cwd, 'workflow.drafts', 'workflow.draft.md');
+  mkdirSync(pipeline);
+  writeFileSync(
+    definition,
+    `## Formats
+
+| Role | Format | Extension |
+| --- | --- | --- |
+| source | text | .md |
+| target | draft | .md |
+`,
+  );
   const adapterHook = join(scratch, 'fixture-adapter.mjs');
   const calls = join(scratch, 'fixture-agent-calls.jsonl');
   mkdirSync(cwd);
   cpSync(join(fixture, 'workflow.text.md'), source);
 
+  // Start with the Source alone. Only the scripted players can supply the
+  // phase products, and the installed workflow must prepare its own runtime.
+  const cli = join(dist, 'cli.js');
+  const spex = join(scratch, 'global-spex');
+  const products = join(scratch, 'products.json');
+  const playerCalls = join(scratch, 'player-calls.jsonl');
+  mkdirSync(join(spex, 'config'), { recursive: true });
+  writeFileSync(
+    join(spex, 'config', 'playbook.config.yaml'),
+    JSON.stringify({
+      captain: { adapter: 'claude' },
+      players: {
+        'dev.coder': { adapter: 'codex', model: 'base' },
+        'dev.reviewer': { adapter: 'claude', model: 'reviewer' },
+      },
+    }),
+  );
+  const product = (suffix) =>
+    readFileSync(join(fixture, 'workflow.' + suffix), 'utf8');
+  writeFileSync(
+    products,
+    JSON.stringify({
+      text2gears: product('gears.raw.md'),
+      prefix: product('gears.md'),
+      gears2fsm: product('fsm.ts'),
+      link: product('playbook.ts'),
+    }),
+  );
+  const fresh = spawnSync(
+    process.execPath,
+    [
+      '--experimental-import-meta-resolve',
+      '--import',
+      new URL('../test/fixtures/public-agents.mjs', import.meta.url).href,
+      cli,
+      'playbook',
+      source,
+    ],
+    {
+      cwd,
+      encoding: 'utf8',
+      timeout: 150_000,
+      env: {
+        PATH: process.env.PATH,
+        HOME: join(scratch, 'global-home'),
+        SPEX_HOME: spex,
+        TEST_SLC_CLI: cli,
+        TEST_SLC_CALLS: playerCalls,
+        TEST_SLC_PRODUCTS: products,
+      },
+    },
+  );
+  verifyBundle(fresh);
+  assert.deepEqual(
+    readFileSync(playerCalls, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line).phase),
+    ['text2gears', 'prefix', 'gears2fsm', 'link'],
+  );
+  function verifyBundle(run) {
+    const entry = join(cwd, 'workflow.mjs');
+    const manifestPath = join(artifactDir, 'build-manifest.json');
+    assert.ifError(run.error);
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    for (const output of [entry, manifestPath])
+      assert.ok(run.stdout.trim().split('\n').includes(output), output);
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    assert.equal(manifest.schema, 'sublang.slc.build.v1');
+    assert.equal(manifest.entry.format, 'esm-javascript');
+    passedLifecycle(manifest);
+    assert.equal(existsSync(join(artifactDir, '.slc', 'attempts')), false);
+  }
+  const engine = createRequire(cli).resolve('@sublang/playbook/xstate-runtime');
+  const artifactRequire = createRequire(
+    join(artifactDir, 'workflow.playbook.ts'),
+  );
+  assert.equal(
+    artifactRequire.resolve('@sublang/playbook/xstate-runtime'),
+    engine,
+  );
+  assert.equal(
+    artifactRequire.resolve('xstate'),
+    createRequire(engine).resolve('xstate'),
+  );
+  assert.ok(!existsSync(join(cwd, 'node_modules')));
+  assert.ok(!existsSync(join(cwd, 'package.json')));
+
   // Keep the installed built-in adapters and their actual readiness probes;
-  // replace only run(), so no provider can be called. Verifier workers still
-  // load the actual artifacts and installed engine.
+  // replace only run(), so no provider can be called.
   writeFileSync(
     adapterHook,
     `import { appendFile, copyFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 const config = pathToFileURL(${JSON.stringify(join(dist, 'config.js'))}).href;
 const { CodexAdapter } = await import(import.meta.resolve('@sublang/cligent/adapters/codex', config));
 const { ClaudeCodeAdapter } = await import(import.meta.resolve('@sublang/cligent/adapters/claude-code', config));
-const fixtures = ${JSON.stringify(fixtures)};
 for (const Adapter of [CodexAdapter, ClaudeCodeAdapter]) {
   Adapter.prototype.run = async function* (prompt) {
     await appendFile(${JSON.stringify(calls)}, JSON.stringify({ agent: this.agent }) + '\\n');
     const definition = /^- definition file: (.+)$/m.exec(prompt)?.[1];
     const target = /^- artifact to write: (.+)$/m.exec(prompt)?.[1];
-    const phase = definition && basename(JSON.parse(definition), '.md');
-    const fixture = Object.hasOwn(fixtures, phase) && fixtures[phase];
-    if (!fixture || target !== join(${JSON.stringify(artifactDir)}, fixture[0])) {
-      throw new Error('Unexpected fixture phase or target: ' + phase + ' ' + target);
+    if (!definition || JSON.parse(definition) !== ${JSON.stringify(definition)} || target !== ${JSON.stringify(target)}) {
+      throw new Error('Unexpected fixture definition or target: ' + definition + ' ' + target);
     }
-    await copyFile(fixture[1], target);
+    await copyFile(${JSON.stringify(join(fixture, 'workflow.gears.raw.md'))}, target);
     yield {
       type: 'done',
       agent: this.agent,
       timestamp: Date.now(),
-      sessionId: phase,
+      sessionId: 'text2draft',
       payload: {
         status: 'success',
-        result: 'Wrote the fixture for ' + phase,
+        result: 'Wrote the fixture draft',
         usage: { inputTokens: 0, outputTokens: 0, toolUses: 0 },
         durationMs: 0,
       },
@@ -121,7 +213,7 @@ for (const Adapter of [CodexAdapter, ClaudeCodeAdapter]) {
         '--import',
         pathToFileURL(adapterHook).href,
         join(dist, 'cli.js'),
-        'playbook',
+        'drafts',
         join(directory, 'workflow.text.md'),
       ],
       {
@@ -132,6 +224,7 @@ for (const Adapter of [CodexAdapter, ClaudeCodeAdapter]) {
           HOME: join(scratch, 'global-home'),
           XDG_CONFIG_HOME: join(scratch, 'global-config'),
           XDG_STATE_HOME: join(scratch, 'global-state'),
+          SLC_PIPELINE_PATH: scratch,
           SLC_AGENT: 'codex',
           ...env,
         },
@@ -178,18 +271,26 @@ for (const Adapter of [CodexAdapter, ClaudeCodeAdapter]) {
   const result = withRuntimeVersion(codex, untested, () => compile(cwd));
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  const entry = join(cwd, 'workflow.mjs');
-  const manifestPath = join(artifactDir, 'build-manifest.json');
-  for (const output of [entry, manifestPath])
-    assert.ok(result.stdout.trim().split('\n').includes(output), output);
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  assert.equal(manifest.schema, 'sublang.slc.build.v1');
-  assert.equal(manifest.entry.format, 'esm-javascript');
-  passedLifecycle(manifest);
-  assert.equal(existsSync(join(artifactDir, '.slc', 'attempts')), false);
-  assert.match(result.stderr, /state .*unproved/i);
+  assert.equal(result.stdout.trim(), target);
+  assert.deepEqual(
+    readFileSync(target),
+    readFileSync(join(fixture, 'workflow.gears.raw.md')),
+  );
+
+  // Recheck the freshly compiled bundle without players or their config.
+  const completed = spawnSync(
+    process.execPath,
+    [cli, 'playbook', source, '--complete'],
+    {
+      cwd,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, HOME: join(scratch, 'global-home') },
+    },
+  );
+  verifyBundle(completed);
+  assert.match(completed.stderr, /state .*unproved/i);
   assert.match(
-    result.stderr,
+    completed.stderr,
     /FSM coverage information for .*workflow\.fsm\.ts/,
   );
   // A deliberately newer usable runtime and an absent unselected built-in
@@ -234,9 +335,7 @@ for (const Adapter of [CodexAdapter, ClaudeCodeAdapter]) {
       readFileSync(join(fresh, 'workflow.text.md'), 'utf8'),
       readFileSync(source, 'utf8'),
     );
-    assert.ok(
-      !existsSync(join(fresh, 'workflow.playbook', 'workflow.gears.raw.md')),
-    );
+    assert.ok(!existsSync(join(fresh, 'workflow.drafts', 'workflow.draft.md')));
   }
   refusedBeforePhase('missing-reviewer', claude, {
     SLC_REVIEWER_AGENT: 'claude-code',
@@ -264,6 +363,7 @@ for (const Adapter of [CodexAdapter, ClaudeCodeAdapter]) {
   assert.ifError(reuse.error);
   assert.equal(reuse.status, 0, reuse.stderr);
   assert.equal(reuse.stdout, 'up to date\n');
+  assert.equal(readFileSync(calls, 'utf8'), priorCalls);
 }
 
 try {
@@ -437,21 +537,52 @@ try {
     );
   }
 
-  // Run the same direct and Playbook script checks against the packed CLI
-  // and the consumer's own peer, including a fresh workflow environment.
-  execFileSync(
-    process.execPath,
-    [
-      join(repoRoot, 'node_modules/vitest/vitest.mjs'),
-      'run',
-      'test/check-cli.test.ts',
-    ],
-    {
-      cwd: repoRoot,
-      stdio: 'inherit',
-      env: { ...process.env, SLC_TEST_CONSUMER: consumer },
-    },
-  );
+  // The checked tarball and a fresh, anonymous Spex install both run on
+  // the consumer's exact Playbook peer, with the same wrapper and players.
+  const registry = await rehearsalRegistry(scratch);
+  let installed;
+  try {
+    const head = 'a'.repeat(40);
+    installed = await publishCompilerPackages({
+      version: manifest.version,
+      head,
+      tagCommit: head,
+      run: {
+        path: '.github/workflows/release.yml',
+        event: 'workflow_dispatch',
+        status: 'completed',
+        conclusion: 'success',
+        head_sha: head,
+      },
+      release: { tag_name: 'v' + manifest.version, draft: false },
+      packages: join(repoRoot, 'dist/packages'),
+      npmPackages: join(consumer, 'node_modules/@sublang/slc/dist/packages'),
+      registry: registry.url,
+      publisherHome: registry.publisherHome,
+      work: consumer,
+    });
+  } finally {
+    await registry.close();
+  }
+
+  for (const spex of [false, true]) {
+    console.log(`Checking public workflows from ${spex ? 'Spex' : 'npm'}`);
+    const env = { ...process.env, SLC_TEST_CONSUMER: consumer };
+    if (spex) env.SLC_TEST_SPEX_PACKAGES = installed;
+    else delete env.SLC_TEST_SPEX_PACKAGES;
+    execFileSync(
+      process.execPath,
+      [
+        join(repoRoot, 'node_modules/vitest/vitest.mjs'),
+        'run',
+        'test/public-playbooks.test.ts',
+        ...(spex
+          ? []
+          : ['test/check-cli.test.ts', 'test/public-launcher.test.ts']),
+      ],
+      { cwd: repoRoot, stdio: 'inherit', env },
+    );
+  }
 
   cpSync(
     join(repoRoot, 'demo', 'reference', 'workflow.playbook'),

@@ -29,7 +29,7 @@
         },
         {
           "path": "../../package-lock.json",
-          "hash": "sha256:1a80027c9255ec3f250defb67bcd360d66d28647403f29043dbca53d5b78703a"
+          "hash": "sha256:993edbed1701ec92f48e027625a5a523626ead49a29ab4984fab12d6b884945c"
         }
       ],
       "externalInputs": [],
@@ -37,9 +37,9 @@
         {
           "kind": "package",
           "locator": "../../node_modules/@sublang/playbook",
-          "provenance": "@sublang/playbook@23.0.0",
+          "provenance": "@sublang/playbook@23.0.1",
           "specifier": "@sublang/playbook/xstate-runtime",
-          "identity": "sha256:bc50007ccd19ff58bd01799acda54b3094a7ef2de45bff279be2d78d6f2de145"
+          "identity": "sha256:36af0f75fee1024661f388622669fa7c6f84f17f93b987bd37a14a90fb7a125b"
         },
         {
           "kind": "package",
@@ -53,7 +53,7 @@
         "kind": "file",
         "locator": "../../node_modules/@sublang/playbook/src/runtime.ts",
         "identity": "sha256:05745bf98277ecc3317a68c51975e26c7ded5abb7a61fea03f1e300fb512e373",
-        "provenance": "@sublang/playbook@23.0.0"
+        "provenance": "@sublang/playbook@23.0.1"
       },
       "producer": {
         "pipeline": "slc"
@@ -62,7 +62,7 @@
     "gears2fsm": {
       "definition": {
         "path": "gears2fsm.md",
-        "hash": "sha256:0e213a5ab66f3f365af83c8e4f5fa408ac5758cf28aafa3cc8668d5ec62a947a"
+        "hash": "sha256:209d91ed462ee8ce44b4ae7ce962f506becdcfcb1432db7091cdf90c9531b976"
       },
       "artifact": {
         "path": "gears2fsm.slc/gears2fsm.playbook.ts",
@@ -83,7 +83,7 @@
         },
         {
           "path": "../../package-lock.json",
-          "hash": "sha256:1a80027c9255ec3f250defb67bcd360d66d28647403f29043dbca53d5b78703a"
+          "hash": "sha256:993edbed1701ec92f48e027625a5a523626ead49a29ab4984fab12d6b884945c"
         },
         {
           "path": "link.md",
@@ -99,9 +99,9 @@
         {
           "kind": "package",
           "locator": "../../node_modules/@sublang/playbook",
-          "provenance": "@sublang/playbook@23.0.0",
+          "provenance": "@sublang/playbook@23.0.1",
           "specifier": "@sublang/playbook/xstate-runtime",
-          "identity": "sha256:bc50007ccd19ff58bd01799acda54b3094a7ef2de45bff279be2d78d6f2de145"
+          "identity": "sha256:36af0f75fee1024661f388622669fa7c6f84f17f93b987bd37a14a90fb7a125b"
         },
         {
           "kind": "package",
@@ -115,7 +115,7 @@
         "kind": "file",
         "locator": "../../node_modules/@sublang/playbook/src/runtime.ts",
         "identity": "sha256:05745bf98277ecc3317a68c51975e26c7ded5abb7a61fea03f1e300fb512e373",
-        "provenance": "@sublang/playbook@23.0.0"
+        "provenance": "@sublang/playbook@23.0.1"
       },
       "producer": {
         "pipeline": "slc"
@@ -145,11 +145,11 @@
         },
         {
           "path": "../../package-lock.json",
-          "hash": "sha256:1a80027c9255ec3f250defb67bcd360d66d28647403f29043dbca53d5b78703a"
+          "hash": "sha256:993edbed1701ec92f48e027625a5a523626ead49a29ab4984fab12d6b884945c"
         },
         {
           "path": "gears2fsm.md",
-          "hash": "sha256:0e213a5ab66f3f365af83c8e4f5fa408ac5758cf28aafa3cc8668d5ec62a947a"
+          "hash": "sha256:209d91ed462ee8ce44b4ae7ce962f506becdcfcb1432db7091cdf90c9531b976"
         },
         {
           "path": "materialize-link.mjs",
@@ -165,9 +165,9 @@
         {
           "kind": "package",
           "locator": "../../node_modules/@sublang/playbook",
-          "provenance": "@sublang/playbook@23.0.0",
+          "provenance": "@sublang/playbook@23.0.1",
           "specifier": "@sublang/playbook/xstate-runtime",
-          "identity": "sha256:bc50007ccd19ff58bd01799acda54b3094a7ef2de45bff279be2d78d6f2de145"
+          "identity": "sha256:36af0f75fee1024661f388622669fa7c6f84f17f93b987bd37a14a90fb7a125b"
         },
         {
           "kind": "package",
@@ -181,7 +181,7 @@
         "kind": "file",
         "locator": "../../node_modules/@sublang/playbook/src/runtime.ts",
         "identity": "sha256:05745bf98277ecc3317a68c51975e26c7ded5abb7a61fea03f1e300fb512e373",
-        "provenance": "@sublang/playbook@23.0.0"
+        "provenance": "@sublang/playbook@23.0.1"
       },
       "producer": {
         "pipeline": "slc"

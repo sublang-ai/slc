@@ -577,6 +577,94 @@ export async function validateLinkedArtifact({
   };
 }
 
+/** Resolve the actual player ids before tuning the Coder. Let the measured
+ * launcher apply role overrides and provider defaults both times. */
+export async function preparePublicRun({
+  runtime,
+  root,
+  work,
+  options,
+  summary,
+}) {
+  if (options.pipelinePaths?.length || options.freshPhaseSessions)
+    throw Error(
+      '--pipeline-path and --fresh-phase-sessions require a directory pipeline',
+    );
+  const { compilerPlan } = await import(
+    pathToFileURL(join(root, 'dist/compiler-playbooks.js')).href
+  );
+  const phase = summary.invocation[0].split('.')[1];
+  const id = 'slc-' + (phase ?? 'compile');
+  const paths = options.config ? [resolve(options.config)] : [];
+  const initial = await compilerPlan(id, work, paths);
+  const players = Object.create(null);
+  const playbooks = {};
+  for (const [name, entry] of Object.entries(initial.catalog)) {
+    if (name === 'slc-compile') continue;
+    const player = entry.roles.coder.playerId;
+    if (options.agent)
+      players[player] = {
+        adapter: options.agent === 'claude-code' ? 'claude' : options.agent,
+      };
+    playbooks[name] = {
+      review: options.review === true,
+      roles: {
+        coder: {
+          player,
+          model: options.model,
+          effort: options.effort,
+          fastMode: options.fastMode,
+        },
+      },
+    };
+  }
+  const overlay = join(dirname(work), 'measurement.yaml');
+  writeFileSync(overlay, JSON.stringify({ players, playbooks }) + '\n');
+  summary.measurementConfig = identity(overlay);
+  paths.push(overlay);
+  summary.invocation.push(...paths.flatMap((path) => ['--with', path]));
+  const plan = await compilerPlan(id, work, paths);
+  summary.captain = Object.fromEntries(
+    [
+      'adapter',
+      'model',
+      'effort',
+      'fastMode',
+      'ultracode',
+      'subagentModel',
+      'subagentEffort',
+    ].map((key) => [key, plan.captain[key]]),
+  );
+  summary.playbooks = {};
+  for (const [name, entry] of Object.entries(plan.catalog)) {
+    const registry = fileURLToPath(runtime.compilerModules[name]);
+    const dir = dirname(registry);
+    const companions = join(dir, name + '.playbook');
+    const files = [
+      registry,
+      join(dir, name + '.md'),
+      ...readdirSync(companions)
+        .sort()
+        .map((file) => join(companions, file)),
+    ].map(identity);
+    const roles = {};
+    for (const [role, binding] of Object.entries(entry.roles)) {
+      const player = plan.players.find((p) => p.id === binding.playerId);
+      roles[role] = { adapter: player.agent.adapter, ...binding };
+    }
+    summary.playbooks[name] = { files, roles, review: entry.options.review };
+  }
+  const definitions = runtime.reservedSlcPipelineDir();
+  summary.definitions = readdirSync(definitions, { withFileTypes: true })
+    .filter((file) => file.isFile())
+    .map((file) => identity(join(definitions, file.name)));
+  if (!phase)
+    summary.definitions.push(identity(join(root, 'dist/normalize.md')));
+  if (!phase || phase === 'gears2fsm')
+    summary.definitions.push(identity(runtime.defaultPlaybookLinkTarget()));
+  return id;
+}
+
 /** Injection is for fixture integration only; production uses the built compiler. */
 export async function benchmarkCompile(options, injected = {}) {
   const timeoutSeconds = Number(options.timeoutSeconds ?? 1200);
@@ -615,7 +703,7 @@ export async function benchmarkCompile(options, injected = {}) {
     options.output ?? join(root, '.scratch/benchmarks'),
   );
   mkdirSync(outputParent, { recursive: true });
-  const evidence = mkdtempSync(join(outputParent, 'compile-'));
+  const evidence = realpathSync(mkdtempSync(join(outputParent, 'compile-')));
   const work = join(evidence, 'work');
   mkdirSync(work);
   symlinkSync(join(root, 'node_modules'), join(work, 'node_modules'), 'dir');
@@ -642,6 +730,7 @@ export async function benchmarkCompile(options, injected = {}) {
     cold: true,
     runtimeCheck: runtimeCheck ?? null,
     pipeline: options.pipeline ?? 'playbook',
+    requestedModel: options.model,
     optimize: scope === 'full' ? options.optimize !== false : null,
     reviewerDisabled: options.review !== true,
     freshPhaseSessions: options.freshPhaseSessions === true,
@@ -649,7 +738,6 @@ export async function benchmarkCompile(options, injected = {}) {
     nodeVersion: process.version,
     dependencies: {},
     phases: [],
-    calls: [],
     artifacts: [],
     logs: { diagnostics: logPath, metrics: metricPath },
   };
@@ -666,6 +754,7 @@ export async function benchmarkCompile(options, injected = {}) {
     '@sublang/playbook',
     '@sublang/cligent',
     '@openai/codex-sdk',
+    '@opencode-ai/sdk',
     '@anthropic-ai/claude-agent-sdk',
     'xstate',
     'typescript',
@@ -733,24 +822,24 @@ export async function benchmarkCompile(options, injected = {}) {
       record({ ...event, experimentElapsedMs: elapsed(started) });
     checkpoint();
   };
-  const adapterFactory = measureAdapterFactory(
-    injected.adapterFactory ?? runtime.defaultAdapterFactory,
-    {
-      calls: summary.calls,
-      currentPhase: () => phase?.name ?? null,
-      record,
-      checkpoint,
-      freshPhaseSessions: options.freshPhaseSessions === true,
-    },
-  );
-  const selectionFor = (selection) => {
-    const selected = { ...selection };
-    if (!options.review) delete selected.reviewer;
-    summary.selection = selected;
-    return selected;
-  };
-  checkpoint();
-  try {
+  async function directoryDeps() {
+    summary.calls = [];
+    const adapterFactory = measureAdapterFactory(
+      injected.adapterFactory ?? runtime.defaultAdapterFactory,
+      {
+        calls: summary.calls,
+        currentPhase: () => phase?.name ?? null,
+        record,
+        checkpoint,
+        freshPhaseSessions: options.freshPhaseSessions === true,
+      },
+    );
+    const selectionFor = (selection) => {
+      const selected = { ...selection };
+      if (!options.review) delete selected.reviewer;
+      summary.selection = selected;
+      return selected;
+    };
     const env = { ...(injected.env ?? process.env) };
     // One-agent measurements do not accidentally inherit reviewer settings.
     if (!options.review)
@@ -804,6 +893,10 @@ export async function benchmarkCompile(options, injected = {}) {
       checkpoint();
       return candidates;
     };
+    return deps;
+  }
+  checkpoint();
+  try {
     const args =
       scope === 'link'
         ? [`${summary.pipeline}.link`, source, linkTarget]
@@ -813,17 +906,28 @@ export async function benchmarkCompile(options, injected = {}) {
             ...(summary.optimize ? [] : ['--no-optimize']),
           ];
     summary.invocation = args;
+    const isPublic = summary.pipeline === 'playbook';
+    let deps;
+    if (isPublic) {
+      await preparePublicRun({ runtime, root, work, options, summary });
+      deps = { cwd: work, signal: controller.signal, progress };
+      checkpoint();
+    } else deps = await directoryDeps();
     const compileStart = performance.now();
     const result = await runtime.runSlc(args, deps);
     summary.compile = {
       ok: result.ok,
       elapsedMs: elapsed(compileStart),
-      outcome: result.outcome ?? null,
+      outcome: result.outcome ?? (result.ok ? 'success' : 'failure'),
     };
     for (const diagnostic of result.diagnostics) log(`${diagnostic}\n`);
     for (const path of result.outputs)
       if (existsSync(path)) summary.artifacts.push(identity(path));
-    if (result.ok && !controller.signal.aborted && summary.calls.length > 0) {
+    if (
+      result.ok &&
+      !controller.signal.aborted &&
+      (isPublic || summary.calls.length > 0)
+    ) {
       const validationStart = performance.now();
       const validate =
         scope === 'link'
@@ -867,14 +971,14 @@ if (
     const options = parseArguments(process.argv.slice(2));
     if (options.help) {
       console.log(`Usage: node scripts/benchmark-compile.mjs --model <model> [options]
-  --agent <id> --effort <value> --config <path>
+  --agent <id> --effort <value> --config <path> (Playbook fragment or directory SLC config)
   --source <path>          default: minimal three-line acceptance workflow
   --link-target <path>    link-only comparison; requires --source <name>.fsm.ts
   --runtime-check minimal enable the default runtime acceptance check for a supplied source
-  --pipeline-path <path>   repeatable absolute pipeline search roots (pins allowed)
+  --pipeline-path <path>   directory pipelines only, repeatable search roots
   --pipeline <name>        default: playbook
   --no-optimize            omit optimization passes
-  --fresh-phase-sessions  experiment: omit adapter resume on each phase's first call
+  --fresh-phase-sessions  directory pipelines only, omit adapter resume on each phase's first call
   --review                retain the configured independent Reviewer
   --output <directory>    evidence parent; every run creates a fresh child
   --timeout-seconds <n>    whole experiment deadline; default: 1200

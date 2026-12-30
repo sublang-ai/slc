@@ -32,8 +32,8 @@ through it. Why compile prose instead of prompting with it:
 - **Your agents, per role.** Compilation and execution run through the
   agent CLIs you already use — Claude Code, Codex, and OpenCode —
   selectable per role, with an optional
-  [second agent reviewing](#reviewed-compilation-two-agents) every
-  compile step.
+  [second agent reviewing](#reviewing-a-phase) selected
+  compile steps.
 
 The flagship pipeline is `playbook` (the name of both the pipeline and
 the sibling [playbook](https://github.com/sublang-ai/playbook) project
@@ -61,17 +61,14 @@ SLC installs Cligent, the Claude Agent SDK and the Codex SDK directly.
 npm supplies the compatible Playbook runtime through SLC's required peer.
 A separately installed `playbook` command is not upgraded with it: to run what
 this version compiles, it must be Playbook 23
-(`npm install -g @sublang/playbook@^23.0.0`).
-Before compilation, Cligent checks each selected runtime and reports how
-to repair missing or incompatible components in that installation.
+(`npm install -g @sublang/playbook@^23.0.1`).
 An explicit incompatible Playbook dependency remains an npm peer conflict.
 
 Compilation and safe library initialization support macOS, Linux and native
 Windows with Node.js >= 25.5.0 and npm (Node 26 LTS is recommended).
-Authenticate the selected agent before compiling. OpenCode requires its
-own SDK and the `opencode` CLI. The interactive tmux host and
-business workflows containing POSIX script steps have their own shell and
-runtime requirements.
+Public compiler workflows run script steps, so install a POSIX `sh` on
+`PATH` even on Windows. Authenticate your selected agents before compiling.
+OpenCode requires its own SDK and the `opencode` CLI.
 
 Each workflow owns a private ESM environment inside its artifact directory:
 `package.json`, `node_modules/xstate`, and `node_modules/@sublang/playbook`.
@@ -92,61 +89,57 @@ Genuinely historical entries retain the legacy loader behavior
 
 ## Quick start
 
-Write a prose workflow as a `.md` or `.txt` file —
-[`demo/workflow.txt`](demo/workflow.txt) is a short
-example — and compile it from any directory:
+Create `${SPEX_HOME:-$HOME/.spex}/config/playbook.config.yaml` or merge
+these settings into your existing Playbook configuration. This example
+uses Codex. For Claude Code, change all three `adapter` values to `claude`.
 
-```bash
-SLC_AGENT=codex SLC_MODEL=gpt-6.1-sol slc playbook my-workflow.md
+```yaml
+captain:
+  adapter: codex
+  effort: medium
+  permissions: { mode: auto }
+players:
+  dev.coder:
+    adapter: codex
+    effort: medium
+    permissions: { mode: auto }
+  dev.reviewer:
+    adapter: codex
+    effort: medium
+    permissions: { mode: auto }
 ```
 
-In native PowerShell:
+SLC supplies the compiler modules. You need a working Captain and both
+players even when review is off. Playbook handles model defaults. To pin
+a model or choose a subagent model, set `model` or `subagentModel` beside
+`adapter` on the relevant player.
 
-```powershell
-$env:SLC_AGENT = 'codex'
-$env:SLC_MODEL = 'gpt-6.1-sol'
+Write a procedure in `my-workflow.md` or use a raw text file like
+[`demo/workflow.txt`](demo/workflow.txt). Run this from the directory where
+you want the outputs, with no project manifest or Git repository required.
+
+```sh
 slc playbook my-workflow.md
 ```
-
-Use `SLC_AGENT=claude-code` for Claude Code. Provider and authentication
-settings belong to the selected Agent, including its Anthropic-compatible
-endpoint/model configuration when using a supported external provider.
-No project manifest, tsconfig or child Git repository is required for compilation.
 
 Artifacts land in your working directory: `my-workflow.playbook/` holds
 the intermediates — `my-workflow.gears.md`, the XState machine
 `my-workflow.fsm.ts`, the linked runtime module, and its verification
 tests — and `my-workflow.mjs` is the JavaScript registry entry. Enable it in
 `${SPEX_HOME:-$HOME/.spex}/config/playbook.config.yaml`, binding every role
-listed in its `requiredRoleIds` to a stable player; for an empty list, write
-`roles: {}`. The following example assumes the source declares one `worker`
-role:
+listed in its `requiredRoleIds` to a stable player. For an empty list, write
+`roles: {}`. If the Source declares one `worker`, add the following to the
+same file after compilation, adjusting the path to your entry.
 
 ```yaml
-captain:
-  adapter: claude
-  model: claude-opus-5-5
-  effort: high
-  permissions:
-    mode: auto
-
-players:
-  my.worker:
-    adapter: claude
-    model: claude-opus-5-5
-    effort: high
-    permissions:
-      mode: auto
-
 playbooks:
   my-workflow:
     from: /absolute/path/to/my-workflow.mjs
     roles:
-      worker: my.worker
+      worker: dev.coder
 ```
 
-Merge these entries into an existing config, or use the complete example
-for a new one, then confirm the entry and run its command:
+Confirm the entry and run its command.
 
 ```bash
 playbook --list
@@ -165,40 +158,97 @@ depends on the workflow, model, effort and required corrections; the
 [performance report](docs/compilation-performance.md) records measured
 settings, failures and validation separately. The [reproduction guide](docs/compilation-reproduction.md)
 recreates the locally measured 3:17 minimal compilation with explicit compiler,
-definition and model versions. `slc` reports each phase,
-each artifact with its elapsed time, and a heartbeat at least every 30
-seconds on stderr. An agent call that goes silent for `stallTimeout`
-seconds fails that phase. Success prints the artifact paths and exits 0;
-a failure prints diagnostics naming the failing phase and exits non-zero.
+definition and model versions. SLC reports each phase, target and elapsed
+time on stderr. Success prints artifact paths to stdout and exits 0.
+Failure prints the reason to stderr and exits 1.
 
 If a phase discovers missing, contradictory, or materially ambiguous behavior,
 `slc` stops with actionable questions and exits **2**. The report names the
 original source to edit, the phase, and the artifact being compiled. Edit that
 source and run the same command again. Questions can arise during normalization,
 compilation, or linking; `slc` never reads interactive answers or saves a pending
-session. Any draft from the stopped phase stays unaccepted and no successful
-build history is published. Standard error also includes one
+session. The CLI leaves stdout empty on clarification.
+Standard error also includes one
 `SLC_CLARIFICATION: {…}` line containing schema
 `sublang.slc.clarification.v1`, `phase`, `target`, `sources`, and `questions` for
 tools consuming the diagnostics.
 
-Intermediates are first-class: edit one, re-run a single phase
-(`slc playbook.gears2fsm …`), and it lands in the same place.
-After the necessary named phases and direct link have succeeded, finish a
-retained canonical bundle without another model call:
+### Migrating public compilation
+
+`slc playbook` invokes `slc-compile`. A named call such as
+`slc playbook.gears2fsm` invokes just `slc-gears2fsm`. Each CLI invocation
+gets a fresh private Playbook session that SLC removes on exit, leaving
+your other sessions alone.
+
+| Previous setup | Public compiler |
+| --- | --- |
+| `slc.config.yaml`, `~/.config/slc/config.yaml`, `SLC_*` | Ignored. Set Captain and players in Playbook as above. SLC seeds no configuration. |
+| `--config` | Replace with `--with <path>` for a Playbook YAML fragment. Repeat to merge maps in order. Later settings win. |
+| `--rebuild` or automatic incremental reuse | Drop the flag. Every selected phase runs afresh. Use named calls to keep earlier products. |
+| `reviewerAgent` | Bind a Reviewer and enable review on each desired phase. |
+| Pipeline directory override | Compose the compiler workflows in a Playbook host or invoke your own directory pipeline by a different name. |
+
+Phases write directly to their targets. Back up edits before rerunning.
+A refusal, question or interruption can leave old and new files together.
+Check the exit status before consuming outputs. Only successful completion
+publishes a new managed manifest.
+
+### Reviewing a phase
+
+Save this example as `review.yaml` to review FSM generation and give its
+Coder a separate conversation from other phases.
+
+```yaml
+players:
+  machine.writer:
+    adapter: codex
+    effort: high
+    permissions: { mode: auto }
+playbooks:
+  slc-gears2fsm:
+    roles:
+      coder: machine.writer
+      reviewer: dev.reviewer
+    review: true
+```
 
 ```sh
-# From the same working directory that contains plan.playbook/:
-slc playbook.gears2fsm ./plan.playbook/plan.gears.md
-slc playbook.link ./plan.playbook/plan.fsm.ts <runtime-target>
-slc playbook ./plan.playbook/plan.text.md --complete --link <runtime-target>
+slc playbook my-workflow.md --with review.yaml
+```
+
+The five phase IDs are `slc-normalize`, `slc-text2gears`, `slc-prefix`,
+`slc-gears2fsm` and `slc-link`. Each defaults to `dev.coder` and
+`dev.reviewer`. Within a session, shared player IDs share a conversation.
+Review is off by default and requires distinct players when enabled.
+The Reviewer inspects only mechanically clean work, read-only. Check
+findings and review findings share a limit of two corrections by the same
+Coder. Unresolved findings after the third check stop the phase.
+
+### Rerun selected steps
+
+A full run normalizes raw input automatically. Use `--normalize` to request
+normalization for Markdown too. Use `--no-optimize` to skip prefixing.
+An explicit `-o` on a full run writes intermediates and the requested link,
+skipping completion even when the link has the usual name.
+
+For example, after editing the raw GEARS from a default run on `plan.txt`,
+run the affected steps from the same directory. Standalone prefix needs
+the Source in `--upstream` and defaults to `plan.gears.opt.md`, so use `-o`
+to update the canonical GEARS. Continue only if each command succeeds.
+
+```sh
+slc playbook.prefix plan.playbook/plan.gears.raw.md --upstream plan.playbook/plan.text.md -o plan.playbook/plan.gears.md
+slc playbook.gears2fsm plan.playbook/plan.gears.md
+slc playbook.link plan.playbook/plan.fsm.ts "$(slc check definition runtime)"
+slc playbook plan.playbook/plan.text.md --complete --original plan.txt
 ```
 
 `--complete` checks the explicitly selected entry-form Source and its current
 GEARS, FSM, and linked module, then emits the verification files and `plan.mjs`.
 It requires no agent credentials, seeds no config, leaves the authored files
 and build history unchanged, and never falls back to compilation.
-Omit `--link` when the retained bundle targets the installed Playbook runtime.
+After normalization, `--original` protects the raw input from replacement.
+For a custom runtime, pass its path to link and use `--link <path>` on completion.
 Raw input, `-o`, compile flags, and missing or inconsistent artifacts are refused.
 The linked module must value-import the checked `.fsm.ts` object: a `.fsm.js`
 object edge is refused even when that sibling exists, and a type-only import or
@@ -210,6 +260,48 @@ selection. Review manual Source/artifact amendments before using them.
 Host registration and actual workflow acceptance remain separate steps.
 `slc --help` shows all invocation forms and flags, including
 `--no-optimize` to skip the pipeline's passes.
+
+### From your application
+
+```js
+import { runSlc } from '@sublang/slc'
+
+const result = await runSlc(['playbook', 'my-workflow.md'], {
+  cwd: process.cwd(),
+  progress: event => console.error(event.kind, event.phase, event.target),
+})
+if (result.ok) console.log(result.outputs)
+else console.error(result.diagnostics)
+```
+
+`runSlc` also accepts an abort `signal`. It returns the outcome without
+printing or exiting. A pending question returns `ok: false` with a
+clarification report. Injected `buildSlcDeps` executors are for directory
+pipelines only.
+
+For in-session Boss replies or custom follow-up steps, use the exported
+`compilerModules` map in your own Playbook host with Playbook `^23.0.1`,
+matching `slc` and POSIX `sh` on `PATH`. Send `Source: my-workflow.md` to
+`slc-compile`. Individual phases also need a separate `Target:` line,
+and prefix needs `Upstream:`. Resolve paths from the session directory.
+Answer a suspended question in that session. Continue only on a
+`compiled` result, using the returned absolute paths. A `refused` result
+names the phase and reason. See the [workflow contract](specs/packages/compiler-playbooks.md).
+
+Once the matching Spex release is available, a host can also install
+`sublang/slc-compile` from `https://spex.sublang.ai` with
+`spex add sublang/slc-compile@<version>`. Use the exact SLC version.
+This brings in all five phases. To use just one, request its own package,
+for example `sublang/slc-prefix`. Each entry is at
+`playbooks/<id>/<id>.registry.mjs` in its package.
+
+## Directory pipelines
+
+Directory pipelines, including `slc slc`, keep SLC configuration, pins,
+incremental scheduling and the agent inactivity watchdog. The following
+settings apply only to those pipelines. During a quiet phase, SLC prints
+a heartbeat every 30 seconds. A call with no activity for `stallTimeout`
+seconds fails the phase.
 
 ### Incremental recompiles
 
@@ -231,10 +323,10 @@ you commit the bundle, and delete it freely. Excluded invocation forms
 and the full rules are in the
 [incremental spec](specs/packages/incremental-compilation.md).
 
-## Configuration
+### Configuration
 
-The first run seeds `~/.config/slc/config.yaml` with
-`agent: claude-code` and `modelDefaults: true`, so a fresh machine needs no setup.
+If discovery finds no configuration, the first directory run seeds
+`~/.config/slc/config.yaml` with `agent: claude-code` and `modelDefaults: true`.
 Cligent supplies the primary model: Claude Fable 5.2 or Codex GPT-6 Astra
 for its direct-provider defaults. SLC passes the run environment and user
 home to Cligent and uses only the primary model it returns. SLC sends a
@@ -350,7 +442,7 @@ Reuse performs no transformation and so makes no calls; Update,
 Ordinary, and `--rebuild` use the loop automatically
 ([DR-022](specs/decisions/022-two-agent-reviewed-compilation.md)).
 
-## How pipelines work
+### How directory pipelines work
 
 A pipeline is a directory of phase definitions named
 `<source-format>2<target-format>.md`, each declaring its formats in a
@@ -359,20 +451,14 @@ phase. `slc` infers phase order by chaining formats — no manifest — and
 refuses incomplete, branching, or cyclic chains. Adding a phase means
 writing a definition, never changing the compiler: `slc` itself performs
 only the generic mechanics of chaining, validation, and artifact
-placement. The bundled `playbook` pipeline chains `text2gears` and
-`gears2fsm`, with `link` emitting the runnable runtime.
+placement.
 
 Every phase runs through a coding agent, one of two ways:
 
 - **Interpreted** — the configured agent reads the definition and
-  performs it. This is how an npm-installed `slc` runs the `playbook`
-  pipeline, using the definitions shipped inside `@sublang/playbook`.
-- **Compiled** — the phase's own compiled playbook artifact drives the
-  agent through audited state-machine steps. This repository runs its
-  bundled phases this way: `slc` is self-hosting, its phase definitions
-  compiled, reviewed, and sha256-pinned under
-  [`pipelines/playbook/`](pipelines/playbook), failing closed on drift
-  ([self-hosting spec](specs/packages/self-hosting.md)).
+  performs it.
+- **Compiled** — a pinned playbook artifact drives the agent through
+  state-machine steps. See the [self-hosting spec](specs/packages/self-hosting.md).
 
 Specs are the source of truth — start at the
 [spec map](specs/map.md).
@@ -399,22 +485,31 @@ npm test
 npm run lint
 ```
 
+The opt-in `npm run test:acceptance` release check spends real model calls.
+Sign in to both Codex and Claude Code. It compiles a minimal workflow
+twice, alternating Coder and Reviewer adapters across phases, then runs the
+second result against the demo bug. Use `-- --compile-only` to omit execution
+or `-- --run-only` to exercise the precompiled reference with Claude Code.
+See the [gate](scripts/test-acceptance.mjs) for overrides and scratch files.
+
 The repository build explicitly uses the native TypeScript 7 compiler.
 SLC retains TypeScript 6 as a runtime dependency for its programmatic AST,
 emission, and strict artifact checks; TypeScript 7 has no stable compiler
 API yet. The explicit build path avoids relying on which `tsc` executable
 npm links.
 
-A checkout's own [`slc.config.yaml`](slc.config.yaml) routes the
-`playbook` pipeline to the bundled copy under `pipelines/`, so repo
-compiles exercise the pinned artifacts.
+The checkout's [`slc.config.yaml`](slc.config.yaml) selects the vendored
+definitions for `slc slc`. Public `slc playbook` calls use the same bundled
+workflows in a checkout and an installed package.
 
 A pull request merges on the minimal checks in
 [`ci.yml`](.github/workflows/ci.yml): the workflow audits, formatting, lint,
 the build and the fast tests (`npm run test:fast`). The full checks
 (`npm run release:check`) add the slow tests, the compiled meta-phase bundle
 reviews, byte-identical pin regeneration, both demo references and the
-installed-package smoke. To run them on GitHub without releasing, dispatch
+installed-package smoke. The full checks also reproduce the six compiler
+entries, compare the packed and Spex trees, and exercise both installations
+with scripted players. To run them on GitHub without releasing, dispatch
 **Full Checks** on any branch.
 
 To release, merge the version, changelog and demo dependency changes into
@@ -430,6 +525,37 @@ and publishes the package they checked. Pushing a tag releases nothing. If
 publishing fails partway, re-run the failed jobs to finish. See the
 [release spec](specs/packages/release.md) for the checklist and for release
 candidates.
+
+### Completing the Spex release
+
+When preparing a version, set every `packages/<id>/meta.yaml` version and
+the five dependencies of `slc-compile` to the exact npm version, including
+any `-rc.N`. The build stages the reviewed files in `dist/packages` and
+adds JavaScript companions for Node installations. CI uses a disposable
+local registry with a test account.
+
+After **Release** has succeeded on GitHub and npm, the designated maintainer
+checks out its tag in a clean directory, signs in to GitHub with `gh` and
+to `https://spex.sublang.ai` with Spex 10 as a publisher for `sublang`,
+and runs the following commands.
+
+```sh
+npm ci
+npm run build
+node scripts/publish-compiler-playbooks.mjs <release-run-id>
+```
+
+The script checks the workflow run, commit, tag, GitHub release and
+published npm package. It creates a temporary format 2 `spex.yaml` with
+one path request per package. It uploads missing phases and verifies
+each anonymous download before publishing the pipeline, then installs the
+exact pipeline version anonymously in an empty project. All six packages
+must match the checked files, including their executable bits.
+
+On a transient failure, keep the published versions and rerun the same
+command from the same tag. The script verifies existing versions before
+reusing them. A content mismatch stops the release and requires a new
+SLC version.
 
 ## Contributing
 

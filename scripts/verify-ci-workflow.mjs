@@ -590,7 +590,7 @@ const exactScripts = new Map([
   ['lint', 'eslint .'],
   [
     'build',
-    'rm -rf dist && node node_modules/@typescript/native/bin/tsc --project tsconfig.json && cp src/normalize.md src/slc.config.template.yaml dist/',
+    'rm -rf dist && node node_modules/@typescript/native/bin/tsc --project tsconfig.json && cp src/normalize.md src/slc.config.template.yaml dist/ && node scripts/build-compiler-playbooks.mjs',
   ],
   ['test', 'vitest run'],
   ['verify:ci', 'node scripts/verify-ci-workflow.mjs'],
@@ -609,6 +609,7 @@ const exactScripts = new Map([
     'verify:pins',
     'node scripts/generate-pins.mjs && git diff --exit-code -- pipelines/playbook/slc.pins.json',
   ],
+  ['verify:compiler-playbooks', 'node scripts/verify-compiler-playbooks.mjs'],
   ['test:package', 'node scripts/test-package.mjs'],
 ]);
 for (const [name, command] of exactScripts) {

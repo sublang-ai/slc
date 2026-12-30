@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 SubLang International <https://sublang.ai>
+
+format: 3
+org: sublang
+name: slc-prefix
+version: 0.26.0
+description: Prefix the prompts in GEARS
+license: Apache-2.0
+main:
+  - playbooks/slc-prefix

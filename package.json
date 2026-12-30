@@ -41,7 +41,7 @@
     "node": ">=25.5.0"
   },
   "scripts": {
-    "build": "rm -rf dist && node node_modules/@typescript/native/bin/tsc --project tsconfig.json && cp src/normalize.md src/slc.config.template.yaml dist/",
+    "build": "rm -rf dist && node node_modules/@typescript/native/bin/tsc --project tsconfig.json && cp src/normalize.md src/slc.config.template.yaml dist/ && node scripts/build-compiler-playbooks.mjs",
     "test": "vitest run",
     "test:fast": "vitest run --exclude test/captain-controller-gate.test.ts --exclude test/compiler-checker-failure.test.ts --exclude test/completion.test.ts --exclude test/controller-contract-producer.test.ts --exclude test/fsm-conformance-gate.test.ts --exclude test/selfhost.test.ts",
     "test:package": "node scripts/test-package.mjs",
@@ -55,13 +55,16 @@
     "verify:ci": "node scripts/verify-ci-workflow.mjs",
     "verify:release": "node scripts/verify-release-workflow.mjs",
     "verify:artifacts": "node scripts/verify-artifacts.mjs pipelines/playbook/text2gears.slc text2gears && node scripts/verify-artifacts.mjs pipelines/playbook/gears2fsm.slc gears2fsm && node scripts/verify-artifacts.mjs pipelines/playbook/link.slc link",
+    "verify:compiler-playbooks": "node scripts/verify-compiler-playbooks.mjs",
     "verify:pins": "node scripts/generate-pins.mjs && git diff --exit-code -- pipelines/playbook/slc.pins.json",
-    "release:check": "npm run verify:ci && npm run format:check && npm run lint && npm run build && npm test && npm run verify:definitions && npm run verify:release && npm run verify:artifacts && npm run verify:pins && npm run test:package",
+    "release:check": "npm run verify:ci && npm run format:check && npm run lint && npm run build && npm test && npm run verify:definitions && npm run verify:release && npm run verify:artifacts && npm run verify:compiler-playbooks && npm run verify:pins && npm run test:package",
     "prepublishOnly": "npm run release:check"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@sublang/playbook": "23.0.0",
+    "@sublang/playbook": "23.0.1",
+    "@sublang/slc-bootstrap": "npm:@sublang/slc@0.26.0",
+    "@sublang/spex-publisher": "npm:@sublang/spex@10.0.0",
     "@typescript/native": "npm:typescript@^7.0.2",
     "eslint": "^10.10.0",
     "globals": "^17.12.0",
@@ -81,6 +84,6 @@
     "yaml": "^2.9.1"
   },
   "peerDependencies": {
-    "@sublang/playbook": "^23.0.0"
+    "@sublang/playbook": "^23.0.1"
   }
 }

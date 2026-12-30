@@ -9,6 +9,7 @@ pipelines/playbook/prefix-prompts.mjs
 
 # Compiled output, kept as the compiler wrote it.
 demo/reference
+packages/*/playbooks
 
 # Archived controller fixtures are replayed byte for byte.
 test/fixtures/captain-controller/*.fsm.ts
