@@ -11,6 +11,20 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- Six composable compiler playbooks under `packages/`. Call `slc-compile`
+  or a single phase and use the returned paths in a subsequent step.
+
+### Changed
+
+- Require Playbook `^23.0.1` for repeated steps and interrupted requests.
+
+### Fixed
+
+- `slc check` detects missing XState dependencies in dynamically loaded
+  helpers and ignores import examples in comments and strings.
+
 ## [0.26.0] - 2026-12-26
 
 SLC now needs Playbook 23. Playbooks compiled by earlier versions do not run

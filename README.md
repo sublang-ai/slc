@@ -61,7 +61,7 @@ SLC installs Cligent, the Claude Agent SDK and the Codex SDK directly.
 npm supplies the compatible Playbook runtime through SLC's required peer.
 A separately installed `playbook` command is not upgraded with it: to run what
 this version compiles, it must be Playbook 23
-(`npm install -g @sublang/playbook@^23.0.0`).
+(`npm install -g @sublang/playbook@^23.0.1`).
 Before compilation, Cligent checks each selected runtime and reports how
 to repair missing or incompatible components in that installation.
 An explicit incompatible Playbook dependency remains an npm peer conflict.

@@ -6,8 +6,8 @@
 ## Status
 
 The design revision is recorded in `cb172dc` with review corrections in `d222aef` and `d0abd5e`.
-Task 1 implements the agentless script operations.
-Tasks 2–4 await Playbook 23.0.1 and separate requests.
+Tasks 1 and 2 provide the agentless checks and six public workflows.
+Task 3 is next, followed by distribution in task 4.
 
 ## Intent
 
@@ -18,15 +18,16 @@ A caller can add its own step using the returned paths.
 
 - [x] Decision, public contracts and implementation plan.
 - [x] Agentless checks usable from scripts.
-- [ ] Six runnable workflows, the CLI and library launcher, and matching npm and Spex distributions.
+- [x] Six runnable workflows and their package manifests.
+- [ ] CLI and library launcher, and matching npm and Spex distributions.
 
 ## Tasks
 
 Each task is one commit including its integration or system tests.
 
 1. [x] Expose the file checks, input comparison and definition lookup [[cli-56](../packages/cli.md#cli-56)]. Use the selected controller definitions for live checks [[verification-88](../packages/verification.md#verification-88)]. Remove the `.slc/attempts` archive code and support `--original` in the link check [[cli-54](../packages/cli.md#cli-54)] and agentless completion [[completion-1](../packages/completion.md#completion-1)].
-2. [ ] Author, build and review the six Sources, entries and package manifests with the locked tools [[compiler-playbooks-1](../packages/compiler-playbooks.md#compiler-playbooks-1)]. Exercise standalone calls, the pipeline inside a wrapper, Boss replies, bounded repair, optional review and failures [[compiler-playbooks-12](../packages/compiler-playbooks.md#compiler-playbooks-12)] [[compiler-playbooks-14](../packages/compiler-playbooks.md#compiler-playbooks-14)].
-3. [ ] Route full and named invocations through the public entries [[compiler-playbooks-5](../packages/compiler-playbooks.md#compiler-playbooks-5)] [[compiler-playbooks-15](../packages/compiler-playbooks.md#compiler-playbooks-15)]. Cover player configuration, private sessions, clarification, resumed completion and migration in installed tests and user guidance [[compiler-playbooks-13](../packages/compiler-playbooks.md#compiler-playbooks-13)]. Use public phase timing for benchmarks and retain directory call measurements [[compilation-measurement-2](../packages/compilation-measurement.md#compilation-measurement-2)]. Preserve directory pipelines and `slc slc`.
+2. [x] Pin Playbook 23.0.1 and require its fixes on hosts. Author, build and review the six Sources, entries and package manifests with the locked tools [[compiler-playbooks-1](../packages/compiler-playbooks.md#compiler-playbooks-1)]. Exercise standalone calls, the pipeline inside a wrapper, Boss replies, bounded repair, optional review and failures [[compiler-playbooks-12](../packages/compiler-playbooks.md#compiler-playbooks-12)] [[compiler-playbooks-14](../packages/compiler-playbooks.md#compiler-playbooks-14)]. Cover dynamic XState resolution and import examples in comments in the script checks [[cli-58](../packages/cli.md#cli-58)].
+3. [ ] Route full and named invocations through the public entries [[compiler-playbooks-5](../packages/compiler-playbooks.md#compiler-playbooks-5)] [[compiler-playbooks-15](../packages/compiler-playbooks.md#compiler-playbooks-15)]. Cover player configuration, private sessions, clarification, resumed completion and migration in installed tests and user guidance [[compiler-playbooks-13](../packages/compiler-playbooks.md#compiler-playbooks-13)]. Compile one small Source with Codex and again with Claude Code by changing only Playbook configuration and record the runs. Use public phase timing for benchmarks and retain directory call measurements [[compilation-measurement-2](../packages/compilation-measurement.md#compilation-measurement-2)]. Preserve directory pipelines and `slc slc`.
 4. [ ] Ship the reviewed entries in npm and prepare the matching six public packages. Verify parity [[continuous-integration-16](../packages/continuous-integration.md#continuous-integration-16)] and ordered publication and retry against a temporary registry [[release-37](../packages/release.md#release-37)]. Actual publication follows the release process.
 
 ## Verification
@@ -40,5 +41,10 @@ Each task is one commit including its integration or system tests.
 
 ### Implementation
 
-Run `npm run release:check` from a clean locked install.
+For task 2, build each Source in its own directory with the installed definitions from `@sublang/playbook@23.0.1` and `@sublang/slc@0.26.0`.
+Run `slc playbook <id>.md --no-optimize --config <path>` with Codex, `gpt-6.3-astra` and medium effort using the stored sign-in.
+After review, run `slc playbook <id>.md --complete` in scratch copies and compare each entry with `<id>.registry.mjs` after removing the local build-manifest line.
+Run `npm run build` and `npx vitest run test/public-playbooks.test.ts` for the host checks.
+
+Run `npm run release:check` in CI from a clean locked install.
 Confirm that a wrapper runs its extra step only on success, a host can answer a nested question, and the CLI reports that question with exit 2 without disturbing another session.

@@ -108,8 +108,8 @@ When the Coder produces a target, the phase shall decide acceptance in at most t
 When releasing the compiler, SLC shall deliver the same six ordinary runnable entries in npm and as public `sublang/<id>` packages on https://spex.sublang.ai:
 
 - Keep each Source at `packages/<id>/playbooks/<id>/<id>.md` beside its generated modules and companions. Each format 3 `meta.yaml` names `playbooks/<id>` as `main` and includes description, license and exact npm version. Pin the five phases [[compiler-playbooks-3](#compiler-playbooks-3)] as exact dependencies of `slc-compile` and publish them first [[release-36](release.md#release-36)].
-- Lock the first clean build to `@sublang/slc@0.26.0` and the first stable Playbook 23.x with invoking-step reentry [[1]] and classified-interrupt text [[2]]. Use the installed definitions. Build later sets with the preceding compatible SLC release.
-- Provide the matching `slc` on `PATH` and a POSIX `sh` to the host. Load entries without a checkout, compiler build history or registry hooks.
+- Lock the first clean build to `@sublang/slc@0.26.0` and `@sublang/playbook@23.0.1` with invoking-step reentry [[1]] and classified-interrupt text [[2]]. Use the installed definitions. Build later sets with the preceding compatible SLC release.
+- Require Playbook `^23.0.1`, the matching `slc` on `PATH` and a POSIX `sh` on the host. Load each `<id>.registry.mjs` beside its Source without a checkout, compiler build history or registry hooks.
 
 #### compiler-playbooks-4
 

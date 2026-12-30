@@ -6,7 +6,7 @@ import {
   registerHooks,
   syncBuiltinESMExports,
 } from 'node:module';
-import { dirname } from 'node:path';
+import { dirname, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { RuntimePaths } from './verify-typescript.js';
 import type { EntryRequirements } from './entry-options.js';
@@ -55,12 +55,32 @@ async function check(
       const selected = pathToFileURL(
         createRequire(target).resolve('xstate'),
       ).href;
+      const coverage = new URL('./verify-coverage.js', import.meta.url).href;
       registerHooks({
         resolve(specifier, context, nextResolve) {
-          if (specifier === 'xstate')
+          // Bind SLC's own coverage probes to the machine's XState instance.
+          if (
+            specifier === 'xstate' &&
+            (!runtime || context.parentURL === coverage)
+          )
             return { url: selected, shortCircuit: true };
           try {
-            return nextResolve(specifier, context);
+            // A dynamically loaded helper can lie outside the checked
+            // TypeScript graph. Check the same pair at the actual importer.
+            const resolved = nextResolve(specifier, context);
+            const root = /^xstate(?:\/|$)/.test(specifier)
+              ? runtime?.xstate
+              : /^@sublang\/playbook(?:\/|$)/.test(specifier)
+                ? runtime?.playbook
+                : undefined;
+            if (
+              root &&
+              !resolved.url.startsWith(pathToFileURL(root + sep).href)
+            )
+              throw new Error(
+                `resolved to ${resolved.url}, expected the installed package at ${root}`,
+              );
+            return resolved;
           } catch (error) {
             if (!isBarePackageSpecifier(specifier)) throw error;
             throw new CompilerEnvironmentError(

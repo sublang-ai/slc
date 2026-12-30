@@ -92,19 +92,47 @@ export async function reconcileLinkObjectImportSpecifiers(
   return rewrites;
 }
 
-/**
- * The relative import specifiers of a `.ts`/`.js` module that do not resolve
- * to an existing file from the module's own directory, in source order.
- */
+// Only syntax can establish a dependency. Linked prompts and comments
+// often contain examples that look exactly like imports.
+async function moduleImports(modulePath: string) {
+  const source = await readFile(modulePath, 'utf8');
+  const file = ts.createSourceFile(modulePath, source, ts.ScriptTarget.Latest);
+  const imports: { specifier: string; binds: boolean }[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      const literal = node.moduleSpecifier;
+      if (literal && ts.isStringLiteral(literal))
+        imports.push({
+          specifier: literal.text,
+          binds: ts.isImportDeclaration(node) && bindsValue(node.importClause),
+        });
+    } else if (
+      ts.isCallExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ImportKeyword
+    ) {
+      const [argument] = node.arguments;
+      if (argument && ts.isStringLiteralLike(argument))
+        imports.push({ specifier: argument.text, binds: true });
+    } else if (
+      ts.isImportTypeNode(node) &&
+      ts.isLiteralTypeNode(node.argument) &&
+      ts.isStringLiteral(node.argument.literal)
+    ) {
+      imports.push({ specifier: node.argument.literal.text, binds: false });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return imports;
+}
+
+/** Relative imports missing from the module's own directory, in source order. */
 export async function unresolvableRelativeImports(
   modulePath: string,
 ): Promise<string[]> {
-  const source = await readFile(modulePath, 'utf8');
   const dir = dirname(modulePath);
   const missing: string[] = [];
-  for (const match of source.matchAll(IMPORT_SPECIFIER)) {
-    const specifier = match[2] ?? match[4] ?? match[6];
-    if (specifier === undefined) continue;
+  for (const { specifier } of await moduleImports(modulePath)) {
     if (!specifier.startsWith('./') && !specifier.startsWith('../')) continue;
     if (!existsSync(resolve(dir, specifier))) missing.push(specifier);
   }
@@ -121,8 +149,7 @@ export interface LinkObjectEdges {
 
 /**
  * Classifies a linked module's edges to the selected link object for
- * completion (completion-3). Every JavaScript edge is found by the same textual
- * scan as settlement, so completion refuses it in any spelling: its TypeScript
+ * completion (completion-3). Any JavaScript edge is refused because the
  * probes cannot establish fidelity of separate runtime bytes. A TypeScript edge
  * counts only when parsed code binds a runtime value from the object: a static
  * import with a default, namespace, or non-type named binding, or a literal
@@ -134,7 +161,6 @@ export async function linkObjectEdges(
   modulePath: string,
   objectPath: string,
 ): Promise<LinkObjectEdges> {
-  const source = await readFile(modulePath, 'utf8');
   const dir = dirname(modulePath);
   const objectStem = resolve(objectPath).slice(0, -3);
   const namesObject = (specifier: string, ext: '.js' | '.ts'): boolean =>
@@ -143,43 +169,11 @@ export async function linkObjectEdges(
     resolve(dir, specifier.slice(0, -ext.length)) === objectStem;
 
   const javascript: string[] = [];
-  for (const match of source.matchAll(IMPORT_SPECIFIER)) {
-    const specifier = match[2] ?? match[4] ?? match[6];
-    if (specifier !== undefined && namesObject(specifier, '.js'))
-      javascript.push(specifier);
-  }
-
   const typescript: string[] = [];
-  const file = ts.createSourceFile(
-    modulePath,
-    source,
-    ts.ScriptTarget.Latest,
-    false,
-    ts.ScriptKind.TS,
-  );
-  const visit = (node: ts.Node): void => {
-    if (
-      ts.isImportDeclaration(node) &&
-      ts.isStringLiteral(node.moduleSpecifier) &&
-      bindsValue(node.importClause) &&
-      namesObject(node.moduleSpecifier.text, '.ts')
-    ) {
-      typescript.push(node.moduleSpecifier.text);
-    } else if (
-      ts.isCallExpression(node) &&
-      node.expression.kind === ts.SyntaxKind.ImportKeyword
-    ) {
-      const [argument] = node.arguments;
-      if (
-        argument !== undefined &&
-        ts.isStringLiteralLike(argument) &&
-        namesObject(argument.text, '.ts')
-      )
-        typescript.push(argument.text);
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(file);
+  for (const { specifier, binds } of await moduleImports(modulePath)) {
+    if (namesObject(specifier, '.js')) javascript.push(specifier);
+    if (binds && namesObject(specifier, '.ts')) typescript.push(specifier);
+  }
   return { javascript, typescript };
 }
 
