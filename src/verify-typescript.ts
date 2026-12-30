@@ -177,8 +177,8 @@ function check(
       source.impliedNodeFormat !== ts.ModuleKind.ESNext &&
       /\.[jt]s$/.test(name) &&
       !/[/\\]node_modules[/\\]/.test(name) &&
-      packageType(name) === undefined &&
-      usesEsmSyntax(ts, name, source.text)
+      usesEsmSyntax(ts, name, source.text) &&
+      packageType(name) !== 'commonjs'
     )
       source.impliedNodeFormat = ts.ModuleKind.ESNext;
     return source;

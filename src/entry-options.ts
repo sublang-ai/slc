@@ -199,7 +199,7 @@ export async function checkEntryOptions(
   }
   const dir = await mkdtemp(join(tmpdir(), 'slc-entry-options-'));
   try {
-    const witness = join(dir, 'entry-options.ts');
+    const witness = join(dir, 'entry-options.mts');
     await writeFile(
       witness,
       `import factory, { validateOptions } from ${JSON.stringify(resolve(opts.linkedPath))};\ntype Input = NonNullable<Parameters<typeof factory>[0]>;\nexport const validate: (value: unknown) => Input = validateOptions;\n`,

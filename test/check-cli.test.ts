@@ -47,8 +47,10 @@ const invoke = promisify(execFile);
 describe('agentless file checks (cli-58)', () => {
   let cwd: string;
   let nodeArgs: string[];
+  let extraEnv: NodeJS.ProcessEnv;
   beforeEach(async () => {
     nodeArgs = [];
+    extraEnv = {};
     cwd = await mkdtemp(join(tmpdir(), 'slc check-'));
     await writeFile(join(cwd, 'slc.config.yaml'), 'stale: [');
   });
@@ -60,6 +62,7 @@ describe('agentless file checks (cli-58)', () => {
       cwd,
       env: {
         ...process.env,
+        ...extraEnv,
         SLC_AGENT: 'invalid',
         SLC_PIPELINE_PATH: cwd,
         XDG_CONFIG_HOME: join(cwd, 'config'),
@@ -271,6 +274,15 @@ describe('agentless file checks (cli-58)', () => {
     expect(await report(1, 'fsm', fsm)).toMatch(/FLOW-1|command/);
   }, 90_000);
 
+  it('checks a current link with a CommonJS temporary directory', async () => {
+    const { linked, fsm, source } = await bundle();
+    const scratch = join(cwd, 'scratch');
+    await mkdir(scratch);
+    await writeFile(join(scratch, 'package.json'), '{"type":"commonjs"}');
+    extraEnv = { TMPDIR: scratch, TEMP: scratch, TMP: scratch };
+    await report(0, 'link', linked, fsm, '--original', source);
+  });
+
   it('follows ESM imports in external files with no manifest or no declared module type', async () => {
     const { dir, fsm, linked, gears, source } = await bundle('project');
     await symlink(modules, join(dir, 'node_modules'), 'junction');
@@ -304,6 +316,30 @@ describe('agentless file checks (cli-58)', () => {
     await report(0, 'entry', entry, fsm);
     expect(await readFile(join(dir, 'package.json'), 'utf8')).toBe('{}');
   }, 90_000);
+
+  it.each(['foo', '', 'Module'])(
+    'infers ESM for an unrecognized package type %j',
+    async (type) => {
+      const target = join(cwd, 'main.ts');
+      await writeFile(join(cwd, 'package.json'), JSON.stringify({ type }));
+      await writeFile(target, 'export const value = 1;');
+      await report(0, 'types', target);
+    },
+  );
+
+  it('leaves a CommonJS helper under a malformed manifest to Node at load time', async () => {
+    const { dir, fsm } = await bundle();
+    const helpers = join(dir, 'helpers');
+    await mkdir(helpers);
+    await writeFile(join(helpers, 'package.json'), '{bad');
+    const helper = join(helpers, 'value.ts');
+    await writeFile(helper, 'module.exports = 1;');
+    await writeFile(fsm, "import './helpers/value.ts';\n" + rolelessFsm);
+    await report(0, 'types', helper);
+    expect(await report(1, 'fsm', fsm)).toMatch(
+      /Invalid package config.*package\.json/,
+    );
+  });
 
   it('accepts a CommonJS helper imported by default in an untyped project', async () => {
     const target = join(cwd, 'main.ts');
